@@ -12,6 +12,7 @@ mod display;
 mod fsops;
 mod i18n;
 mod fileicons;
+mod frost;
 mod icons;
 #[cfg(windows)]
 mod props;
@@ -21,6 +22,8 @@ mod recyclebin;
 #[cfg(windows)]
 mod renamebox;
 mod shellops;
+#[cfg(windows)]
+mod screenshot;
 #[cfg(windows)]
 mod setup;
 #[cfg(windows)]
@@ -68,6 +71,9 @@ fn main() -> Result<(), eframe::Error> {
             if let Some(p) = args.get(i + 1) {
                 return renamebox::run(std::path::PathBuf::from(p));
             }
+        }
+        if has("--screenshot") {
+            std::process::exit(screenshot::run());
         }
         if has("--recyclebin") {
             return recyclebin::run();

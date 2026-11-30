@@ -339,8 +339,7 @@ pub fn run(page: Option<String>) -> Result<(), eframe::Error> {
         options,
         Box::new(move |cc| {
             theme::install_fonts(&cc.egui_ctx);
-            let dark = crate::config::Config::load().dark;
-            theme::apply(&cc.egui_ctx, dark);
+            let dark = crate::frost::start(&cc.egui_ctx);
             Ok(Box::new(Settings::new(&cc.egui_ctx, dark, start)))
         }),
     )
@@ -454,6 +453,7 @@ struct Cached {
     /// Aero settings shown on the Personalization page.
     look: crate::config::Config,
     win_anim: bool,
+    centre: bool,
 }
 
 impl Settings {
@@ -534,7 +534,15 @@ impl Settings {
     fn look(&self) -> Look {
         let p = self.pal;
         let hex = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
-        if self.dark {
+        if crate::frost::on() {
+            // Cards are a lighter sheet on the glass.
+            let sheet = |a: u8| Color32::from_rgba_premultiplied(a, a, a, a);
+            if self.dark {
+                Look { pal: p, card: sheet(20), card_hover: sheet(34), line: sheet(16) }
+            } else {
+                Look { pal: p, card: sheet(120), card_hover: sheet(165), line: sheet(60) }
+            }
+        } else if self.dark {
             Look { pal: p, card: hex(0x2b2f33), card_hover: hex(0x33383d), line: hex(0x24282b) }
         } else {
             Look { pal: p, card: hex(0xfbfbfb), card_hover: hex(0xf3f4f5), line: hex(0xe3e5e7) }
@@ -633,6 +641,7 @@ impl Settings {
                 self.cached.fit = sys::wallpaper_fit();
                 self.cached.look = crate::config::Config::load();
                 self.cached.win_anim = sys::windows_animations();
+                self.cached.centre = crate::shell::panelcfg::PanelCfg::load().centre;
                 self.cached.transparency = sys::transparency();
                 self.wallpaper = sys::wallpaper();
                 self.load_wallpaper(ctx);
@@ -751,9 +760,16 @@ impl Settings {
         cfg.save();
         sys::set_windows_light(!dark);
         self.dark = dark;
-        self.pal = theme::palette(dark);
-        theme::apply(ctx, dark);
+        self.refresh_look(ctx);
         theme::notify_shell();
+    }
+
+    /// Take over a changed look (from here or another window).
+    fn refresh_look(&mut self, ctx: &egui::Context) {
+        if let Some((dark, pal)) = crate::frost::refresh_now(ctx) {
+            self.dark = dark;
+            self.pal = pal;
+        }
     }
 
     /// Pick up results from background threads.
@@ -913,6 +929,10 @@ fn round_mask(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
 
 impl eframe::App for Settings {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some((dark, pal)) = crate::frost::refresh(ctx) {
+            self.dark = dark;
+            self.pal = pal;
+        }
         self.poll(ctx);
         // Redraw on input and when background work finishes; timers only for
         // what changes by itself.
@@ -2660,9 +2680,44 @@ impl Settings {
             self.cached.transparency = tr_on;
         }
 
-        // Aero glass for Delfin's panel, start menu and pop-ups.
+        // Frosted glass for every Delfin window.
         let mut cfg = self.cached.look.clone();
         let mut changed = false;
+        row_with(ui, lk, Some(Ico::Glass), tr("Frosted glass"), tr("The blurred wallpaper shows through every Delfin window, in light and dark mode"), false, 160.0, |ui| {
+            changed |= switch(ui, &pal, &mut cfg.frost);
+        });
+        if changed && cfg.frost {
+            cfg.aero = false;
+        }
+        if cfg.frost {
+            card(ui, lk, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(tr("Opacity")).color(pal.dim));
+                    ui.spacing_mut().slider_width = 260.0;
+                    let r = ui.add(egui::Slider::new(&mut cfg.frost_strength, 0..=100).show_value(false));
+                    if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                        changed = true;
+                    }
+                    ui.label(format!("{}%", cfg.frost_strength));
+                });
+            });
+        }
+        // Taskbar icons in the middle (the panel's own file, not config.ini).
+        let mut centre = self.cached.centre;
+        let mut centre_changed = false;
+        row_with(ui, lk, Some(Ico::Sliders), tr("Taskbar icons in the middle"), tr("Pinned apps and open windows are centred on the panel"), false, 160.0, |ui| {
+            centre_changed = switch(ui, &pal, &mut centre);
+        });
+        if centre_changed {
+            self.cached.centre = centre;
+            let mut p = crate::shell::panelcfg::PanelCfg::load();
+            p.centre = centre;
+            p.save();
+            theme::notify_shell();
+        }
+
+        // Aero glass for Delfin's panel, start menu and pop-ups.
+        let aero_before = cfg.aero;
         row_with(
             ui,
             lk,
@@ -2675,6 +2730,9 @@ impl Settings {
                 changed |= switch(ui, &pal, &mut cfg.aero);
             },
         );
+        if cfg.aero && !aero_before {
+            cfg.frost = false;
+        }
         if cfg.aero {
             card(ui, lk, |ui| {
                 ui.label(RichText::new(tr("Glass colour")).color(pal.dim));
@@ -2712,15 +2770,18 @@ impl Settings {
                 });
             });
         }
-        if changed || cfg.aero_strength != self.cached.look.aero_strength {
+        if changed || cfg.aero_strength != self.cached.look.aero_strength || cfg.frost_strength != self.cached.look.frost_strength {
             self.cached.look = cfg.clone();
         }
         if changed {
             let mut saved = crate::config::Config::load();
+            saved.frost = cfg.frost;
+            saved.frost_strength = cfg.frost_strength;
             saved.aero = cfg.aero;
             saved.aero_color = cfg.aero_color;
             saved.aero_strength = cfg.aero_strength;
             saved.save();
+            self.refresh_look(ctx);
             theme::notify_shell();
         }
 

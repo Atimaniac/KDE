@@ -215,7 +215,10 @@ pub fn reveal_popup(title: &str, activate: bool) -> bool {
         let ex = GetWindowLongPtrW(hw, -20 /* GWL_EXSTYLE */);
         let ex = (ex | 0x80 /* WS_EX_TOOLWINDOW */) & !0x4_0000 /* WS_EX_APPWINDOW */;
         SetWindowLongPtrW(hw, -20, ex);
-        round_corners(h);
+        // These two grow out of the panel: no rounded bottom edge.
+        if !matches!(title, "Delfin Quick Settings" | "Delfin Tray") {
+            round_corners(h);
+        }
         // Opening effect (Settings › Personalization): starts invisible.
         if super::anim::animated(title) {
             super::anim::prepare_open(hw);
@@ -1139,6 +1142,11 @@ pub fn own_windows() -> Vec<isize> {
 /// Blur what is behind a window (Aero glass), or stop doing so. The window's
 /// own see-through colours then show a blurred desktop and windows behind it.
 pub fn set_blur(h: isize, on: bool) {
+    // ACCENT_ENABLE_BLURBEHIND = 3, ACCENT_DISABLED = 0.
+    set_accent(h, if on { 3 } else { 0 }, 0);
+}
+
+fn set_accent(h: isize, state: u32, color: u32) {
     #[repr(C)]
     struct AccentPolicy {
         state: u32,
@@ -1160,8 +1168,8 @@ pub fn set_blur(h: isize, on: bool) {
         GetProcAddress(user32, c"SetWindowCompositionAttribute".as_ptr() as *const u8).map(|p| std::mem::transmute::<_, SetWca>(p))
     });
     let Some(f) = f else { return };
-    // ACCENT_ENABLE_BLURBEHIND = 3, ACCENT_DISABLED = 0; WCA_ACCENT_POLICY = 19.
-    let mut policy = AccentPolicy { state: if on { 3 } else { 0 }, flags: 0, color: 0, animation: 0 };
+    // WCA_ACCENT_POLICY = 19.
+    let mut policy = AccentPolicy { state, flags: 0, color, animation: 0 };
     let mut data = CompositionData { attribute: 19, data: &mut policy as *mut _ as *mut c_void, size: std::mem::size_of::<AccentPolicy>() };
     unsafe { f(h as HWND, &mut data) };
 }

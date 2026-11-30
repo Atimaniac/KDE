@@ -1,0 +1,50 @@
+//! What the panel itself remembers (%APPDATA%\delfin\panel.ini): which quick
+//! settings tiles are hidden and which programs' tray icons stay on the panel.
+//! Not in config.ini: every Delfin window rewrites that one from its own copy.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+#[derive(Default)]
+pub struct PanelCfg {
+    /// One bit per quick settings tile (see `tiles`); set = hidden.
+    pub hidden_tiles: u16,
+    /// File names (lower case) of programs whose tray icons are always shown.
+    pub tray_shown: BTreeSet<String>,
+    /// Pinned apps and windows in the middle of the panel.
+    pub centre: bool,
+}
+
+fn file() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("delfin").join("panel.ini"))
+}
+
+impl PanelCfg {
+    pub fn load() -> Self {
+        let mut c = Self::default();
+        let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) else { return c };
+        for line in text.lines() {
+            match line.split_once('=') {
+                Some(("hidden_tiles", v)) => c.hidden_tiles = v.trim().parse().unwrap_or(0),
+                Some(("centre", v)) => c.centre = v.trim() == "1",
+                Some(("tray", v)) => {
+                    c.tray_shown.insert(v.trim().to_lowercase());
+                }
+                _ => {}
+            }
+        }
+        c
+    }
+
+    pub fn save(&self) {
+        let Some(f) = file() else { return };
+        let mut s = format!("hidden_tiles={}\ncentre={}\n", self.hidden_tiles, self.centre as u8);
+        for t in &self.tray_shown {
+            s += &format!("tray={t}\n");
+        }
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, s);
+    }
+}

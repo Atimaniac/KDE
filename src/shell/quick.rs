@@ -122,6 +122,8 @@ pub fn media_key(vk: u8) {
 const VK_MEDIA_NEXT: u8 = 0xB0;
 const VK_MEDIA_PREV: u8 = 0xB1;
 const VK_MEDIA_PLAY_PAUSE: u8 = 0xB3;
+/// Previous, play / pause, next.
+pub(super) const MEDIA_KEYS: [u8; 3] = [VK_MEDIA_PREV, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_NEXT];
 
 /// (percent, charging) or None on a desktop PC.
 pub fn battery() -> Option<(u8, bool)> {
@@ -522,35 +524,26 @@ unsafe fn wifi_thread(ctx: egui::Context, rx: Receiver<WifiCmd>, state: Arc<Mute
 
 // ------------------------------------------------------------------ the panel
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Section {
-    /// Volume, brightness, media keys, battery.
-    Sound,
-    /// Wi-Fi on/off and the list of networks.
-    Network,
-}
-
-impl Section {
-    /// Panel height in points.
-    pub fn height(self) -> f32 {
-        match self {
-            Section::Sound => 290.0,
-            Section::Network => 480.0,
-        }
-    }
-}
-
 pub enum QuickAction {
     Open(&'static str),
-    Close,
 }
 
+/// State behind the quick settings flyout (drawn in `tiles`).
 pub struct QuickPanel {
     pub wifi: Wifi,
     pub bright: Brightness,
-    vol: Option<Volume>,
+    pub(super) vol: Option<Volume>,
     /// Playback devices, to switch the default one.
-    outputs: Vec<super::audio::Device>,
+    pub(super) outputs: Vec<super::audio::Device>,
+    /// Each app's volume (read when the sound page opens).
+    pub(super) sessions: Vec<super::audio::Session>,
+    pub(super) page: super::tiles::Page,
+    /// Choosing which tiles are shown.
+    pub(super) edit: bool,
+    /// Hidden tiles, one bit each.
+    pub(super) hidden: u16,
+    /// Power button waiting for its second click.
+    pub(super) armed: Option<(super::Power, Instant)>,
     expanded: Option<String>,
     password: String,
 }
@@ -562,6 +555,11 @@ impl QuickPanel {
             bright: Brightness::start(ctx.clone()),
             vol: Volume::open(),
             outputs: Vec::new(),
+            sessions: Vec::new(),
+            page: Default::default(),
+            edit: false,
+            hidden: 0,
+            armed: None,
             expanded: None,
             password: String::new(),
         }
@@ -569,7 +567,9 @@ impl QuickPanel {
 
     pub fn on_open(&mut self) {
         self.vol = Volume::open(); // the default device may have changed
-        self.outputs = super::audio::devices(true);
+        self.page = Default::default();
+        self.edit = false;
+        self.armed = None;
         self.wifi.set_active(true);
         self.expanded = None;
         self.password.clear();
@@ -627,122 +627,6 @@ impl QuickPanel {
             if v.muted() && delta > 0.0 {
                 v.set_muted(false);
             }
-        }
-    }
-
-    pub fn ui(&mut self, ui: &mut egui::Ui, pal: &Palette, section: Section) -> Option<QuickAction> {
-        let mut action = None;
-        ui.spacing_mut().slider_width = ui.available_width() - 90.0;
-        ui.add_space(4.0);
-        if section == Section::Sound {
-            self.sound_ui(ui, pal);
-        } else {
-            self.network_ui(ui, pal, &mut action);
-        }
-
-        // Footer
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                let links: &[(&str, &'static str)] = match section {
-                    Section::Sound => &[(crate::i18n::tr("Sound"), "ms-settings:sound"), (crate::i18n::tr("Volume Mixer"), "ms-settings:apps-volume")],
-                    Section::Network => &[(crate::i18n::tr("Network"), "ms-settings:network"), (crate::i18n::tr("Bluetooth"), "ms-settings:bluetooth")],
-                };
-                for &(label, uri) in links {
-                    if ui.button(label).clicked() {
-                        action = Some(QuickAction::Open(uri));
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(crate::i18n::tr("All Settings")).clicked() {
-                        action = Some(QuickAction::Open("ms-settings:"));
-                    }
-                });
-            });
-            ui.separator();
-        });
-
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            action = Some(QuickAction::Close);
-        }
-        action
-    }
-
-    fn sound_ui(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        // Volume
-        if let Some(v) = &self.vol {
-            let muted = v.muted();
-            let mut level = (v.level() * 100.0).round();
-            ui.horizontal(|ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                if resp.hovered() {
-                    ui.painter().rect_filled(r, 4.0, pal.hover);
-                }
-                paint_speaker(ui.painter(), r, pal.text, if muted { None } else { Some(level / 100.0) });
-                if resp.on_hover_text(if muted { crate::i18n::tr("Unmute") } else { crate::i18n::tr("Mute") }).clicked() {
-                    v.set_muted(!muted);
-                }
-                if ui.add(egui::Slider::new(&mut level, 0.0..=100.0).show_value(false)).changed() {
-                    v.set_level(level / 100.0);
-                    if muted {
-                        v.set_muted(false);
-                    }
-                }
-                ui.label(format!("{level:.0}%"));
-            });
-        }
-        // Where the sound goes (only when there is a choice).
-        if self.outputs.len() > 1 {
-            let current = self.outputs.iter().position(|d| d.default).unwrap_or(0);
-            let mut pick = current;
-            egui::ComboBox::from_id_salt("quick-output")
-                .width(ui.available_width() - 8.0)
-                .selected_text(self.outputs[current].name.clone())
-                .show_ui(ui, |ui| {
-                    for (i, d) in self.outputs.iter().enumerate() {
-                        ui.selectable_value(&mut pick, i, &d.name);
-                    }
-                });
-            if pick != current {
-                super::audio::set_default(&self.outputs[pick].id);
-                self.outputs = super::audio::devices(true);
-                self.vol = Volume::open();
-            }
-        }
-
-        // Brightness
-        let bright = *self.bright.value.lock().unwrap();
-        if let Some(b) = bright {
-            let mut level = b as f32;
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-                paint_sun(ui.painter(), r, pal.text);
-                if ui.add(egui::Slider::new(&mut level, 0.0..=100.0).show_value(false)).changed() {
-                    self.bright.set(level.round() as u32);
-                }
-                ui.label(format!("{level:.0}%"));
-            });
-        }
-
-        // Media keys
-        ui.horizontal(|ui| {
-            let w = 3.0 * 44.0 + 2.0 * 8.0;
-            ui.add_space((ui.available_width() - w) / 2.0);
-            for (k, vk) in [(0, VK_MEDIA_PREV), (1, VK_MEDIA_PLAY_PAUSE), (2, VK_MEDIA_NEXT)] {
-                let (r, resp) = ui.allocate_exact_size(vec2(44.0, 32.0), Sense::click());
-                ui.painter().rect_filled(r, 4.0, if resp.hovered() { pal.hover } else { pal.header });
-                paint_media(ui.painter(), r, k, pal.text);
-                let tip = [crate::i18n::tr("Previous"), crate::i18n::tr("Play / Pause"), crate::i18n::tr("Next")][k];
-                if resp.on_hover_text(tip).clicked() {
-                    media_key(vk);
-                }
-            }
-        });
-
-        // Battery (laptops)
-        if let Some((pct, charging)) = battery() {
-            ui.add_space(6.0);
-            ui.label(crate::i18n::trf("Battery {}%{}", &[&pct, &if charging { crate::i18n::tr(" (charging)") } else { "" }]));
         }
     }
 
@@ -860,7 +744,8 @@ pub(crate) fn toggle(ui: &mut egui::Ui, on: &mut bool, pal: &Palette) -> egui::R
     let bg = if *on { pal.accent } else { pal.border };
     ui.painter().rect_filled(r, 10.0, bg);
     let x = egui::lerp(r.left() + 10.0..=r.right() - 10.0, t);
-    ui.painter().circle_filled(pos2(x, r.center().y), 7.0, Color32::WHITE);
+    let knob = if *on { crate::theme::on_accent(pal.accent) } else { Color32::WHITE };
+    ui.painter().circle_filled(pos2(x, r.center().y), 7.0, knob);
     resp
 }
 
@@ -932,7 +817,7 @@ fn paint_lock(p: &egui::Painter, r: Rect, col: Color32) {
     p.circle_stroke(pos2(r.center().x, r.center().y), r.width() * 0.3, Stroke::new(1.2_f32, col));
 }
 
-fn paint_sun(p: &egui::Painter, r: Rect, col: Color32) {
+pub(super) fn paint_sun(p: &egui::Painter, r: Rect, col: Color32) {
     let c = r.center();
     let s = r.height() * 0.16;
     p.circle_filled(c, s, col);
@@ -943,7 +828,7 @@ fn paint_sun(p: &egui::Painter, r: Rect, col: Color32) {
     }
 }
 
-fn paint_media(p: &egui::Painter, r: Rect, which: usize, col: Color32) {
+pub(super) fn paint_media(p: &egui::Painter, r: Rect, which: usize, col: Color32) {
     let c = r.center();
     let s = 6.0;
     let tri = |dir: f32, off: f32| {
@@ -970,8 +855,8 @@ fn paint_media(p: &egui::Painter, r: Rect, which: usize, col: Color32) {
     }
 }
 
-/// Is a wired (Ethernet) adapter up and routed (it has a gateway)?
-pub fn wired_connected() -> bool {
+/// Name of the wired (Ethernet) adapter that is up and routed (it has a gateway).
+pub fn wired_name() -> Option<String> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH};
     const GAA_FLAG_INCLUDE_GATEWAYS: u32 = 0x80;
     const SKIP: u32 = 0x2 | 0x4 | 0x8; // no anycast, multicast, DNS servers
@@ -985,19 +870,26 @@ pub fn wired_connected() -> bool {
             r = GetAdaptersAddresses(0, GAA_FLAG_INCLUDE_GATEWAYS | SKIP, null(), buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH, &mut size);
         }
         if r != 0 {
-            return false;
+            return None;
         }
         let mut a = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
         while !a.is_null() {
             let ad = &*a;
             // 6 = Ethernet, OperStatus 1 = up
             if ad.IfType == 6 && ad.OperStatus == 1 && !ad.FirstGatewayAddress.is_null() {
-                return true;
+                let mut n = 0;
+                while !ad.FriendlyName.is_null() && *ad.FriendlyName.add(n) != 0 {
+                    n += 1;
+                }
+                if n == 0 {
+                    return Some("Ethernet".into());
+                }
+                return Some(String::from_utf16_lossy(std::slice::from_raw_parts(ad.FriendlyName, n)));
             }
             a = ad.Next;
         }
     }
-    false
+    None
 }
 
 /// Network icon: a monitor; with Wi-Fi a blue fan in the corner shows the
@@ -1008,6 +900,15 @@ pub fn paint_network(p: &egui::Painter, r: Rect, pal: &Palette, wifi: Option<u32
     let s = r.height() / 28.0; // drawn on a 28-unit grid
     let at = |x: f32, y: f32| pos2(r.left() + (r.width() - 28.0 * s) / 2.0 + x * s, r.top() + y * s);
     let st = Stroke::new(1.8 * s, col);
+    if wired && wifi.is_none() {
+        // A plug whose cable runs to the stand of the screen.
+        p.rect_stroke(Rect::from_min_max(at(1.0, 3.0), at(6.5, 10.0)), 0.8 * s, st);
+        p.add(Shape::line(vec![at(3.75, 10.0), at(3.75, 23.0), at(11.0, 23.0)], st));
+        p.add(Shape::line(vec![at(10.0, 5.0), at(26.0, 5.0), at(26.0, 18.0), at(8.0, 18.0), at(8.0, 13.0)], st));
+        p.line_segment([at(17.0, 18.0), at(17.0, 23.0)], st);
+        p.line_segment([at(12.0, 23.0), at(22.0, 23.0)], st);
+        return;
+    }
     // Screen and stand.
     p.rect_stroke(Rect::from_min_max(at(3.0, 4.0), at(23.0, 18.0)), 2.0 * s, st);
     p.line_segment([at(13.0, 18.0), at(13.0, 22.0)], st);

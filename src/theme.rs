@@ -25,7 +25,65 @@ const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
+/// Delfin's colours: Breeze, or frosted glass when that is on.
 pub fn palette(dark: bool) -> Palette {
+    if crate::frost::on() {
+        return frost_palette(dark, crate::frost::strength(), false);
+    }
+    base_palette(dark)
+}
+
+/// What stands in for the glass while its picture is being made.
+#[cfg(windows)]
+pub fn solid_window(dark: bool) -> Color32 {
+    base_palette(dark).window
+}
+
+/// `c` without its see-through.
+#[cfg(windows)]
+pub fn solid(c: Color32) -> Color32 {
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    Color32::from_rgb(r, g, b)
+}
+
+/// Frosted glass: the blurred wallpaper (see `frost`) shows through a veil of
+/// `strength` (0–100). Colours with alpha are premultiplied, so they mean what
+/// they say.
+pub fn frost_palette(dark: bool, strength: u8, shell: bool) -> Palette {
+    let mut p = if shell && dark { shell_colours() } else { base_palette(dark) };
+    let s = strength.min(100) as f32 / 100.0;
+    let veil = |v: u32, a: f32| {
+        let a = a.clamp(0.0, 1.0);
+        let k = |sh: u32| ((((v >> sh) & 255) as f32) * a) as u8;
+        Color32::from_rgba_premultiplied(k(16), k(8), k(0), (a * 255.0) as u8)
+    };
+    if dark {
+        p.window = veil(0x14141c, 0.38 + 0.50 * s);
+        p.view = veil(0x0d0d13, 0.42 + 0.45 * s);
+        p.header = veil(0xffffff, 0.08);
+        p.alt_row = veil(0xffffff, 0.03);
+        p.border = veil(0xffffff, 0.13);
+        p.hover = veil(0xffffff, 0.10);
+        p.dim = hex(0xbcbcc8);
+    } else {
+        p.window = veil(0xf4f4fa, 0.50 + 0.42 * s);
+        p.view = veil(0xfbfbff, 0.54 + 0.40 * s);
+        p.header = veil(0xffffff, 0.42);
+        p.alt_row = veil(0xffffff, 0.18);
+        p.border = veil(0x30304a, 0.20);
+        p.hover = veil(0xffffff, 0.45);
+        p.dim = hex(0x4d5663);
+    }
+    if !shell {
+        // Tool bars lie on the bare glass; in the shell this is a tile on a veiled surface.
+        p.header = if dark { veil(0x1e1e27, 0.42 + 0.48 * s) } else { veil(0xececf3, 0.52 + 0.42 * s) };
+    }
+    let a = p.accent;
+    p.select = veil((a.r() as u32) << 16 | (a.g() as u32) << 8 | a.b() as u32, 0.30);
+    p
+}
+
+fn base_palette(dark: bool) -> Palette {
     if dark {
         // Breeze Dark
         Palette {
@@ -61,8 +119,50 @@ pub fn palette(dark: bool) -> Palette {
     }
 }
 
+/// The desktop shell's own colours: near-black with lavender (dark mode only).
+pub fn shell_palette(dark: bool) -> Palette {
+    if crate::frost::on() {
+        return frost_palette(dark, crate::frost::strength(), true);
+    }
+    if !dark {
+        return base_palette(false);
+    }
+    shell_colours()
+}
+
+fn shell_colours() -> Palette {
+    Palette {
+        window: hex(0x17171f),
+        view: hex(0x101016),
+        header: hex(0x23232c),
+        alt_row: hex(0x1b1b24),
+        text: hex(0xdcdce4),
+        dim: hex(0x92929e),
+        accent: hex(0xbdc6f2),
+        border: hex(0x2d2d38),
+        hover: Color32::from_rgba_premultiplied(20, 20, 23, 20),
+        select: Color32::from_rgba_premultiplied(42, 44, 54, 56),
+        paper: hex(0xeff0f1),
+        danger: hex(0xe8697a),
+    }
+}
+
+/// Text and marks on top of `c` (an accent colour): white, or near-black on a light one.
+pub fn on_accent(c: Color32) -> Color32 {
+    let lum = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
+    if lum > 180.0 {
+        hex(0x16161e)
+    } else {
+        Color32::WHITE
+    }
+}
+
 pub fn apply(ctx: &egui::Context, dark: bool) {
-    let p = palette(dark);
+    apply_palette(ctx, dark, palette(dark));
+}
+
+/// egui's own widgets in the colours of `p`.
+pub fn apply_palette(ctx: &egui::Context, dark: bool, p: Palette) {
     let mut v = if dark {
         egui::Visuals::dark()
     } else {
@@ -71,7 +171,10 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 
     v.override_text_color = Some(p.text);
     v.panel_fill = p.window;
-    v.window_fill = p.window;
+    // Menus and dialogs stay solid: they lie over other things in the window.
+    let glass = p.window.a() < 255;
+    let solid = if p.accent != ACCENT { shell_colours() } else { base_palette(dark) };
+    v.window_fill = if glass { solid.window } else { p.window };
     v.extreme_bg_color = p.view;
     v.faint_bg_color = p.alt_row;
     v.code_bg_color = p.header;
@@ -82,13 +185,28 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.window_rounding = Rounding::same(6.0);
     v.menu_rounding = Rounding::same(6.0);
 
-    let button = if dark { hex(0x2f3338) } else { hex(0xfcfcfc) };
+    let button = if glass && !dark {
+        p.header
+    } else if glass {
+        Color32::from_rgba_premultiplied(30, 30, 33, 30)
+    } else if p.accent != ACCENT {
+        p.header
+    } else if dark {
+        hex(0x2f3338)
+    } else {
+        hex(0xfcfcfc)
+    };
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.window;
     w.noninteractive.weak_bg_fill = p.window;
     w.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     w.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
-    w.inactive.bg_fill = button;
+    w.inactive.bg_fill = if glass && !dark {
+        // Slider rails and check boxes must show on white glass.
+        Color32::from_rgba_premultiplied(0, 0, 0, 34)
+    } else {
+        button
+    };
     w.inactive.weak_bg_fill = button;
     w.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
     w.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
@@ -179,7 +297,7 @@ pub fn app_icon() -> std::sync::Arc<egui::IconData> {
 /// Colours for Aero glass: the dark palette with see-through surfaces tinted
 /// in `color`. `strength` (0–100) is how much colour and how little see-through.
 pub fn glass_palette(color: [u8; 3], strength: u8) -> Palette {
-    let mut p = palette(true);
+    let mut p = base_palette(true);
     let s = strength.min(100) as f32 / 100.0;
     let shade = |k: f32, a: f32| {
         Color32::from_rgba_unmultiplied(

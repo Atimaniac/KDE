@@ -14,12 +14,14 @@ pub mod install;
 mod kbd;
 mod media;
 mod notify;
+pub(crate) mod panelcfg;
 pub(crate) mod pins;
 pub(crate) mod quick;
 mod source;
 mod snap;
 mod startmenu;
 mod startup;
+mod tiles;
 mod tray;
 mod usb;
 pub(crate) mod win;
@@ -46,9 +48,7 @@ const LAUNCHER_W: f32 = 780.0;
 const LAUNCHER_H: f32 = 540.0;
 const PANEL_TITLE: &str = "Delfin Panel";
 /// Tray icons shown directly on the panel; the rest go behind the ^ button.
-const TRAY_INLINE: usize = 8;
 const BALLOON_SECS: u64 = 7;
-const QUICK_W: f32 = 380.0;
 
 
 pub fn run() -> Result<(), eframe::Error> {
@@ -114,7 +114,7 @@ pub(crate) fn shell_log(what: &str) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Power {
+pub(crate) enum Power {
     Logout,
     Restart,
     Shutdown,
@@ -143,7 +143,7 @@ enum PanelAction {
     Tray(isize, u32, Click, f32),
     Unshelve(isize),
     ToggleOverflow,
-    ToggleQuick(quick::Section),
+    ToggleQuick,
     Volume(f32),
 }
 
@@ -181,6 +181,18 @@ struct ShellApp {
     tray: Option<tray::Shared>,
     tray_tex: HashMap<(isize, u32), (u64, TextureHandle)>,
     overflow_open: bool,
+    /// Centre of the hidden-icons arrow on the panel.
+    overflow_x: f32,
+    /// Choosing which tray icons stay on the panel.
+    overflow_edit: bool,
+    panel_cfg: panelcfg::PanelCfg,
+    /// Program (file name, lower case) behind each tray icon's window.
+    tray_exe: HashMap<isize, String>,
+    shot_rx: Option<Receiver<bool>>,
+    /// Width of the right end of the panel (clock, tray) in the last frame.
+    panel_right_w: f32,
+    /// Width of the pins and window buttons in the last frame.
+    panel_mid_w: f32,
     overflow_seen_focus: bool,
     overflow_closed_at: Instant,
     last_hover: Option<(isize, u32)>,
@@ -190,14 +202,13 @@ struct ShellApp {
     shelved: Vec<isize>,
     // quick settings
     qp: quick::QuickPanel,
-    quick_open: Option<quick::Section>,
-    quick_last: Option<quick::Section>,
+    quick_open: bool,
     quick_seen_focus: bool,
     quick_closed_at: Instant,
     vol_state: Option<(f32, bool)>,
     wifi_sig: Option<u32>,
     /// An Ethernet adapter is up and routed.
-    wired: bool,
+    wired: Option<String>,
     last_status_poll: Instant,
     store_apps: Receiver<Vec<AppEntry>>,
     // calendar under the clock
@@ -291,8 +302,10 @@ fn restore_leftover_shelved() {
 impl ShellApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install_fonts(&cc.egui_ctx);
-        let cfg = Config::load();
-        theme::apply(&cc.egui_ctx, cfg.dark || cfg.aero);
+        let mut cfg = Config::load();
+        cfg.aero &= !cfg.frost;
+        crate::frost::start_shell(&cc.egui_ctx);
+        Self::apply_theme(&cfg, &cc.egui_ctx);
         anim::configure(cfg.win_fx, cfg.win_fx_speed);
         spawn_look_waiter(cc.egui_ctx.clone());
 
@@ -359,6 +372,13 @@ impl ShellApp {
             tray,
             tray_tex: HashMap::new(),
             overflow_open: false,
+            overflow_x: 0.0,
+            overflow_edit: false,
+            panel_cfg: panelcfg::PanelCfg::load(),
+            tray_exe: HashMap::new(),
+            shot_rx: None,
+            panel_right_w: 200.0,
+            panel_mid_w: 0.0,
             overflow_seen_focus: false,
             overflow_closed_at: long_ago,
             last_hover: None,
@@ -366,13 +386,12 @@ impl ShellApp {
             balloon_since: None,
             shelved: Vec::new(),
             qp: quick::QuickPanel::new(&cc.egui_ctx),
-            quick_open: None,
-            quick_last: None,
+            quick_open: false,
             quick_seen_focus: false,
             quick_closed_at: long_ago,
             vol_state: None,
             wifi_sig: None,
-            wired: false,
+            wired: None,
             last_status_poll: long_ago,
             store_apps: startmenu::scan_store_apps(cc.egui_ctx.clone()),
             calendar_open: false,
@@ -609,7 +628,7 @@ impl ShellApp {
             if self.launcher_closed_at.elapsed() < Duration::from_millis(300) {
                 return;
             }
-            self.open_quick(None);
+            self.open_quick(false);
             self.launcher_cat = None;
             self.launcher_sel = 0;
             self.launcher_query.clear();
@@ -623,28 +642,65 @@ impl ShellApp {
     }
 
     /// Open the volume or network flyout (`None` closes it).
-    fn open_quick(&mut self, open: Option<quick::Section>) {
+    fn open_quick(&mut self, open: bool) {
         if open == self.quick_open {
             return;
         }
-        if open.is_some() {
+        if open {
             // Clicking the button while the flyout is open first takes its focus
-            // away (which closes it); don't immediately reopen the same one.
-            if self.quick_open.is_none() && self.quick_closed_at.elapsed() < Duration::from_millis(300) {
-                if self.quick_last == open {
-                    return;
-                }
+            // away (which closes it); don't immediately reopen it.
+            if self.quick_closed_at.elapsed() < Duration::from_millis(300) {
+                return;
             }
             self.open_launcher(false);
             self.quick_seen_focus = false;
+            self.qp.hidden = self.panel_cfg.hidden_tiles;
             self.qp.on_open();
             self.vol_state = self.qp.volume_state();
-            self.quick_last = open;
         } else {
             self.quick_closed_at = Instant::now();
+            // Closed while choosing tiles: the choice counts.
+            self.save_tiles();
             self.qp.on_close();
         }
         self.quick_open = open;
+    }
+
+    fn save_tiles(&mut self) {
+        if self.panel_cfg.hidden_tiles != self.qp.hidden {
+            self.panel_cfg.hidden_tiles = self.qp.hidden;
+            self.panel_cfg.save();
+        }
+    }
+
+    /// Select a part of the screen (see `screenshot`), then say it's done.
+    fn take_screenshot(&mut self, ctx: &egui::Context) {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let ok = std::process::Command::new(exe).arg("--screenshot").status().is_ok_and(|s| s.success());
+            let _ = tx.send(ok);
+            ctx.request_repaint();
+        });
+        self.shot_rx = Some(rx);
+    }
+
+    /// Is this tray icon always on the panel (not behind the arrow)?
+    fn tray_is_shown(&mut self, ic: &TrayIcon) -> bool {
+        let exe = self.tray_program(ic.hwnd);
+        !exe.is_empty() && self.panel_cfg.tray_shown.contains(&exe)
+    }
+
+    fn tray_program(&mut self, hwnd: isize) -> String {
+        self.tray_exe
+            .entry(hwnd)
+            .or_insert_with(|| {
+                win::window_exe(hwnd)
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+                    .unwrap_or_default()
+            })
+            .clone()
     }
 
     /// Explorer was running when we started (so it owned the tray) and has
@@ -894,7 +950,10 @@ impl ShellApp {
                     // ---- shell options
                     ui.label(RichText::new(tr("Shell")).strong());
                     if ui.checkbox(&mut self.cfg.minimize_to_tray, tr("Minimize to tray")).changed() {
-                        self.cfg.save();
+                        // Only this option: the rest may have changed since.
+                        let mut c = Config::load();
+                        c.minimize_to_tray = self.cfg.minimize_to_tray;
+                        c.save();
                         if !self.cfg.minimize_to_tray {
                             self.unshelve_all();
                         }
@@ -943,17 +1002,19 @@ impl ShellApp {
             return;
         }
         self.last_status_poll = Instant::now();
-        if self.quick_open.is_none() {
+        if !self.quick_open {
             self.qp.refresh_volume(); // the default device may have changed
         }
         self.vol_state = self.qp.volume_state();
         self.wifi_sig = self.qp.wifi_signal();
-        self.wired = quick::wired_connected();
+        self.wired = quick::wired_name();
         win::EXPLORER_PRESENT.store(win::explorer_running(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn quick_viewport(&mut self, ctx: &egui::Context, pal: &Palette, section: quick::Section) {
+    fn quick_viewport(&mut self, ctx: &egui::Context, pal: &Palette) {
         let screen = Self::screen_points(ctx);
+        let h = self.qp.height();
+        // Joined to the panel: flush with the screen's edge and over the panel's top line.
         let builder = ViewportBuilder::default()
             .with_title("Delfin Quick Settings")
             .with_transparent(true)
@@ -962,8 +1023,9 @@ impl ShellApp {
             .with_resizable(false)
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_inner_size([QUICK_W, section.height()])
-            .with_position([screen.x - QUICK_W - 8.0, screen.y - self.lift - PANEL_H - section.height() - 8.0]);
+            .with_inner_size([tiles::WIDTH, h])
+            .with_position([screen.x - tiles::WIDTH, screen.y - self.lift - PANEL_H - h]);
+        let status = tiles::Status { dnd: self.dnd, wired: self.wired.clone(), wifi: self.wifi_sig };
 
         let mut close = false;
         let mut action = None;
@@ -988,28 +1050,43 @@ impl ShellApp {
                 if ctx.input(|i| i.viewport().close_requested()) {
                     close = true;
                 }
-                egui::CentralPanel::default()
-                    .frame(
-                        Frame::none()
-                            .fill(pal.window)
-                            .stroke(Stroke::new(1.0_f32, pal.border))
-                            .inner_margin(Margin::same(14.0)),
-                    )
-                    .show(ctx, |ui| {
-                        action = self.qp.ui(ui, pal, section);
-                    });
+                egui::CentralPanel::default().frame(Frame::none().fill(pal.window)).show(ctx, |ui| {
+                    let sr = ctx.screen_rect();
+                    let line = Stroke::new(1.0_f32, pal.border);
+                    ui.painter().line_segment([sr.left_top() + vec2(0.5, 0.0), sr.left_bottom() + vec2(0.5, 0.0)], line);
+                    ui.painter().line_segment([sr.left_top() + vec2(0.0, 0.5), sr.right_top() + vec2(0.0, 0.5)], line);
+                    action = self.qp.flyout(ui, pal, &status);
+                });
             },
         );
-        match action {
-            Some(quick::QuickAction::Open(uri)) => {
-                self.open_uri(uri);
-                close = true;
+        if let Some(a) = action {
+            use tiles::Act;
+            // These stay open; everything else leaves the flyout.
+            close |= !matches!(a, Act::Dnd | Act::SaveTiles);
+            match a {
+                Act::Uri(u) => self.open_uri(u),
+                Act::Close => {}
+                Act::Files => win::spawn_self(None),
+                Act::Terminal => self.launch(&Launch::Cmd("wt.exe".into())),
+                Act::TaskManager => {
+                    if let Ok(me) = std::env::current_exe() {
+                        let _ = std::process::Command::new(me).arg("--taskmgr").spawn();
+                    }
+                }
+                Act::Dnd => self.dnd = !self.dnd,
+                Act::Notifications => {
+                    self.calendar_open = false;
+                    self.notif_open = true;
+                    self.notif_seen_focus = false;
+                }
+                Act::Screenshot => self.take_screenshot(ctx),
+                Act::Lock => win::run_hidden("rundll32.exe user32.dll,LockWorkStation"),
+                Act::Power(p) => self.power(p),
+                Act::SaveTiles => self.save_tiles(),
             }
-            Some(quick::QuickAction::Close) => close = true,
-            None => {}
         }
         if close {
-            self.open_quick(None);
+            self.open_quick(false);
         } else {
             self.vol_state = self.qp.volume_state();
         }
@@ -1159,6 +1236,20 @@ impl ShellApp {
 
     // ------------------------------------------------------------ panel
 
+    /// What is playing, with its own controls.
+    fn media_slot(&mut self, ui: &mut Ui, ctx: &egui::Context, pal: &Palette, actions: &mut Vec<PanelAction>, hovered: &mut Option<(String, f32)>) {
+        if let Some(track) = self.media.current() {
+            let (r, _) = ui.allocate_exact_size(vec2(340.0, 36.0), Sense::hover());
+            self.media_x = r.left();
+            if let Some(t) = self.media_widget(ui, ctx, r, &track, pal, actions) {
+                *hovered = Some((t, r.left() + 120.0));
+            }
+            ui.separator();
+        } else if self.media_open {
+            self.media_open = false;
+        }
+    }
+
     fn panel_ui(&mut self, ctx: &egui::Context, pal: &Palette) {
         let aero = self.cfg.aero;
         let mut actions: Vec<PanelAction> = Vec::new();
@@ -1176,8 +1267,10 @@ impl ShellApp {
                 if aero {
                     paint_gloss(ui.painter(), sr, 0.0);
                 }
+                // Not under quick settings: it is one piece with the panel.
+                let line_end = if self.quick_open { sr.right() - tiles::WIDTH } else { sr.right() };
                 ui.painter().line_segment(
-                    [sr.left_top(), sr.right_top()],
+                    [sr.left_top(), pos2(line_end, sr.top())],
                     Stroke::new(1.0_f32, pal.border),
                 );
 
@@ -1189,6 +1282,17 @@ impl ShellApp {
                         actions.push(PanelAction::ToggleLauncher);
                     }
                     ui.add_space(4.0);
+                    let centre = self.panel_cfg.centre;
+                    let right_w = self.panel_right_w + 8.0;
+                    if centre {
+                        self.media_slot(ui, ctx, pal, &mut actions, &mut hovered);
+                        // Centred on the screen, as far as both ends leave room.
+                        let x = ui.cursor().left();
+                        let last = sr.right() - right_w - self.panel_mid_w;
+                        let start = (sr.center().x - self.panel_mid_w / 2.0).min(last).max(x);
+                        ui.add_space(start - x);
+                    }
+                    let mid_start = ui.cursor().left();
                     // Pinned apps; their running windows group under them.
                     let pins = self.pins.clone();
                     let all_tasks = self.tasks.clone();
@@ -1226,20 +1330,16 @@ impl ShellApp {
                     }
                     ui.separator();
 
-                    // What is playing, with its own controls.
-                    if let Some(track) = self.media.current() {
-                        let (r, _) = ui.allocate_exact_size(vec2(340.0, 36.0), Sense::hover());
-                        self.media_x = r.left();
-                        if let Some(t) = self.media_widget(ui, ctx, r, &track, pal, &mut actions) {
-                            hovered = Some((t, r.left() + 120.0));
-                        }
-                        ui.separator();
-                    } else if self.media_open {
-                        self.media_open = false;
+                    if !centre {
+                        self.media_slot(ui, ctx, pal, &mut actions, &mut hovered);
                     }
 
-                    let right_w = 200.0;
-                    let avail = (ui.available_width() - right_w).max(40.0);
+                    let pins_w = ui.cursor().left() - mid_start;
+                    let mut avail = (ui.available_width() - right_w).max(40.0);
+                    if centre {
+                        // Independent of where the group starts, so it can't wander.
+                        avail = avail.min((sr.width() * 0.5 - pins_w).max(40.0));
+                    }
                     // Windows of pinned apps are shown on their pin instead.
                     let tasks: Vec<win::TaskWindow> = self
                         .tasks
@@ -1251,7 +1351,7 @@ impl ShellApp {
                         .cloned()
                         .collect();
                     let n = tasks.len().max(1) as f32;
-                    let bw = ((avail - 4.0 * n) / n).clamp(40.0, 220.0);
+                    let bw = ((avail - 4.0 * n) / n).clamp(40.0, if centre { 170.0 } else { 220.0 });
                     for t in &tasks {
                         let active = t.hwnd == self.last_fg && !t.minimized;
                         let tex = self.tex_window(ctx, t.hwnd);
@@ -1276,6 +1376,13 @@ impl ShellApp {
                         }
                     }
 
+                    let mid_w = ui.cursor().left() - mid_start;
+                    if (mid_w - self.panel_mid_w).abs() > 0.5 {
+                        self.panel_mid_w = mid_w;
+                        if centre {
+                            ctx.request_repaint();
+                        }
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let c = clock(ui, self.calendar_open, pal);
                         if c.clicked() {
@@ -1284,9 +1391,10 @@ impl ShellApp {
                         if c.secondary_clicked() {
                             actions.push(PanelAction::Uri("ms-settings:dateandtime"));
                         }
-                        // Notifications: a bell with how many are waiting.
-                        {
-                            let n = self.notifier.count();
+                        // Notifications: a bell, only while some are waiting (the
+                        // rest is in quick settings › Do not disturb, and Win+N).
+                        let n = self.notifier.count();
+                        if n > 0 || self.notif_open {
                             let (r, resp) = ui.allocate_exact_size(vec2(30.0, 36.0), Sense::click());
                             let p = ui.painter();
                             if self.notif_open {
@@ -1298,7 +1406,7 @@ impl ShellApp {
                             if n > 0 {
                                 let b = pos2(r.right() - 8.0, r.top() + 9.0);
                                 p.circle_filled(b, 7.0, pal.accent);
-                                p.text(b, Align2::CENTER_CENTER, if n > 9 { "9+".to_string() } else { n.to_string() }, FontId::proportional(9.5), Color32::WHITE);
+                                p.text(b, Align2::CENTER_CENTER, if n > 9 { "9+".to_string() } else { n.to_string() }, FontId::proportional(9.5), theme::on_accent(pal.accent));
                             }
                             if resp.hovered() {
                                 let tip = if n == 0 { crate::i18n::tr("No new notifications").to_string() } else { crate::i18n::trf("Notifications: {}", &[&n]) };
@@ -1308,57 +1416,53 @@ impl ShellApp {
                                 actions.push(PanelAction::ToggleNotifications);
                             }
                         }
-                        // Volume and network: two separate buttons, each with its own
-                        // flyout (layout is right-to-left, so volume is drawn first).
-                        for section in [quick::Section::Sound, quick::Section::Network] {
-                            let (r, resp) = ui.allocate_exact_size(vec2(28.0, 36.0), Sense::click());
+                        // Network and volume: one button for quick settings. Each
+                        // half keeps its own tooltip, wheel and right-click.
+                        {
+                            ui.add_space(6.0);
+                            let (r, resp) = ui.allocate_exact_size(vec2(70.0, 36.0), Sense::click());
+                            let halves = r.split_left_right_at_x(r.center().x);
+                            let pos = resp.hover_pos();
                             let p = ui.painter();
-                            if self.quick_open == Some(section) {
-                                p.rect_filled(r, 4.0, pal.select);
-                            } else if resp.hovered() {
-                                p.rect_filled(r, 4.0, pal.hover);
+                            if self.quick_open {
+                                p.rect_filled(r, 8.0, pal.header);
+                                // A bar on the panel's edge, under the flyout.
+                                let bar = Rect::from_min_max(pos2(r.left() - 10.0, sr.top()), pos2(r.right() + 10.0, sr.top() + 3.0));
+                                p.rect_filled(bar, 1.0, pal.accent);
                             }
-                            let tip = match section {
-                                quick::Section::Sound => {
-                                    let level = self
-                                        .vol_state
-                                        .map(|(l, m)| if m { None } else { Some(l) })
-                                        .unwrap_or(Some(1.0));
-                                    // Same visual size as the 18 px tray icons next to it.
-                                    quick::paint_speaker(p, Rect::from_center_size(r.center(), vec2(24.0, 24.0)), pal.text, level);
-                                    // Mouse wheel over the speaker changes the volume.
-                                    if resp.hovered() {
-                                        let wheel = ui.input(|i| i.raw_scroll_delta.y);
-                                        if wheel != 0.0 {
-                                            actions.push(PanelAction::Volume(wheel.signum() * 0.02));
-                                        }
-                                    }
+                            if resp.hovered() {
+                                p.rect_filled(r, 8.0, pal.hover);
+                            }
+                            let level = self.vol_state.map(|(l, m)| if m { None } else { Some(l) }).unwrap_or(Some(1.0));
+                            quick::paint_network(p, Rect::from_center_size(halves.0.center() + vec2(1.0, 0.0), vec2(22.0, 22.0)), pal, self.wifi_sig, self.wired.is_some());
+                            quick::paint_speaker(p, Rect::from_center_size(halves.1.center() - vec2(1.0, 0.0), vec2(28.0, 28.0)), pal.text, level);
+                            let on_sound = pos.is_some_and(|p| p.x > r.center().x);
+                            if resp.hovered() {
+                                let tip = if on_sound {
                                     match self.vol_state {
                                         Some((_, true)) => crate::i18n::tr("Volume: muted").to_string(),
                                         Some((l, false)) => crate::i18n::trf("Volume: {}%", &[&(l * 100.0).round()]),
                                         None => crate::i18n::tr("Volume").to_string(),
                                     }
-                                }
-                                quick::Section::Network => {
-                                    quick::paint_network(p, Rect::from_center_size(r.center(), vec2(22.0, 22.0)), pal, self.wifi_sig, self.wired);
-                                    match self.qp.connected_ssid() {
-                                        Some(ssid) => crate::i18n::trf("Wi-Fi: {}", &[&ssid]),
-                                        None if self.wired => crate::i18n::tr("Ethernet: connected").to_string(),
-                                        None => crate::i18n::tr("No network connection").to_string(),
+                                } else {
+                                    match (self.qp.connected_ssid(), &self.wired) {
+                                        (_, Some(n)) => crate::i18n::trf("Ethernet: {}", &[n]),
+                                        (Some(ssid), _) => crate::i18n::trf("Wi-Fi: {}", &[&ssid]),
+                                        _ => crate::i18n::tr("No network connection").to_string(),
                                     }
+                                };
+                                hovered = Some((tip, if on_sound { halves.1.center().x } else { halves.0.center().x }));
+                                // Mouse wheel over the speaker changes the volume.
+                                let wheel = ui.input(|i| i.raw_scroll_delta.y);
+                                if on_sound && wheel != 0.0 {
+                                    actions.push(PanelAction::Volume(wheel.signum() * 0.02));
                                 }
-                            };
-                            if resp.hovered() {
-                                hovered = Some((tip, r.center().x));
                             }
                             if resp.clicked() {
-                                actions.push(PanelAction::ToggleQuick(section));
+                                actions.push(PanelAction::ToggleQuick);
                             }
                             if resp.secondary_clicked() {
-                                actions.push(PanelAction::Uri(match section {
-                                    quick::Section::Sound => "ms-settings:sound",
-                                    quick::Section::Network => "ms-settings:network",
-                                }));
+                                actions.push(PanelAction::Uri(if on_sound { "ms-settings:sound" } else { "ms-settings:network" }));
                             }
                         }
                         // Keyboard language (only with more than one layout).
@@ -1391,10 +1495,28 @@ impl ShellApp {
                                 actions.push(PanelAction::UsbMenu(r.left()));
                             }
                         }
-                        // ---- notification area (layout is right-to-left, so iterate reversed)
+                        // ---- notification area (layout is right-to-left): the arrow for
+                        // the hidden icons, then the ones kept on the panel.
                         let icons_now = self.tray_icons();
-                        let inline_n = icons_now.len().min(TRAY_INLINE);
-                        for ic in icons_now[..inline_n].iter().rev() {
+                        let live: Vec<isize> = icons_now.iter().map(|i| i.hwnd).collect();
+                        self.tray_exe.retain(|h, _| live.contains(h));
+                        if !icons_now.is_empty() {
+                            let (r, resp) = ui.allocate_exact_size(vec2(22.0, 36.0), Sense::click());
+                            self.overflow_x = r.center().x;
+                            if self.overflow_open {
+                                ui.painter().rect_filled(r, 6.0, pal.header);
+                            }
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, 6.0, pal.hover);
+                                hovered = Some((crate::i18n::tr("Show hidden icons").into(), r.center().x));
+                            }
+                            tiles::paint_chevron_v(ui.painter(), r.center(), pal.text, if self.overflow_open { 1.0 } else { -1.0 });
+                            if resp.clicked() {
+                                actions.push(PanelAction::ToggleOverflow);
+                            }
+                        }
+                        let inline: Vec<TrayIcon> = icons_now.into_iter().filter(|ic| self.tray_is_shown(ic)).collect();
+                        for ic in inline.iter().rev() {
                             let tex = self.tray_texture(ctx, ic);
                             let r = Self::tray_slot(ui, tex.as_ref(), false, pal);
                             tray::set_icon_rect(ic.hwnd, ic.uid, self.panel_rect_px(ctx, r.rect));
@@ -1438,22 +1560,7 @@ impl ShellApp {
                                 actions.push(PanelAction::Unshelve(*h));
                             }
                         }
-                        if icons_now.len() > TRAY_INLINE {
-                            let r = icons::tool_button_sized(
-                                ui,
-                                Tool::Up,
-                                self.overflow_open,
-                                true,
-                                "",
-                                vec2(24.0, 36.0),
-                            );
-                            if r.hovered() {
-                                hovered = Some((crate::i18n::tr("Show hidden icons").into(), r.rect.center().x));
-                            }
-                            if r.clicked() {
-                                actions.push(PanelAction::ToggleOverflow);
-                            }
-                        }
+                        self.panel_right_w = ui.min_rect().width();
                     });
                 });
             });
@@ -1477,11 +1584,12 @@ impl ShellApp {
                         self.overflow_closed_at = Instant::now();
                     } else if self.overflow_closed_at.elapsed() > Duration::from_millis(300) {
                         self.overflow_open = true;
+                        self.overflow_edit = false;
                         self.overflow_seen_focus = false;
                     }
                 }
-                PanelAction::ToggleQuick(section) => {
-                    let open = (self.quick_open != Some(section)).then_some(section);
+                PanelAction::ToggleQuick => {
+                    let open = !self.quick_open;
                     self.open_quick(open);
                 }
                 PanelAction::Volume(delta) => {
@@ -1516,7 +1624,7 @@ impl ShellApp {
                         self.media_open = false;
                         self.media_closed_at = Instant::now();
                     } else if self.media_closed_at.elapsed() > Duration::from_millis(300) {
-                        self.open_quick(None);
+                        self.open_quick(false);
                         self.open_launcher(false);
                         self.calendar_open = false;
                         self.media_open = true;
@@ -1551,7 +1659,7 @@ impl ShellApp {
                         self.notif_open = false;
                         self.notif_closed_at = Instant::now();
                     } else if self.notif_closed_at.elapsed() > Duration::from_millis(300) {
-                        self.open_quick(None);
+                        self.open_quick(false);
                         self.open_launcher(false);
                         self.calendar_open = false;
                         self.notif_open = true;
@@ -1563,7 +1671,7 @@ impl ShellApp {
                         self.calendar_open = false;
                         self.calendar_closed_at = Instant::now();
                     } else if self.calendar_closed_at.elapsed() > Duration::from_millis(300) {
-                        self.open_quick(None);
+                        self.open_quick(false);
                         self.open_launcher(false);
                         self.calendar_open = true;
                         self.calendar_seen_focus = false;
@@ -2032,17 +2140,29 @@ ui.ctx().request_repaint();
     // ------------------------------------------------------------ tray popups
 
     /// Hidden tray icons behind the ^ button, like the Windows overflow flyout.
+    /// The hidden tray icons, above their arrow. *Customise* switches to
+    /// choosing: there a click keeps an icon on the panel or hides it again.
     fn overflow_viewport(&mut self, ctx: &egui::Context, pal: &Palette) {
-        let hidden: Vec<TrayIcon> = self.tray_icons().into_iter().skip(TRAY_INLINE).collect();
-        if hidden.is_empty() {
+        const CELL: f32 = 42.0;
+        const COLS: usize = 4;
+        let all = self.tray_icons();
+        if all.is_empty() {
             self.overflow_open = false;
             return;
         }
+        let edit = self.overflow_edit;
+        let shown: Vec<(TrayIcon, bool)> = all
+            .into_iter()
+            .map(|ic| {
+                let on = self.tray_is_shown(&ic);
+                (ic, on)
+            })
+            .filter(|(_, on)| edit || !on)
+            .collect();
+        let rows = shown.len().div_ceil(COLS).max(1);
+        let size = vec2(COLS as f32 * CELL + 20.0, rows as f32 * CELL + 20.0 + 34.0);
         let screen = Self::screen_points(ctx);
-        let cols = 5usize;
-        let rows = hidden.len().div_ceil(cols);
-        let size = vec2(cols as f32 * 36.0 + 16.0, rows as f32 * 40.0 + 16.0);
-        let x = (screen.x - size.x - 260.0).max(0.0);
+        let x = (self.overflow_x - size.x / 2.0).clamp(0.0, (screen.x - size.x).max(0.0));
         let builder = ViewportBuilder::default()
             .with_title("Delfin Tray")
             .with_transparent(true)
@@ -2052,9 +2172,10 @@ ui.ctx().request_repaint();
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size(size)
-            .with_position([x, screen.y - self.lift - PANEL_H - size.y - 4.0]);
+            .with_position([x, screen.y - self.lift - PANEL_H - size.y]);
 
         let mut close = false;
+        let mut flip: Option<String> = None;
         let mut clicks: Vec<(isize, u32, Click, f32)> = Vec::new();
         ctx.show_viewport_immediate(
             ViewportId::from_hash_of("delfin_tray_overflow"),
@@ -2074,40 +2195,84 @@ ui.ctx().request_repaint();
                 if !self.overflow_seen_focus {
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                 }
-                egui::CentralPanel::default()
-                    .frame(
-                        Frame::none()
-                            .fill(pal.window)
-                            .stroke(Stroke::new(1.0_f32, pal.border))
-                            .inner_margin(Margin::same(8.0)),
-                    )
-                    .show(ctx, |ui| {
-                        for row in hidden.chunks(cols) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                for ic in row {
-                                    let tex = self.tray_texture(ctx, ic);
-                                    let r = Self::tray_slot(ui, tex.as_ref(), false, pal);
-                                    let r = if ic.tip.is_empty() {
-                                        r
-                                    } else {
-                                        r.on_hover_text(&ic.tip)
-                                    };
-                                    let ax = x + r.rect.center().x;
-                                    if r.double_clicked() {
-                                        clicks.push((ic.hwnd, ic.uid, Click::Double, ax));
-                                    } else if r.clicked() {
-                                        clicks.push((ic.hwnd, ic.uid, Click::Left, ax));
-                                    }
-                                    if r.secondary_clicked() {
-                                        clicks.push((ic.hwnd, ic.uid, Click::Right, ax));
-                                    }
-                                }
-                            });
+                if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
+                egui::CentralPanel::default().frame(Frame::none().fill(pal.window)).show(ctx, |ui| {
+                    let sr = ctx.screen_rect();
+                    let line = Stroke::new(1.0_f32, pal.border);
+                    ui.painter().line_segment([sr.left_top() + vec2(0.5, 0.0), sr.left_bottom() + vec2(0.5, 0.0)], line);
+                    ui.painter().line_segment([sr.right_top() - vec2(0.5, 0.0), sr.right_bottom() - vec2(0.5, 0.0)], line);
+                    ui.painter().line_segment([sr.left_top() + vec2(0.0, 0.5), sr.right_top() + vec2(0.0, 0.5)], line);
+                    for (k, (ic, on)) in shown.iter().enumerate() {
+                        let cell = Rect::from_min_size(
+                            pos2(10.0 + (k % COLS) as f32 * CELL, 10.0 + (k / COLS) as f32 * CELL),
+                            vec2(CELL, CELL),
+                        );
+                        let resp = ui.interact(cell, ui.id().with(("tray", ic.hwnd, ic.uid)), Sense::click());
+                        let slot = cell.shrink(3.0);
+                        if edit && *on {
+                            ui.painter().rect_filled(slot, 8.0, pal.select);
+                            ui.painter().rect_stroke(slot, 8.0, Stroke::new(1.0_f32, pal.accent));
                         }
-                    });
+                        if resp.hovered() {
+                            ui.painter().rect_filled(slot, 8.0, pal.hover);
+                        }
+                        let ir = Rect::from_center_size(cell.center(), vec2(20.0, 20.0));
+                        match self.tray_texture(ctx, ic) {
+                            Some(t) => {
+                                ui.painter().image(t.id(), ir, uv_full(), Color32::WHITE);
+                            }
+                            None => {
+                                ui.painter().rect_stroke(ir.shrink(2.0), 3.0, Stroke::new(1.0_f32, pal.dim));
+                            }
+                        }
+                        let resp = if ic.tip.is_empty() { resp } else { resp.on_hover_text(&ic.tip) };
+                        let ax = x + cell.center().x;
+                        if edit {
+                            if resp.clicked() {
+                                flip = Some(self.tray_program(ic.hwnd));
+                            }
+                            continue;
+                        }
+                        if resp.double_clicked() {
+                            clicks.push((ic.hwnd, ic.uid, Click::Double, ax));
+                        } else if resp.clicked() {
+                            clicks.push((ic.hwnd, ic.uid, Click::Left, ax));
+                        }
+                        if resp.secondary_clicked() {
+                            clicks.push((ic.hwnd, ic.uid, Click::Right, ax));
+                        }
+                    }
+                    if shown.is_empty() {
+                        ui.painter().text(pos2(sr.center().x, 10.0 + CELL / 2.0), Align2::CENTER_CENTER, crate::i18n::tr("No hidden icons"), FontId::proportional(12.5), pal.dim);
+                    }
+                    // ---- Customise…
+                    let foot = Rect::from_min_max(pos2(8.0, sr.bottom() - 38.0), pos2(sr.right() - 8.0, sr.bottom() - 4.0));
+                    ui.painter().line_segment([foot.left_top(), foot.right_top()], line);
+                    let resp = ui.interact(foot, ui.id().with("tray-customise"), Sense::click());
+                    let col = if edit {
+                        pal.accent
+                    } else if resp.hovered() {
+                        pal.text
+                    } else {
+                        pal.dim
+                    };
+                    let label = if edit { crate::i18n::tr("Done") } else { crate::i18n::tr("Customise…") };
+                    ui.painter().text(foot.center(), Align2::CENTER_CENTER, label, FontId::proportional(13.0), col);
+                    let resp = resp.on_hover_text(crate::i18n::tr("Choose which icons stay on the panel"));
+                    if resp.clicked() {
+                        self.overflow_edit = !edit;
+                    }
+                });
             },
         );
+        if let Some(exe) = flip.filter(|e| !e.is_empty()) {
+            if !self.panel_cfg.tray_shown.remove(&exe) {
+                self.panel_cfg.tray_shown.insert(exe);
+            }
+            self.panel_cfg.save();
+        }
         for (h, uid, kind, ax) in clicks {
             self.send_tray_click(ctx, h, uid, kind, ax);
             close = true;
@@ -2289,7 +2454,16 @@ ui.ctx().request_repaint();
         if self.cfg.aero {
             theme::glass_palette(self.cfg.aero_color, self.cfg.aero_strength)
         } else {
-            theme::palette(self.cfg.dark)
+            theme::shell_palette(self.cfg.dark)
+        }
+    }
+
+    /// egui's own widgets in the shell's colours.
+    fn apply_theme(cfg: &Config, ctx: &egui::Context) {
+        if cfg.aero {
+            theme::apply(ctx, true);
+        } else {
+            theme::apply_palette(ctx, cfg.dark, theme::shell_palette(cfg.dark));
         }
     }
 
@@ -2297,13 +2471,15 @@ ui.ctx().request_repaint();
     fn reload_look(&mut self, ctx: &egui::Context) {
         let c = Config::load();
         self.cfg.dark = c.dark;
-        self.cfg.aero = c.aero;
+        self.cfg.aero = c.aero && !c.frost;
+        crate::frost::reload_shell();
+        self.panel_cfg = panelcfg::PanelCfg::load();
         self.cfg.aero_color = c.aero_color;
         self.cfg.aero_strength = c.aero_strength;
         self.cfg.win_fx = c.win_fx;
         self.cfg.win_fx_speed = c.win_fx_speed;
         anim::configure(c.win_fx, c.win_fx_speed);
-        theme::apply(ctx, self.cfg.dark || self.cfg.aero);
+        Self::apply_theme(&self.cfg, ctx);
         self.aero_applied.clear();
         ctx.request_repaint();
     }
@@ -2666,15 +2842,15 @@ impl eframe::App for ShellApp {
                 win::Hotkey::Snap(d) => snap::key(d),
                 win::Hotkey::Settings => self.open_uri("ms-settings:"),
                 win::Hotkey::QuickSettings => {
-                    let open = self.quick_open.is_none();
-                    self.open_quick(open.then_some(quick::Section::Sound));
+                    let open = !self.quick_open;
+                    self.open_quick(open);
                 }
                 win::Hotkey::Notifications => {
                     if self.notif_open {
                         self.notif_open = false;
                         self.notif_closed_at = Instant::now();
                     } else {
-                        self.open_quick(None);
+                        self.open_quick(false);
                         self.open_launcher(false);
                         self.calendar_open = false;
                         self.notif_open = true;
@@ -2711,8 +2887,8 @@ impl eframe::App for ShellApp {
         if self.overflow_open {
             self.overflow_viewport(ctx, &pal);
         }
-        if let Some(section) = self.quick_open {
-            self.quick_viewport(ctx, &pal, section);
+        if self.quick_open {
+            self.quick_viewport(ctx, &pal);
         }
         self.notifications_tick(ctx);
         self.usb_tick();
@@ -2747,7 +2923,7 @@ impl eframe::App for ShellApp {
         // windows still exist until this frame ends).
         let open_now: Vec<&'static str> = [
             ("Delfin Launcher", self.launcher_open),
-            ("Delfin Quick Settings", self.quick_open.is_some()),
+            ("Delfin Quick Settings", self.quick_open),
             ("Delfin Calendar", self.calendar_open),
             ("Delfin Media", self.media_open),
             ("Delfin Notifications", self.notif_open),
@@ -2791,7 +2967,7 @@ fn launcher_button(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
     }
     // Original mark: accent disc with three orbiting dots.
     let c = rect.center();
-    p.circle_filled(c, 12.0, pal.accent);
+    p.circle_filled(c, 12.0, theme::ACCENT);
     for i in 0..3 {
         let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 3.0;
         p.circle_filled(c + vec2(a.cos(), a.sin()) * 5.5, 2.4, Color32::WHITE);
@@ -2858,7 +3034,7 @@ fn task_button(
 
 fn clock(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
     let now = chrono::Local::now();
-    let (rect, resp) = ui.allocate_exact_size(vec2(78.0, 36.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(92.0, 36.0), Sense::click());
     let p = ui.painter();
     if open {
         p.rect_filled(rect, 4.0, pal.select);
@@ -2866,17 +3042,17 @@ fn clock(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
         p.rect_filled(rect, 4.0, pal.hover);
     }
     p.text(
-        pos2(rect.center().x, rect.center().y - 7.0),
+        pos2(rect.center().x, rect.center().y - 8.0),
         Align2::CENTER_CENTER,
         now.format("%H:%M").to_string(),
-        FontId::proportional(14.0),
+        FontId::proportional(17.0),
         pal.text,
     );
     p.text(
-        pos2(rect.center().x, rect.center().y + 9.0),
+        pos2(rect.center().x, rect.center().y + 10.0),
         Align2::CENTER_CENTER,
         now.format("%d.%m.%Y").to_string(),
-        FontId::proportional(11.0),
+        FontId::proportional(13.0),
         pal.dim,
     );
     resp
@@ -2896,8 +3072,8 @@ fn allow_foreground(hwnd: isize) {
 }
 
 /// The Delfin mark (same as the launcher button), at any size.
-fn paint_logo(p: &egui::Painter, c: egui::Pos2, r: f32, pal: &Palette) {
-    p.circle_filled(c, r, pal.accent);
+fn paint_logo(p: &egui::Painter, c: egui::Pos2, r: f32, _pal: &Palette) {
+    p.circle_filled(c, r, theme::ACCENT);
     for i in 0..3 {
         let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 3.0;
         p.circle_filled(c + vec2(a.cos(), a.sin()) * r * 0.46, r * 0.2, Color32::WHITE);
@@ -2970,7 +3146,7 @@ fn paint_category(p: &egui::Painter, r: Rect, cat: Category, pal: &Palette) {
 const SW_CARD: egui::Vec2 = egui::Vec2::new(236.0, 188.0);
 const SW_GAP: f32 = 14.0;
 const SW_PAD: f32 = 22.0;
-const SW_TITLE: &str = "Delfin Switcher";
+pub(crate) const SW_TITLE: &str = "Delfin Switcher";
 
 /// The Alt+Tab window switcher: one card per window with a live DWM preview.
 struct Switcher {
@@ -3015,7 +3191,7 @@ impl ShellApp {
                 _ => (n > 1) as usize,
             };
             self.open_launcher(false);
-            self.open_quick(None);
+            self.open_quick(false);
             self.calendar_open = false;
             win::mask_alt_menu();
             win::SWITCHER_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3095,7 +3271,7 @@ impl ShellApp {
             let thumbs = sw.thumbs.clone();
 
             egui::CentralPanel::default()
-                .frame(Frame::none().fill(pal.window.gamma_multiply(0.94 * t + 0.06)))
+                .frame(Frame::none().fill(theme::solid(pal.window).gamma_multiply(0.94 * t + 0.06)))
                 .show(ctx, |ui| {
                     let origin = ui.max_rect().min + vec2(SW_PAD, SW_PAD);
                     let card_at = |i: usize| {
@@ -3558,7 +3734,7 @@ impl ShellApp {
 const PREVIEW_W: f32 = 300.0;
 const PREVIEW_H: f32 = 214.0;
 const PREVIEW_DELAY: Duration = Duration::from_millis(400);
-const PREVIEW_TITLE: &str = "Delfin Preview";
+pub(crate) const PREVIEW_TITLE: &str = "Delfin Preview";
 
 /// Hovering a task button shows a live DWM thumbnail of that window.
 struct Preview {
@@ -3669,7 +3845,7 @@ impl ShellApp {
             let title = task.as_ref().map(|t| t.title.clone()).unwrap_or_default();
             let minimized = task.as_ref().is_some_and(|t| t.minimized);
             egui::CentralPanel::default()
-                .frame(Frame::none().fill(pal.window).stroke(Stroke::new(1.0_f32, pal.border)))
+                .frame(Frame::none().fill(theme::solid(pal.window)).stroke(Stroke::new(1.0_f32, pal.border)))
                 .show(ctx, |ui| {
                     let full = ui.max_rect();
                     let painter = ui.painter().clone();
@@ -3790,7 +3966,7 @@ impl ShellApp {
                         hidden = true;
                     }
                 }
-                egui::CentralPanel::default().frame(Frame::none().fill(pal.window)).show(ctx, |_| {});
+                egui::CentralPanel::default().frame(Frame::none().fill(theme::solid(pal.window))).show(ctx, |_| {});
                 return;
             }
             hidden = false;
@@ -3798,7 +3974,7 @@ impl ShellApp {
                 ctx.request_repaint();
             }
             egui::CentralPanel::default()
-                .frame(Frame::none().fill(pal.window.gamma_multiply(alpha)).stroke(Stroke::new(1.0_f32, pal.border.gamma_multiply(alpha))))
+                .frame(Frame::none().fill(theme::solid(pal.window).gamma_multiply(alpha)).stroke(Stroke::new(1.0_f32, pal.border.gamma_multiply(alpha))))
                 .show(ctx, |ui| {
                     let r = ui.max_rect();
                     let p = ui.painter();
@@ -3964,7 +4140,7 @@ impl ShellApp {
     }
 
     fn show_panel_menu(&mut self, x: f32, title: String, items: Vec<(String, MenuCmd)>) {
-        self.open_quick(None);
+        self.open_quick(false);
         self.open_launcher(false);
         self.calendar_open = false;
         self.preview = None;
@@ -4018,6 +4194,13 @@ impl ShellApp {
             self.usb_mask = mask;
             self.usb_drives = usb::drives();
             self.layouts = kbd::layouts();
+        }
+        if let Some(done) = self.shot_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.shot_rx = None;
+            if done {
+                let (title, body) = (crate::i18n::tr("Screenshot taken"), crate::i18n::tr("Copied, and saved in Pictures \u{203a} Screenshots."));
+                self.toast_queue.push_back(notify::Toast { id: 0, app: "Delfin".into(), aumid: String::new(), title: title.into(), body: body.into(), time: chrono::Utc::now().timestamp(), icon: None });
+            }
         }
         if let Some(rx) = &self.eject_rx {
             if let Ok((name, r)) = rx.try_recv() {

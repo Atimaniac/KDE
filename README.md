@@ -20,18 +20,19 @@ Breeze Dark / Breeze Light look, written in Rust with egui.
 - **Delfin settings** (launcher → *Delfin*): English or Polish, updates from the latest GitHub
   release (checked against the SHA-256 in its notes, installed in place, then a restart), and the
   shell options *Minimize to tray* and *Back to Explorer*.
-- **Flyouts**: the volume button opens volume and mute, monitor brightness (DDC/CI monitors and
-  laptop screens), play / pause / next / previous and the battery level on laptops; the network
-  button opens Wi-Fi on/off and a list of networks to connect to (with a password) or disconnect.
-  Right-click either one for the matching Windows Settings page.
+- **Quick settings** (the network and volume button, `Win+A`), joined to the panel: shortcuts (Files, Terminal,
+  System Monitor), tiles for the network, Do not disturb and a screenshot of a selected region (clipboard and
+  PicturesScreenshots), brightness (DDC/CI monitors and laptop screens) and volume. Chevrons lead to the network
+  page (Wi-Fi on/off, connect with a password), the sound page (output device, media keys, volume of each app) and
+  Settings; the pencil chooses what is shown; the power button locks, signs out, restarts or shuts down.
 - **Desktop**: your Windows wallpaper, Desktop folder icons (double-click to open). Right-click an icon for
   Open With…, Run as administrator, Cut / Copy, Paste Into Folder, Copy Location, archives, Create Shortcut,
   Rename (F2), Trash and Properties; right-click the wallpaper for a new folder or text document and Paste.
   Ctrl+C / Ctrl+X / Ctrl+V work there too.
 - **System tray** (notification area) (takes over as soon as Explorer is closed, also while the shell runs) that works like Explorer's: programs such as Steam,
   Discord or OneDrive show their icons, can hide to the tray when minimized, and get left / right /
-  double / middle clicks and their context menus. Tooltips, balloon notifications and a **^**
-  overflow for icons beyond 8. Already-running programs re-add their icons when the shell starts.
+  double / middle clicks and their context menus. Tooltips, balloon notifications; the icons sit behind a **^**
+  (*Customise…* keeps chosen ones on the panel). Already-running programs re-add their icons when the shell starts.
 - **Minimize to tray** (optional, Delfin settings → *Minimize to tray*): any minimized window is hidden
   into the tray (blue underline); click it to bring it back.
 - **Startup apps** from the registry *Run* keys and Startup folders (disabled entries in Task
@@ -61,6 +62,9 @@ Breeze Dark / Breeze Light look, written in Rust with egui.
   Do not disturb, `Win+N`), window snapping (`Win+arrows`, dragging to an edge or corner with a preview),
   `Win+X` menu, `Win+I` Settings, `Win+A` quick settings, `Win+1…9` pinned apps, the keyboard language
   indicator and safely removing USB drives. Sound devices are switched in Settings and quick settings.
+- **Frosted glass** (Settings › Personalization › Colors): the blurred wallpaper shows through every Delfin window,
+  in light and dark mode, with adjustable opacity. Delfin draws it itself, so it works with Windows' transparency
+  effects off. *Taskbar icons in the middle* centres the pinned apps and open windows.
 - **Recycle Bin** (`delfin.exe --recyclebin`, start menu → *Recycle Bin*, `shell:RecycleBinFolder`): what was
   deleted, from where and when; restore it, delete it for good or empty the bin.
 - **Archives** (right-click in the file manager or on the desktop): *Extract Here*, *Extract to "name\"*,

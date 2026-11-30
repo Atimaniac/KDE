@@ -187,9 +187,8 @@ pub fn run() -> Result<(), eframe::Error> {
         Box::new(|cc| {
             theme::install_fonts(&cc.egui_ctx);
             let cfg = crate::config::Config::load();
-            let dark = cfg.dark;
+            let dark = crate::frost::start(&cc.egui_ctx);
             sys::UPDATE_MS.store(cfg.tm_update_ms, std::sync::atomic::Ordering::Relaxed);
-            theme::apply(&cc.egui_ctx, dark);
             Ok(Box::new(TaskMgr {
                 pal: theme::palette(dark),
                 snap: sys::start(cc.egui_ctx.clone()),
@@ -403,6 +402,9 @@ impl TaskMgr {
 impl eframe::App for TaskMgr {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         sys::WANT_GPU_TEMP.store(self.page == Page::Performance, std::sync::atomic::Ordering::Relaxed);
+        if let Some((_, pal)) = crate::frost::refresh(ctx) {
+            self.pal = pal;
+        }
         let pal = self.pal;
         let snap = self.snap.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let s = &snap;

@@ -38,8 +38,7 @@ pub fn run(path: PathBuf) -> Result<(), eframe::Error> {
         options,
         Box::new(move |cc| {
             theme::install_fonts(&cc.egui_ctx);
-            let dark = crate::config::Config::load().dark;
-            theme::apply(&cc.egui_ctx, dark);
+            let dark = crate::frost::start(&cc.egui_ctx);
             let text = display_name(&path);
             Ok(Box::new(RenameBox { path, text, focus: true, error: None, pal: theme::palette(dark) }))
         }),
@@ -67,6 +66,9 @@ impl RenameBox {
 
 impl eframe::App for RenameBox {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some((_, pal)) = crate::frost::refresh(ctx) {
+            self.pal = pal;
+        }
         let pal = self.pal;
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut apply = false;

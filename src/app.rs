@@ -532,7 +532,7 @@ impl App {
         platform::init();
         theme::install_fonts(&cc.egui_ctx);
         let cfg = Config::load();
-        theme::apply(&cc.egui_ctx, cfg.dark);
+        crate::frost::start(&cc.egui_ctx);
 
         let start = start
             .filter(|p| p.is_dir())
@@ -2144,6 +2144,12 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Changed in Settings meanwhile.
+        if let Some((dark, _)) = crate::frost::refresh(ctx) {
+            self.cfg.dark = dark;
+            self.saved_cfg.dark = dark;
+            self.applied_dark = dark;
+        }
         if self.applied_dark != self.cfg.dark {
             theme::apply(ctx, self.cfg.dark);
             self.applied_dark = self.cfg.dark;
@@ -2174,7 +2180,7 @@ impl eframe::App for App {
         }
 
         if self.cfg != self.saved_cfg && !ctx.input(|i| i.pointer.any_down()) {
-            self.cfg.save();
+            self.cfg.save_view();
             self.saved_cfg = self.cfg.clone();
         }
     }

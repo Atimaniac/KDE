@@ -36,6 +36,9 @@ pub struct Config {
     pub win_fx_speed: u8,
     /// Task Manager's update speed in ms (0 = paused).
     pub tm_update_ms: u64,
+    /// Frosted glass in every Delfin window, and how much colour covers it (0–100).
+    pub frost: bool,
+    pub frost_strength: u8,
 }
 
 impl Default for Config {
@@ -58,6 +61,8 @@ impl Default for Config {
             win_fx: 3,
             win_fx_speed: 1,
             tm_update_ms: 1000,
+            frost: false,
+            frost_strength: 45,
         }
     }
 }
@@ -115,6 +120,8 @@ impl Config {
                 }
                 "win_fx" => c.win_fx = v.parse().unwrap_or(3),
                 "win_fx_speed" => c.win_fx_speed = v.parse().unwrap_or(1),
+                "frost" => c.frost = v == "1",
+                "frost_strength" => c.frost_strength = v.parse::<u8>().unwrap_or(45).min(100),
                 "tm_update_ms" => c.tm_update_ms = v.parse().unwrap_or(1000),
                 "aero_strength" => {
                     if let Ok(x) = v.parse::<u8>() {
@@ -125,6 +132,23 @@ impl Config {
             }
         }
         c
+    }
+
+    /// Save what the file manager itself changes and leave the rest as it is
+    /// in the file now (Settings or Task Manager may have changed it since).
+    pub fn save_view(&self) {
+        let mut c = Self::load();
+        c.view = self.view;
+        c.icon_size = self.icon_size;
+        c.show_hidden = self.show_hidden;
+        c.info_panel = self.info_panel;
+        c.places_panel = self.places_panel;
+        c.dark = self.dark;
+        c.sort = self.sort;
+        c.sort_asc = self.sort_asc;
+        c.folders_first = self.folders_first;
+        c.places = self.places.clone();
+        c.save();
     }
 
     pub fn save(&self) {
@@ -161,6 +185,7 @@ impl Config {
         s += &format!("aero_strength={}\n", self.aero_strength);
         s += &format!("win_fx={}\nwin_fx_speed={}\n", self.win_fx, self.win_fx_speed);
         s += &format!("tm_update_ms={}\n", self.tm_update_ms);
+        s += &format!("frost={}\nfrost_strength={}\n", b(self.frost), self.frost_strength);
         for p in &self.places {
             s += &format!("place={}\n", p.display());
         }

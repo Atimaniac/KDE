@@ -128,8 +128,7 @@ pub fn run(path: PathBuf) -> Result<(), eframe::Error> {
         options,
         Box::new(move |cc| {
             theme::install_fonts(&cc.egui_ctx);
-            let dark = crate::config::Config::load().dark;
-            theme::apply(&cc.egui_ctx, dark);
+            let dark = crate::frost::start(&cc.egui_ctx);
             Ok(Box::new(Props::load(&cc.egui_ctx, path, theme::palette(dark))))
         }),
     )
@@ -327,6 +326,9 @@ fn section(ui: &mut egui::Ui, pal: &Palette, title: &str, add: impl FnOnce(&mut 
 
 impl eframe::App for Props {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some((_, pal)) = crate::frost::refresh(ctx) {
+            self.pal = pal;
+        }
         let pal = self.pal;
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 

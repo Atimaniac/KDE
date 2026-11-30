@@ -79,8 +79,7 @@ pub fn run() -> Result<(), eframe::Error> {
         options,
         Box::new(|cc| {
             theme::install_fonts(&cc.egui_ctx);
-            let dark = crate::config::Config::load().dark;
-            theme::apply(&cc.egui_ctx, dark);
+            let dark = crate::frost::start(&cc.egui_ctx);
             let (tx, rx) = channel();
             let mut b = Bin { pal: theme::palette(dark), rows: Vec::new(), sel: HashSet::new(), rx, tx, busy: false, message: None, confirm: None, loaded: false };
             b.reload(&cc.egui_ctx);
@@ -204,6 +203,9 @@ impl eframe::App for Bin {
                     })
                 }
             }
+        }
+        if let Some((_, pal)) = crate::frost::refresh(ctx) {
+            self.pal = pal;
         }
         let pal = self.pal;
         if ctx.input(|i| i.key_pressed(egui::Key::F5)) && !self.busy {

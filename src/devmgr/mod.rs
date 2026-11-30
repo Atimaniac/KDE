@@ -63,8 +63,7 @@ pub fn run() -> Result<(), eframe::Error> {
         options,
         Box::new(|cc| {
             theme::install_fonts(&cc.egui_ctx);
-            let dark = crate::config::Config::load().dark;
-            theme::apply(&cc.egui_ctx, dark);
+            let dark = crate::frost::start(&cc.egui_ctx);
             Ok(Box::new(DevMgr::new(cc.egui_ctx.clone(), theme::palette(dark))))
         }),
     )
@@ -295,6 +294,9 @@ fn paint_badge(p: &egui::Painter, icon: Rect, d: &Device) {
 
 impl eframe::App for DevMgr {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some((_, pal)) = crate::frost::refresh(ctx) {
+            self.pal = pal;
+        }
         let pal = self.pal;
         let (devs, busy) = {
             let mut s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
