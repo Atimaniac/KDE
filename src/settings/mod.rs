@@ -2724,7 +2724,7 @@ impl Settings {
 
         let mut slim = self.cached.slim;
         let mut slim_changed = false;
-        row_with(ui, lk, Some(Ico::Monitor), tr("Slim taskbar"), tr("A lower, clearer panel with round icons"), false, 160.0, |ui| {
+        row_with(ui, lk, Some(Ico::Monitor), tr("Dock-like taskbar"), tr("Large icons that fill the panel, without window titles"), false, 160.0, |ui| {
             slim_changed = switch(ui, &pal, &mut slim);
         });
         if slim_changed {

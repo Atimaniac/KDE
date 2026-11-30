@@ -774,7 +774,10 @@ pub fn paint_speaker(p: &egui::Painter, r: Rect, col: Color32, level: Option<f32
         }
         Some(l) => {
             let waves = if l <= 0.001 { 0 } else if l < 0.34 { 1 } else if l < 0.67 { 2 } else { 3 };
-            for k in 0..waves {
+            // All three arcs, the silent ones faint: the glyph keeps its width
+            // and its place whatever the volume.
+            for k in 0..3 {
+                let col = if k < waves { col } else { col.gamma_multiply(0.28) };
                 let rad = s * (0.9 + 0.75 * k as f32);
                 let pts: Vec<_> = (0..=10)
                     .map(|i| {

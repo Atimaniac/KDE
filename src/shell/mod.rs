@@ -44,7 +44,7 @@ use chrono::Datelike;
 use std::time::{Duration, Instant};
 use tray::{Click, TrayIcon};
 
-/// The slim panel is on.
+/// The dock-like panel (large icons, no titles) is on.
 static SLIM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn slim() -> bool {
@@ -54,9 +54,26 @@ fn slim() -> bool {
 /// Height of the panel, and of what stands on it.
 fn panel_h() -> f32 {
     if slim() {
-        34.0
+        DOCK_H
     } else {
         44.0
+    }
+}
+
+const DOCK_H: f32 = 52.0;
+/// A dock icon, at rest and under the pointer, and the place it has.
+const DOCK_ICON: f32 = 38.0;
+const DOCK_ICON_BIG: f32 = 44.0;
+const DOCK_SLOT: f32 = 48.0;
+/// Every sign at the right end of the panel has the same place.
+const SIGN_SLOT: f32 = 36.0;
+
+/// A sign's size, a little larger on the dock-like panel.
+fn sign(v: f32) -> f32 {
+    if slim() {
+        v * 1.12
+    } else {
+        v
     }
 }
 
@@ -480,6 +497,28 @@ impl ShellApp {
         t
     }
 
+    /// A program's large icon (see `win::dock_icon_rgba`).
+    fn tex_dock(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
+        let key = format!("D:{}", path.display());
+        if let Some(t) = self.textures.get(&key) {
+            return t.clone();
+        }
+        let t = win::dock_icon_rgba(path).map(|(w, h, px)| {
+            ctx.load_texture(key.clone(), egui::ColorImage::from_rgba_unmultiplied([w, h], &px), egui::TextureOptions::LINEAR)
+        });
+        self.textures.insert(key, t.clone());
+        t
+    }
+
+    /// A window's large icon: its program's, or the window's own where the
+    /// program is only a host for others.
+    fn tex_dock_window(&mut self, ctx: &egui::Context, hwnd: isize) -> Option<TextureHandle> {
+        const HOSTS: [&str; 8] = ["applicationframehost.exe", "javaw.exe", "java.exe", "python.exe", "pythonw.exe", "mmc.exe", "rundll32.exe", "wscript.exe"];
+        let exe = self.exe_of_window.get(&hwnd).cloned().flatten().map(PathBuf::from);
+        let own = exe.filter(|e| !e.file_name().is_some_and(|n| HOSTS.iter().any(|h| n.eq_ignore_ascii_case(h))));
+        own.and_then(|e| self.tex_dock(ctx, &e)).or_else(|| self.tex_window(ctx, hwnd))
+    }
+
     fn tex_window(&mut self, ctx: &egui::Context, hwnd: isize) -> Option<TextureHandle> {
         let hicon = *self
             .icon_of
@@ -580,11 +619,11 @@ impl ShellApp {
         underline: bool,
         pal: &Palette,
     ) -> egui::Response {
-        let (rect, resp) = ui.allocate_exact_size(vec2(28.0, item_h()), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(SIGN_SLOT, item_h()), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(rect, 4.0, pal.hover);
         }
-        let ir = Rect::from_center_size(rect.center(), vec2(18.0, 18.0));
+        let ir = Rect::from_center_size(rect.center(), vec2(sign(18.0), sign(18.0)));
         match tex {
             Some(t) => {
                 ui.painter().image(t.id(), ir, uv_full(), Color32::WHITE);
@@ -1322,6 +1361,9 @@ impl ShellApp {
                         ui.add_space(start - x);
                     }
                     let mid_start = ui.cursor().left();
+                    if slim() {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                    }
                     // Pinned apps; their running windows group under them.
                     let pins = self.pins.clone();
                     let all_tasks = self.tasks.clone();
@@ -1380,10 +1422,10 @@ impl ShellApp {
                         .cloned()
                         .collect();
                     let n = tasks.len().max(1) as f32;
-                    let bw = if slim() { 34.0 } else { ((avail - 4.0 * n) / n).clamp(40.0, if centre { 170.0 } else { 220.0 }) };
+                    let bw = if slim() { DOCK_SLOT } else { ((avail - 4.0 * n) / n).clamp(40.0, if centre { 170.0 } else { 220.0 }) };
                     for t in &tasks {
                         let active = t.hwnd == self.last_fg && !t.minimized;
-                        let tex = self.tex_window(ctx, t.hwnd);
+                        let tex = if slim() { self.tex_dock_window(ctx, t.hwnd) } else { self.tex_window(ctx, t.hwnd) };
                         let r =
                             task_button(ui, &t.title, active, t.minimized, bw, tex.as_ref(), pal);
                         if r.clicked() {
@@ -1413,6 +1455,7 @@ impl ShellApp {
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
                         let c = clock(ui, self.calendar_open, pal);
                         if c.clicked() {
                             actions.push(PanelAction::ToggleCalendar);
@@ -1424,16 +1467,16 @@ impl ShellApp {
                         // rest is in quick settings › Do not disturb, and Win+N).
                         let n = self.notifier.count();
                         if n > 0 || self.notif_open {
-                            let (r, resp) = ui.allocate_exact_size(vec2(30.0, item_h()), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(SIGN_SLOT, item_h()), Sense::click());
                             let p = ui.painter();
                             if self.notif_open {
                                 p.rect_filled(r, 4.0, pal.select);
                             } else if resp.hovered() {
                                 p.rect_filled(r, 4.0, pal.hover);
                             }
-                            paint_bell(p, Rect::from_center_size(r.center(), vec2(18.0, 18.0)), pal.text, self.dnd);
+                            paint_bell(p, Rect::from_center_size(r.center(), vec2(sign(18.0), sign(18.0))), pal.text, self.dnd);
                             if n > 0 {
-                                let b = pos2(r.right() - 8.0, r.top() + 9.0);
+                                let b = r.center() + vec2(sign(9.0), -sign(8.0));
                                 p.circle_filled(b, 7.0, pal.accent);
                                 p.text(b, Align2::CENTER_CENTER, if n > 9 { "9+".to_string() } else { n.to_string() }, FontId::proportional(9.5), theme::on_accent(pal.accent));
                             }
@@ -1448,23 +1491,22 @@ impl ShellApp {
                         // Network and volume: one button for quick settings. Each
                         // half keeps its own tooltip, wheel and right-click.
                         {
-                            ui.add_space(6.0);
-                            let (r, resp) = ui.allocate_exact_size(vec2(70.0, item_h()), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(2.0 * SIGN_SLOT, item_h()), Sense::click());
                             let halves = r.split_left_right_at_x(r.center().x);
                             let pos = resp.hover_pos();
                             let p = ui.painter();
                             if self.quick_open {
                                 p.rect_filled(r, 8.0, pal.header);
                                 // A bar on the panel's edge, under the flyout.
-                                let bar = Rect::from_min_max(pos2(r.left() - 10.0, sr.top()), pos2(r.right() + 10.0, sr.top() + 3.0));
+                                let bar = Rect::from_min_max(pos2(r.left(), sr.top()), pos2(r.right(), sr.top() + 3.0));
                                 p.rect_filled(bar, 1.0, pal.accent);
                             }
                             if resp.hovered() {
                                 p.rect_filled(r, 8.0, pal.hover);
                             }
                             let level = self.vol_state.map(|(l, m)| if m { None } else { Some(l) }).unwrap_or(Some(1.0));
-                            quick::paint_network(p, Rect::from_center_size(halves.0.center() + vec2(1.0, 0.0), vec2(22.0, 22.0)), pal, self.wifi_sig, self.wired.is_some());
-                            quick::paint_speaker(p, Rect::from_center_size(halves.1.center() - vec2(1.0, 0.0), vec2(28.0, 28.0)), pal.text, level);
+                            quick::paint_network(p, Rect::from_center_size(halves.0.center(), vec2(sign(22.0), sign(22.0))), pal, self.wifi_sig, self.wired.is_some());
+                            quick::paint_speaker(p, Rect::from_center_size(halves.1.center(), vec2(sign(27.0), sign(27.0))), pal.text, level);
                             let on_sound = pos.is_some_and(|p| p.x > r.center().x);
                             if resp.hovered() {
                                 let tip = if on_sound {
@@ -1497,7 +1539,7 @@ impl ShellApp {
                         // Keyboard language (only with more than one layout).
                         if self.layouts.len() > 1 {
                             if let Some(cur) = kbd::current() {
-                                let (r, resp) = ui.allocate_exact_size(vec2(32.0, item_h()), Sense::click());
+                                let (r, resp) = ui.allocate_exact_size(vec2(SIGN_SLOT, item_h()), Sense::click());
                                 if resp.hovered() {
                                     ui.painter().rect_filled(r, 4.0, pal.hover);
                                 }
@@ -1512,11 +1554,11 @@ impl ShellApp {
                         }
                         // Safely remove hardware (only while a USB drive is in).
                         if !self.usb_drives.is_empty() {
-                            let (r, resp) = ui.allocate_exact_size(vec2(28.0, item_h()), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(SIGN_SLOT, item_h()), Sense::click());
                             if resp.hovered() {
                                 ui.painter().rect_filled(r, 4.0, pal.hover);
                             }
-                            paint_usb(ui.painter(), Rect::from_center_size(r.center(), vec2(18.0, 18.0)), pal.text);
+                            paint_usb(ui.painter(), Rect::from_center_size(r.center(), vec2(sign(18.0), sign(18.0))), pal.text);
                             if resp.hovered() {
                                 hovered = Some((crate::i18n::tr("Safely remove hardware").to_string(), r.center().x));
                             }
@@ -1530,7 +1572,7 @@ impl ShellApp {
                         let live: Vec<isize> = icons_now.iter().map(|i| i.hwnd).collect();
                         self.tray_exe.retain(|h, _| live.contains(h));
                         if !icons_now.is_empty() {
-                            let (r, resp) = ui.allocate_exact_size(vec2(22.0, item_h()), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(SIGN_SLOT, item_h()), Sense::click());
                             self.overflow_x = r.center().x;
                             if self.overflow_open {
                                 ui.painter().rect_filled(r, 6.0, pal.header);
@@ -3143,7 +3185,7 @@ fn app_menu(pins: &[self::pins::Pin], name: &str, target: &Launch) -> Vec<(Strin
 }
 
 fn launcher_button(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, item_h()), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(if slim() { DOCK_SLOT } else { 40.0 }, item_h()), Sense::click());
     let p = ui.painter();
     if open {
         p.rect_filled(rect, 4.0, pal.select);
@@ -3152,55 +3194,51 @@ fn launcher_button(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
     }
     // Original mark: accent disc with three orbiting dots.
     let c = rect.center();
-    p.circle_filled(c, 12.0, theme::ACCENT);
+    let k = if slim() { 1.5 } else { 1.0 };
+    p.circle_filled(c, 12.0 * k, theme::ACCENT);
     for i in 0..3 {
         let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 3.0;
-        p.circle_filled(c + vec2(a.cos(), a.sin()) * 5.5, 2.4, Color32::WHITE);
+        p.circle_filled(c + vec2(a.cos(), a.sin()) * 5.5 * k, 2.4 * k, Color32::WHITE);
     }
-    p.circle_stroke(c, 5.5, Stroke::new(1.2_f32, Color32::WHITE));
+    p.circle_stroke(c, 5.5 * k, Stroke::new(1.2_f32 * k, Color32::WHITE));
     resp
 }
 
-/// The slim panel's icon: a disc, the program's picture cut round in it.
-/// `state`: 0 not running, 1 running, 2 in front.
-fn round_icon(ui: &Ui, rect: Rect, tex: Option<&TextureHandle>, state: u8, dimmed: bool, hovered: bool, pal: &Palette) {
-    round_disc(ui, rect, state, hovered, pal);
-    let p = ui.painter();
-    let c = rect.center() - vec2(0.0, 1.5);
-    let ir = Rect::from_center_size(c, vec2(17.0, 17.0));
-    match tex {
-        Some(t) => {
-            p.add(egui::epaint::RectShape {
-                rect: ir,
-                rounding: 5.0.into(),
-                fill: if dimmed { Color32::from_white_alpha(120) } else { Color32::WHITE },
-                stroke: Stroke::NONE,
-                blur_width: 0.0,
-                fill_texture_id: t.id(),
-                uv: uv_full(),
-            });
-        }
-        None => icons::paint_tool(p, ir, Tool::Desktop, pal.dim),
-    }
+enum DockPic {
+    Picture(TextureHandle),
+    Tool(Tool),
+    Folder,
 }
 
-/// The disc behind it and the mark below it.
-fn round_disc(ui: &Ui, rect: Rect, state: u8, hovered: bool, pal: &Palette) {
+/// An icon of the dock-like panel. `state`: 0 not running, 1 running, 2 in front.
+fn dock_icon(ui: &Ui, rect: Rect, pic: &DockPic, state: u8, dimmed: bool, resp: &egui::Response, pal: &Palette) {
     let p = ui.painter();
-    let c = rect.center() - vec2(0.0, 1.5);
-    let light = pal.text.r() < 128;
-    let disc = if light { Color32::from_rgba_premultiplied(110, 110, 112, 112) } else { Color32::from_rgba_premultiplied(26, 26, 28, 26) };
-    p.circle_filled(c, 11.5, if state == 2 { pal.select } else { disc });
-    if hovered {
-        p.circle_filled(c, 11.5, pal.hover);
-    }
     if state == 2 {
-        p.circle_stroke(c, 11.5, Stroke::new(1.3_f32, pal.accent));
+        p.rect_filled(rect.shrink2(vec2(1.0, -1.0)), 10.0, pal.hover);
+    }
+    // Grows a little under the pointer.
+    let t = ui.ctx().animate_bool_with_time(resp.id.with("grow"), resp.hovered(), 0.09);
+    let size = egui::lerp(DOCK_ICON..=DOCK_ICON_BIG, t);
+    let c = rect.center() - vec2(0.0, 2.0);
+    let r = Rect::from_center_size(c, vec2(size, size));
+    let fade = if dimmed { 0.5 } else { 1.0 };
+    match pic {
+        DockPic::Picture(tex) => {
+            p.image(tex.id(), r, uv_full(), Color32::WHITE.gamma_multiply(fade));
+        }
+        DockPic::Tool(t) => {
+            // Painted signs get a tile, so they fill the place like the others.
+            let k = size / DOCK_ICON;
+            p.rect_filled(r, 9.0 * k, Color32::from_rgb(0x3a, 0x41, 0x52).gamma_multiply(fade));
+            p.rect_stroke(r, 9.0 * k, Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(40, 40, 44, 40)));
+            icons::paint_tool(p, Rect::from_center_size(c, vec2(22.0, 22.0)), *t, Color32::WHITE);
+        }
+        DockPic::Folder => icons::paint_folder(p, r.expand(1.0), icons::FOLDER),
     }
     if state > 0 {
-        let w = if state == 2 { 5.0 } else { 2.0 };
-        let y = rect.bottom() - 0.5;
-        p.line_segment([pos2(c.x - w, y), pos2(c.x + w, y)], Stroke::new(2.0_f32, if state == 2 { pal.accent } else { pal.dim }));
+        let w = if state == 2 { 9.0 } else { 2.5 };
+        let y = rect.bottom() + 1.5;
+        p.line_segment([pos2(c.x - w, y), pos2(c.x + w, y)], Stroke::new(3.0_f32, if state == 2 { pal.accent } else { pal.dim }));
     }
 }
 
@@ -3215,7 +3253,11 @@ fn task_button(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(w, item_h()), Sense::click());
     if slim() && ui.is_rect_visible(rect) {
-        round_icon(ui, rect, tex, if active { 2 } else { 1 }, minimized, resp.hovered(), pal);
+        let pic = match tex {
+            Some(t) => DockPic::Picture(t.clone()),
+            None => DockPic::Tool(Tool::Desktop),
+        };
+        dock_icon(ui, rect, &pic, if active { 2 } else { 1 }, minimized, &resp, pal);
     } else if ui.is_rect_visible(rect) {
         let p = ui.painter();
         if active {
@@ -3272,17 +3314,17 @@ fn clock(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
         p.rect_filled(rect, 4.0, pal.hover);
     }
     p.text(
-        pos2(rect.center().x, rect.center().y - if slim() { 6.0 } else { 8.0 }),
+        pos2(rect.center().x, rect.center().y - 8.0),
         Align2::CENTER_CENTER,
         now.format("%H:%M").to_string(),
-        FontId::proportional(if slim() { 13.0 } else { 17.0 }),
+        FontId::proportional(17.0),
         pal.text,
     );
     p.text(
-        pos2(rect.center().x, rect.center().y + if slim() { 7.5 } else { 10.0 }),
+        pos2(rect.center().x, rect.center().y + 10.0),
         Align2::CENTER_CENTER,
         now.format("%d.%m.%Y").to_string(),
-        FontId::proportional(if slim() { 11.0 } else { 13.0 }),
+        FontId::proportional(13.0),
         pal.dim,
     );
     resp
@@ -3703,8 +3745,8 @@ impl ShellApp {
         let time_w = if time.is_empty() { 0.0 } else { 44.0 };
         let text = Rect::from_min_max(pos2(art_r.right() + 8.0, info.top()), pos2(info.right() - time_w - 4.0, info.bottom()));
         let clip = p.with_clip_rect(text);
-        clip.text(pos2(text.left(), info.center().y - if slim() { 6.0 } else { 7.0 }), Align2::LEFT_CENTER, &track.title, FontId::proportional(if slim() { 12.0 } else { 13.0 }), pal.text);
-        clip.text(pos2(text.left(), info.center().y + if slim() { 7.0 } else { 9.0 }), Align2::LEFT_CENTER, &track.artist, FontId::proportional(if slim() { 10.5 } else { 11.5 }), pal.dim);
+        clip.text(pos2(text.left(), info.center().y - 7.0), Align2::LEFT_CENTER, &track.title, FontId::proportional(13.0), pal.text);
+        clip.text(pos2(text.left(), info.center().y + 9.0), Align2::LEFT_CENTER, &track.artist, FontId::proportional(11.5), pal.dim);
         if !time.is_empty() {
             p.text(pos2(info.right() - 4.0, info.center().y), Align2::RIGHT_CENTER, time, FontId::proportional(12.0), pal.dim);
         }
@@ -4463,29 +4505,25 @@ impl ShellApp {
 
     /// A pinned app on the panel. `state`: 0 not running, 1 running, 2 in front.
     fn pin_button(&mut self, ui: &mut Ui, ctx: &egui::Context, pin: &pins::Pin, state: u8, pal: &Palette) -> egui::Response {
-        let (rect, resp) = ui.allocate_exact_size(vec2(if slim() { 32.0 } else { 40.0 }, item_h()), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(if slim() { DOCK_SLOT } else { 40.0 }, item_h()), Sense::click());
         let p = ui.painter().clone();
         if slim() {
-            let tool = match &pin.target {
-                Launch::Cmd(c) if c == "delfin" => None,
-                Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => Some(Tool::Terminal),
-                Launch::Cmd(c) => self.apps.iter().find(|a| matches!(&a.target, Launch::Cmd(x) if x.eq_ignore_ascii_case(c))).and_then(|a| a.icon).or(Some(Tool::Desktop)),
-                Launch::Path(_) => None,
+            let pic = match &pin.target {
+                Launch::Cmd(c) if c == "delfin" => DockPic::Folder,
+                Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => DockPic::Tool(Tool::Terminal),
+                Launch::Cmd(c) => DockPic::Tool(
+                    self.apps
+                        .iter()
+                        .find(|a| matches!(&a.target, Launch::Cmd(x) if x.eq_ignore_ascii_case(c)))
+                        .and_then(|a| a.icon)
+                        .unwrap_or(Tool::Desktop),
+                ),
+                Launch::Path(path) => match self.tex_dock(ctx, path) {
+                    Some(t) => DockPic::Picture(t),
+                    None => DockPic::Tool(Tool::Desktop),
+                },
             };
-            let tex = match &pin.target {
-                Launch::Path(path) => self.tex_file(ctx, path, true),
-                _ => None,
-            };
-            let c = rect.center() - vec2(0.0, 1.5);
-            if tex.is_some() {
-                round_icon(ui, rect, tex.as_ref(), state, false, resp.hovered(), pal);
-            } else {
-                round_disc(ui, rect, state, resp.hovered(), pal);
-                match tool {
-                    Some(t) => icons::paint_tool(&p, Rect::from_center_size(c, vec2(14.0, 14.0)), t, pal.text),
-                    None => icons::paint_folder(&p, Rect::from_center_size(c, vec2(15.0, 15.0)), icons::FOLDER),
-                }
-            }
+            dock_icon(ui, rect, &pic, state, false, &resp, pal);
             return resp;
         }
         if state == 2 {

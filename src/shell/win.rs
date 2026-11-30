@@ -498,6 +498,90 @@ pub fn icon_rgba(hicon: isize) -> Option<(usize, usize, Vec<u8>)> {
     }
 }
 
+/// A program's icon for the dock-like panel: from the 256-pixel icons where
+/// there is one, without empty margins, 96 pixels wide.
+pub fn dock_icon_rgba(path: &Path) -> Option<(usize, usize, Vec<u8>)> {
+    let raw = if path.to_string_lossy().starts_with("shell:") {
+        file_icon_rgba(path, true)
+    } else {
+        system_icon(path, 4 /* SHIL_JUMBO */)
+            // Without a large picture the list holds a small one in its corner.
+            .filter(|(w, _, px)| content(px, *w).is_some_and(|c| c.2 - c.0 > 64 || c.3 - c.1 > 64))
+            .or_else(|| system_icon(path, 2 /* SHIL_EXTRALARGE */))
+            .or_else(|| file_icon_rgba(path, true))
+    };
+    let (w, h, px) = raw?;
+    Some(fit_icon(w, h, px))
+}
+
+fn system_icon(path: &Path, which: i32) -> Option<(usize, usize, Vec<u8>)> {
+    use windows_sys::Win32::UI::Controls::ImageList_GetIcon;
+    use windows_sys::Win32::UI::Shell::SHGetImageList;
+    const IID_IIMAGELIST: windows_sys::core::GUID = windows_sys::core::GUID::from_u128(0x46eb5926_582e_4017_9fdf_e8998daa0950);
+    let w = wide(path.as_os_str());
+    unsafe {
+        let mut info: SHFILEINFOW = std::mem::zeroed();
+        if SHGetFileInfoW(w.as_ptr(), 0, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, 0x4000 /* SHGFI_SYSICONINDEX */) == 0 {
+            return None;
+        }
+        let mut list: *mut c_void = null_mut();
+        if SHGetImageList(which, &IID_IIMAGELIST, &mut list) < 0 || list.is_null() {
+            return None;
+        }
+        let icon = ImageList_GetIcon(list as isize, info.iIcon, 0x1 /* ILD_TRANSPARENT */);
+        if icon.is_null() {
+            return None;
+        }
+        let px = icon_rgba(icon as isize);
+        DestroyIcon(icon);
+        px
+    }
+}
+
+/// Where a picture has something: left, top, right, bottom.
+fn content(px: &[u8], w: usize) -> Option<(usize, usize, usize, usize)> {
+    let mut b: Option<(usize, usize, usize, usize)> = None;
+    for (i, p) in px.chunks_exact(4).enumerate() {
+        if p[3] > 24 {
+            let (x, y) = (i % w, i / w);
+            b = Some(match b {
+                None => (x, y, x + 1, y + 1),
+                Some(c) => (c.0.min(x), c.1.min(y), c.2.max(x + 1), c.3.max(y + 1)),
+            });
+        }
+    }
+    b
+}
+
+/// Cut the empty margins off (keeping it square) and bring it to 96 pixels, so
+/// all icons look equally large.
+fn fit_icon(w: usize, h: usize, px: Vec<u8>) -> (usize, usize, Vec<u8>) {
+    const SIZE: u32 = 96;
+    let Some((l, t, r, b)) = content(&px, w) else { return (w, h, px) };
+    let side = (r - l).max(b - t) as u32;
+    // Blend with premultiplied colours, or see-through edges turn dark.
+    let mut sq = image::Rgba32FImage::new(side, side);
+    let (ox, oy) = ((side as usize - (r - l)) / 2, (side as usize - (b - t)) / 2);
+    for y in t..b {
+        for x in l..r {
+            let p = &px[(y * w + x) * 4..][..4];
+            let a = p[3] as f32 / 255.0;
+            let c = |k: usize| p[k] as f32 / 255.0 * a;
+            sq.put_pixel((x - l + ox) as u32, (y - t + oy) as u32, image::Rgba([c(0), c(1), c(2), a]));
+        }
+    }
+    let out = image::imageops::resize(&sq, SIZE, SIZE, image::imageops::FilterType::CatmullRom);
+    let mut v = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for p in out.pixels() {
+        let a = p[3].clamp(0.0, 1.0);
+        for k in 0..3 {
+            v.push(if a > 0.0 { (p[k] / a * 255.0).round().clamp(0.0, 255.0) as u8 } else { 0 });
+        }
+        v.push((a * 255.0).round() as u8);
+    }
+    (SIZE as usize, SIZE as usize, v)
+}
+
 /// The icon Windows shows for a file (works for .lnk, .exe, documents, folders).
 pub fn file_icon_rgba(path: &Path, large: bool) -> Option<(usize, usize, Vec<u8>)> {
     let w = wide(path.as_os_str());
@@ -1219,4 +1303,30 @@ fn set_accent(h: isize, state: u32, color: u32) {
     let mut policy = AccentPolicy { state, flags: 0, color, animation: 0 };
     let mut data = CompositionData { attribute: 19, data: &mut policy as *mut _ as *mut c_void, size: std::mem::size_of::<AccentPolicy>() };
     unsafe { f(h as HWND, &mut data) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icons_lose_their_margins() {
+        // A 20x10 red block at (5, 8) in an empty 64x64 picture.
+        let mut px = vec![0u8; 64 * 64 * 4];
+        for y in 8..18 {
+            for x in 5..25 {
+                px[(y * 64 + x) * 4..][..4].copy_from_slice(&[255, 0, 0, 255]);
+            }
+        }
+        assert_eq!(content(&px, 64), Some((5, 8, 25, 18)));
+        let (w, h, out) = fit_icon(64, 64, px);
+        assert_eq!((w, h), (96, 96));
+        let at = |x: usize, y: usize| &out[(y * 96 + x) * 4..][..4];
+        // As wide as the picture, centred vertically, colour kept.
+        assert_eq!(at(48, 48), &[255, 0, 0, 255]);
+        assert!(at(1, 48)[3] > 200 && at(94, 48)[3] > 200);
+        assert_eq!(at(48, 5)[3], 0);
+        // Nothing in it: left alone.
+        assert_eq!(fit_icon(8, 8, vec![0; 256]).0, 8);
+    }
 }

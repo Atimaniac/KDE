@@ -147,8 +147,8 @@ pub fn weekday_short(d: u32) -> &'static str {
 
 const PL: &[(&str, &str)] = &[
     // ---- file manager
-    ("Slim taskbar", "Smukły pasek zadań"),
-    ("A lower, clearer panel with round icons", "Niższy, bardziej przejrzysty pasek z okrągłymi ikonami"),
+    ("Dock-like taskbar", "Pasek zadań jak dok"),
+    ("Large icons that fill the panel, without window titles", "Duże ikony wypełniające pasek, bez tytułów okien"),
     ("Round window buttons", "Okrągłe przyciski okien"),
     ("Delfin's windows get their own title bar and fade in and out", "Okna Delfina mają własny pasek tytułu i płynnie się pojawiają oraz znikają"),
     ("Soft folder icons", "Delikatne ikony folderów"),

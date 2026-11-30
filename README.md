@@ -63,7 +63,7 @@ Breeze Dark / Breeze Light look, written in Rust with egui.
   `Win+X` menu, `Win+I` Settings, `Win+A` quick settings, `Win+1…9` pinned apps, the keyboard language
   indicator and safely removing USB drives. Sound devices are switched in Settings and quick settings.
 - **Looks** (optional, Settings › Personalization › Colors): round window buttons on a title bar of their own with fading
-  windows, a slim taskbar with round icons, softly coloured folders.
+  windows, a dock-like taskbar with large icons, softly coloured folders.
 - **Full-screen start menu** (optional, Settings › Personalization › Colors): tiles (pinned, recently used, system), a grid of
   all apps and the search, on frosted glass; fades in and out.
 - **Frosted glass** (Settings › Personalization › Colors): the blurred wallpaper shows through every Delfin window,
