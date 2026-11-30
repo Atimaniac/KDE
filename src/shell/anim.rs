@@ -69,6 +69,19 @@ fn duration() -> Duration {
     })
 }
 
+/// How long the full-screen start menu takes to fade in and out.
+pub fn fade_times() -> (Duration, Duration) {
+    let ms = Duration::from_millis;
+    if effect() == Effect::None {
+        return (ms(0), ms(0));
+    }
+    match SPEED.load(Ordering::Relaxed) {
+        0 => (ms(80), ms(150)),
+        2 => (ms(220), ms(480)),
+        _ => (ms(120), ms(260)),
+    }
+}
+
 /// Pop-ups that get the effects (not the tooltip or the volume pop-up).
 pub fn animated(title: &str) -> bool {
     matches!(

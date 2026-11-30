@@ -54,6 +54,11 @@ mod imp {
         config_looked: Option<Instant>,
         hwnd: isize,
         caption: Option<u32>,
+        /// The picture is needed even with frosted glass off.
+        wanted: bool,
+        chrome: bool,
+        soft_icons: bool,
+        fx: (u8, u8),
     }
 
     static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -65,6 +70,31 @@ mod imp {
 
     pub fn on() -> bool {
         with(|s| s.on)
+    }
+
+    /// Delfin's own title bar (see `chrome`).
+    pub fn chrome() -> bool {
+        with(|s| s.chrome)
+    }
+
+    pub fn soft_icons() -> bool {
+        with(|s| s.soft_icons)
+    }
+
+    /// How long windows fade in and out (the pop-ups' effect speed).
+    pub fn window_fades() -> (Duration, Duration) {
+        let ms = Duration::from_millis;
+        match with(|s| s.fx) {
+            (0, _) => (ms(0), ms(0)),
+            (_, 0) => (ms(90), ms(90)),
+            (_, 2) => (ms(320), ms(340)),
+            _ => (ms(150), ms(170)),
+        }
+    }
+
+    /// The full-screen start menu is in use: keep the picture ready.
+    pub fn want(on: bool) {
+        with(|s| s.wanted = on);
     }
 
     /// How much colour covers the blurred picture (0–100).
@@ -102,6 +132,9 @@ mod imp {
             s.on = c.frost;
             s.dark = c.dark;
             s.strength = c.frost_strength;
+            s.chrome = c.chrome;
+            s.soft_icons = c.soft_icons;
+            s.fx = (c.win_fx, c.win_fx_speed);
             s.shell |= shell;
             s.config_time = t;
             s.looked = None;
@@ -134,9 +167,9 @@ mod imp {
 
     /// The same at once (this window just saved the settings).
     pub fn refresh_now(ctx: &egui::Context) -> Option<(bool, Palette)> {
-        let before = with(|s| (s.on, s.dark, s.strength));
+        let before = with(|s| (s.on, s.dark, s.strength, s.chrome, s.soft_icons));
         let dark = read(false);
-        if with(|s| (s.on, s.dark, s.strength)) == before {
+        if with(|s| (s.on, s.dark, s.strength, s.chrome, s.soft_icons)) == before {
             return None;
         }
         crate::theme::apply(ctx, dark);
@@ -252,11 +285,16 @@ mod imp {
 
     fn paint(ctx: &egui::Context) {
         let (on, shell) = with(|s| (s.on, s.shell));
-        if !on {
+        let (title, inner) = ctx.input(|i| (i.viewport().title.clone().unwrap_or_default(), i.viewport().inner_rect));
+        // The full-screen start menu lies on frosted glass in any case.
+        let menu = shell && title == crate::shell::fullmenu::TITLE;
+        if !on && !menu {
+            if shell && with(|s| s.wanted) {
+                check(ctx); // have the picture ready for it
+            }
             caption(None);
             return;
         }
-        let (title, inner) = ctx.input(|i| (i.viewport().title.clone().unwrap_or_default(), i.viewport().inner_rect));
         if shell && skipped(&title) {
             return;
         }
@@ -386,6 +424,9 @@ mod stub {
     }
     pub fn strength() -> u8 {
         0
+    }
+    pub fn soft_icons() -> bool {
+        false
     }
     pub fn start(ctx: &egui::Context) -> bool {
         let dark = crate::config::Config::load().dark;

@@ -2155,6 +2155,7 @@ impl eframe::App for App {
             self.applied_dark = self.cfg.dark;
         }
         let pal = theme::palette(self.cfg.dark);
+        crate::chrome::title_bar(ctx, &pal);
 
         self.poll_jobs();
         self.handle_keys(ctx);

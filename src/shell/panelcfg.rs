@@ -13,6 +13,10 @@ pub struct PanelCfg {
     pub tray_shown: BTreeSet<String>,
     /// Pinned apps and windows in the middle of the panel.
     pub centre: bool,
+    /// The start menu fills the screen.
+    pub full_menu: bool,
+    /// Lower panel with round icons.
+    pub slim: bool,
 }
 
 fn file() -> Option<PathBuf> {
@@ -27,6 +31,8 @@ impl PanelCfg {
             match line.split_once('=') {
                 Some(("hidden_tiles", v)) => c.hidden_tiles = v.trim().parse().unwrap_or(0),
                 Some(("centre", v)) => c.centre = v.trim() == "1",
+                Some(("full_menu", v)) => c.full_menu = v.trim() == "1",
+                Some(("slim", v)) => c.slim = v.trim() == "1",
                 Some(("tray", v)) => {
                     c.tray_shown.insert(v.trim().to_lowercase());
                 }
@@ -38,7 +44,7 @@ impl PanelCfg {
 
     pub fn save(&self) {
         let Some(f) = file() else { return };
-        let mut s = format!("hidden_tiles={}\ncentre={}\n", self.hidden_tiles, self.centre as u8);
+        let mut s = format!("hidden_tiles={}\ncentre={}\nfull_menu={}\nslim={}\n", self.hidden_tiles, self.centre as u8, self.full_menu as u8, self.slim as u8);
         for t in &self.tray_shown {
             s += &format!("tray={t}\n");
         }

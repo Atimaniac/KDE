@@ -406,6 +406,7 @@ impl eframe::App for TaskMgr {
             self.pal = pal;
         }
         let pal = self.pal;
+        crate::chrome::title_bar(ctx, &pal);
         let snap = self.snap.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let s = &snap;
 

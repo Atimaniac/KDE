@@ -10,6 +10,7 @@
 pub(crate) mod anim;
 pub(crate) mod audio;
 mod desktop;
+pub(crate) mod fullmenu;
 pub mod install;
 mod kbd;
 mod media;
@@ -43,7 +44,25 @@ use chrono::Datelike;
 use std::time::{Duration, Instant};
 use tray::{Click, TrayIcon};
 
-const PANEL_H: f32 = 44.0;
+/// The slim panel is on.
+static SLIM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn slim() -> bool {
+    SLIM.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Height of the panel, and of what stands on it.
+fn panel_h() -> f32 {
+    if slim() {
+        34.0
+    } else {
+        44.0
+    }
+}
+
+fn item_h() -> f32 {
+    panel_h() - 8.0
+}
 const LAUNCHER_W: f32 = 780.0;
 const LAUNCHER_H: f32 = 540.0;
 const PANEL_TITLE: &str = "Delfin Panel";
@@ -66,7 +85,7 @@ pub fn run() -> Result<(), eframe::Error> {
             .with_resizable(false)
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_inner_size([1024.0, PANEL_H])
+            .with_inner_size([1024.0, panel_h()])
             .with_position([0.0, 0.0]),
         // No waiting for the screen's refresh: the panel and each open pop-up
         // (the volume display always exists) are separate surfaces drawn in
@@ -164,6 +183,7 @@ struct ShellApp {
     // launcher
     apps: Vec<AppEntry>,
     launcher_open: bool,
+    start: fullmenu::FullMenu,
     launcher_query: String,
     /// Category picked on the left; `None` = empty list until you type.
     launcher_cat: Option<Category>,
@@ -305,6 +325,9 @@ impl ShellApp {
         let mut cfg = Config::load();
         cfg.aero &= !cfg.frost;
         crate::frost::start_shell(&cc.egui_ctx);
+        let panel_cfg = panelcfg::PanelCfg::load();
+        crate::frost::want(panel_cfg.full_menu);
+        SLIM.store(panel_cfg.slim, std::sync::atomic::Ordering::Relaxed);
         Self::apply_theme(&cfg, &cc.egui_ctx);
         anim::configure(cfg.win_fx, cfg.win_fx_speed);
         spawn_look_waiter(cc.egui_ctx.clone());
@@ -359,6 +382,7 @@ impl ShellApp {
             hidden_for_desktop: Vec::new(),
             apps,
             launcher_open: false,
+            start: Default::default(),
             launcher_query: String::new(),
             launcher_cat: None,
             launcher_sel: 0,
@@ -512,7 +536,7 @@ impl ShellApp {
         let (_, h_px) = win::screen_px();
         (
             (x_points * ppp) as i32,
-            h_px - ((self.lift + PANEL_H) * ppp).round() as i32,
+            h_px - ((self.lift + panel_h()) * ppp).round() as i32,
         )
     }
 
@@ -520,7 +544,7 @@ impl ShellApp {
     fn panel_rect_px(&self, ctx: &egui::Context, r: Rect) -> [i32; 4] {
         let ppp = ctx.pixels_per_point();
         let (_, h_px) = win::screen_px();
-        let top = h_px as f32 - (self.lift + PANEL_H) * ppp;
+        let top = h_px as f32 - (self.lift + panel_h()) * ppp;
         [
             (r.left() * ppp) as i32,
             (top + r.top() * ppp) as i32,
@@ -556,7 +580,7 @@ impl ShellApp {
         underline: bool,
         pal: &Palette,
     ) -> egui::Response {
-        let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 36.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(28.0, item_h()), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(rect, 4.0, pal.hover);
         }
@@ -634,9 +658,13 @@ impl ShellApp {
             self.launcher_query.clear();
             self.launcher_focus_pending = true;
             self.launcher_seen_focus = false;
+            self.start.open();
             self.power_armed = None;
         } else {
             self.launcher_closed_at = Instant::now();
+            if self.panel_cfg.full_menu {
+                self.start.closing = Some(Instant::now());
+            }
         }
         self.launcher_open = open;
     }
@@ -732,7 +760,7 @@ impl ShellApp {
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([W, H])
-            .with_position([screen.x - W - 8.0, screen.y - self.lift - PANEL_H - H - 8.0]);
+            .with_position([screen.x - W, screen.y - self.lift - panel_h() - H]);
 
         let mut close = false;
         let mut settings = false;
@@ -1024,7 +1052,7 @@ impl ShellApp {
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([tiles::WIDTH, h])
-            .with_position([screen.x - tiles::WIDTH, screen.y - self.lift - PANEL_H - h]);
+            .with_position([screen.x - tiles::WIDTH, screen.y - self.lift - panel_h() - h]);
         let status = tiles::Status { dnd: self.dnd, wired: self.wired.clone(), wifi: self.wifi_sig };
 
         let mut close = false;
@@ -1212,7 +1240,7 @@ impl ShellApp {
     fn place_panel(&mut self, ctx: &egui::Context) {
         let ppp = ctx.pixels_per_point();
         let (w_px, h_px) = win::screen_px();
-        let panel_px = (PANEL_H * ppp).round() as i32;
+        let panel_px = (panel_h() * ppp).round() as i32;
         // Explorer still running (trying the shell out): sit just above its taskbar.
         let explorer_px = win::explorer_taskbar_px(self.own_pid);
         let key = (w_px, h_px, panel_px + explorer_px * 10_000);
@@ -1223,8 +1251,8 @@ impl ShellApp {
         self.lift = explorer_px as f32 / ppp;
         let w = w_px as f32 / ppp;
         let h = h_px as f32 / ppp;
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(0.0, h - self.lift - PANEL_H)));
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(w, PANEL_H)));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(0.0, h - self.lift - panel_h())));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(w, panel_h())));
         win::set_work_area(panel_px + explorer_px);
     }
 
@@ -1239,7 +1267,7 @@ impl ShellApp {
     /// What is playing, with its own controls.
     fn media_slot(&mut self, ui: &mut Ui, ctx: &egui::Context, pal: &Palette, actions: &mut Vec<PanelAction>, hovered: &mut Option<(String, f32)>) {
         if let Some(track) = self.media.current() {
-            let (r, _) = ui.allocate_exact_size(vec2(340.0, 36.0), Sense::hover());
+            let (r, _) = ui.allocate_exact_size(vec2(340.0, item_h()), Sense::hover());
             self.media_x = r.left();
             if let Some(t) = self.media_widget(ui, ctx, r, &track, pal, actions) {
                 *hovered = Some((t, r.left() + 120.0));
@@ -1259,7 +1287,8 @@ impl ShellApp {
         egui::CentralPanel::default()
             .frame(
                 Frame::none()
-                    .fill(pal.window)
+                    // The slim panel shows more of the wallpaper.
+                    .fill(if slim() && crate::frost::on() { pal.window.gamma_multiply(0.62) } else { pal.window })
                     .inner_margin(Margin::symmetric(6.0, 4.0)),
             )
             .show(ctx, |ui| {
@@ -1351,7 +1380,7 @@ impl ShellApp {
                         .cloned()
                         .collect();
                     let n = tasks.len().max(1) as f32;
-                    let bw = ((avail - 4.0 * n) / n).clamp(40.0, if centre { 170.0 } else { 220.0 });
+                    let bw = if slim() { 34.0 } else { ((avail - 4.0 * n) / n).clamp(40.0, if centre { 170.0 } else { 220.0 }) };
                     for t in &tasks {
                         let active = t.hwnd == self.last_fg && !t.minimized;
                         let tex = self.tex_window(ctx, t.hwnd);
@@ -1395,7 +1424,7 @@ impl ShellApp {
                         // rest is in quick settings › Do not disturb, and Win+N).
                         let n = self.notifier.count();
                         if n > 0 || self.notif_open {
-                            let (r, resp) = ui.allocate_exact_size(vec2(30.0, 36.0), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(30.0, item_h()), Sense::click());
                             let p = ui.painter();
                             if self.notif_open {
                                 p.rect_filled(r, 4.0, pal.select);
@@ -1420,7 +1449,7 @@ impl ShellApp {
                         // half keeps its own tooltip, wheel and right-click.
                         {
                             ui.add_space(6.0);
-                            let (r, resp) = ui.allocate_exact_size(vec2(70.0, 36.0), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(70.0, item_h()), Sense::click());
                             let halves = r.split_left_right_at_x(r.center().x);
                             let pos = resp.hover_pos();
                             let p = ui.painter();
@@ -1468,7 +1497,7 @@ impl ShellApp {
                         // Keyboard language (only with more than one layout).
                         if self.layouts.len() > 1 {
                             if let Some(cur) = kbd::current() {
-                                let (r, resp) = ui.allocate_exact_size(vec2(32.0, 36.0), Sense::click());
+                                let (r, resp) = ui.allocate_exact_size(vec2(32.0, item_h()), Sense::click());
                                 if resp.hovered() {
                                     ui.painter().rect_filled(r, 4.0, pal.hover);
                                 }
@@ -1483,7 +1512,7 @@ impl ShellApp {
                         }
                         // Safely remove hardware (only while a USB drive is in).
                         if !self.usb_drives.is_empty() {
-                            let (r, resp) = ui.allocate_exact_size(vec2(28.0, 36.0), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(28.0, item_h()), Sense::click());
                             if resp.hovered() {
                                 ui.painter().rect_filled(r, 4.0, pal.hover);
                             }
@@ -1501,7 +1530,7 @@ impl ShellApp {
                         let live: Vec<isize> = icons_now.iter().map(|i| i.hwnd).collect();
                         self.tray_exe.retain(|h, _| live.contains(h));
                         if !icons_now.is_empty() {
-                            let (r, resp) = ui.allocate_exact_size(vec2(22.0, 36.0), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(22.0, item_h()), Sense::click());
                             self.overflow_x = r.center().x;
                             if self.overflow_open {
                                 ui.painter().rect_filled(r, 6.0, pal.header);
@@ -1688,6 +1717,143 @@ impl ShellApp {
 
     // ------------------------------------------------------------ launcher
 
+    /// The full-screen start menu (see `fullmenu`), fading in and out.
+    fn full_menu_viewport(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let screen = Self::screen_points(ctx);
+        let (fade_in, fade_out) = anim::fade_times();
+        if self.start.closing.is_some_and(|t| t.elapsed() >= fade_out) {
+            // Faded away: the window goes with this frame.
+            self.start.closing = None;
+            return;
+        }
+        let pal = &if crate::frost::on() { *pal } else { theme::frost_palette(self.cfg.dark, 45, true) };
+        // A point taller than the screen: a window of exactly its size makes
+        // the graphics driver switch to full-screen presentation and flash.
+        let builder = ViewportBuilder::default()
+            .with_title(fullmenu::TITLE)
+            .with_transparent(true)
+            .with_visible(false)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_inner_size([screen.x, screen.y + 1.0])
+            .with_position([0.0, 0.0]);
+        let mut start = std::mem::take(&mut self.start);
+        let (apps, pins, recent) = (std::mem::take(&mut self.apps), self.pins.clone(), self.recent.clone());
+        let mut acts = Vec::new();
+        let mut lost_focus = false;
+        ctx.show_viewport_immediate(ViewportId::from_hash_of("delfin_full_menu"), builder, |ctx, _| {
+            let closing = start.closing;
+            match win::reveal_faded(fullmenu::TITLE) {
+                None => ctx.request_repaint(),
+                Some(h) => {
+                    // The fade starts with the first frame that is on screen.
+                    let part = |t: Duration, whole: Duration| (t.as_secs_f32() / whole.as_secs_f32().max(0.001)).min(1.0);
+                    let a = match (closing, start.opened) {
+                        (Some(t), _) => 1.0 - part(t.elapsed(), fade_out),
+                        (None, Some(t)) => part(t.elapsed(), fade_in),
+                        (None, None) => {
+                            start.opened = Some(Instant::now());
+                            0.0
+                        }
+                    };
+                    win::click_through(h, closing.is_some());
+                    win::set_alpha(h, (a * 255.0) as u8);
+                    if a < 1.0 {
+                        ctx.request_repaint();
+                    }
+                }
+            }
+            let focused = ctx.input(|i| i.viewport().focused);
+            if focused == Some(true) {
+                start.seen_focus = true;
+            }
+            if closing.is_none() {
+                if !start.seen_focus {
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                lost_focus = start.seen_focus && focused == Some(false) || ctx.input(|i| i.viewport().close_requested());
+            }
+            // A few new icons per frame: reading them all would hold up the opening.
+            let mut budget = 6;
+            egui::CentralPanel::default().frame(Frame::none().fill(pal.window)).show(ctx, |ui| {
+                let d = fullmenu::Data { apps: &apps, pins: &pins, recent: &recent };
+                let mut icon = |ctx: &egui::Context, t: &Launch, tool: Option<Tool>| match (tool, t) {
+                    (Some(t), _) => fullmenu::Icon::Tool(t),
+                    (None, Launch::Cmd(c)) if c == "delfin" => fullmenu::Icon::Folder,
+                    (None, Launch::Cmd(_)) => fullmenu::Icon::Tool(Tool::Desktop),
+                    (None, Launch::Path(p)) => {
+                        let known = self.textures.contains_key(&format!("L:{}", p.display()));
+                        if !known && budget == 0 {
+                            ctx.request_repaint();
+                            return fullmenu::Icon::None;
+                        }
+                        if !known {
+                            budget -= 1;
+                        }
+                        match self.tex_file(ctx, p, true) {
+                            Some(t) => fullmenu::Icon::Picture(t),
+                            None => fullmenu::Icon::Tool(Tool::Desktop),
+                        }
+                    }
+                };
+                let pins_now = &pins;
+                let menu = |name: &str, target: &Launch| app_menu(pins_now, name, target);
+                let got = start.ui(ui, pal, &d, &mut icon, &menu);
+                if closing.is_none() {
+                    acts = got;
+                }
+            });
+        });
+        self.start = start;
+        self.apps = apps;
+        let mut close = lost_focus;
+        let mut hand_back = false;
+        for a in acts {
+            use fullmenu::Act;
+            match a {
+                Act::Launch(l, name) => {
+                    if let Some(n) = name {
+                        startmenu::push_recent(&mut self.recent, &n);
+                    }
+                    match &l {
+                        Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => {
+                            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("C:\\"));
+                            let _ = crate::platform::open_terminal(&home);
+                        }
+                        l => self.launch(l),
+                    }
+                    close = true;
+                }
+                Act::Menu(c) => {
+                    self.menu_cmds.push(c);
+                    ctx.request_repaint();
+                }
+                Act::Power(p) => self.power(p),
+                Act::Lock => {
+                    win::run_hidden("rundll32.exe user32.dll,LockWorkStation");
+                    close = true;
+                }
+                Act::DelfinSettings => {
+                    self.settings_open = true;
+                    close = true;
+                }
+                Act::Close => {
+                    close = true;
+                    hand_back = true;
+                }
+            }
+        }
+        if close && self.start.closing.is_none() {
+            self.open_launcher(false);
+            if hand_back {
+                win::focus_back(self.last_fg);
+            }
+            ctx.request_repaint();
+        }
+    }
+
     fn launcher_viewport(&mut self, ctx: &egui::Context, pal: &Palette) {
         let aero = self.cfg.aero;
         let screen = Self::screen_points(ctx);
@@ -1700,7 +1866,7 @@ impl ShellApp {
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([LAUNCHER_W, LAUNCHER_H])
-            .with_position([4.0, screen.y - self.lift - PANEL_H - LAUNCHER_H - 4.0]);
+            .with_position([4.0, screen.y - self.lift - panel_h() - LAUNCHER_H - 4.0]);
 
         let mut close = false;
         let mut launch: Option<(Launch, Option<String>)> = None;
@@ -2172,7 +2338,7 @@ ui.ctx().request_repaint();
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size(size)
-            .with_position([x, screen.y - self.lift - PANEL_H - size.y]);
+            .with_position([x, screen.y - self.lift - panel_h() - size.y]);
 
         let mut close = false;
         let mut flip: Option<String> = None;
@@ -2329,7 +2495,7 @@ ui.ctx().request_repaint();
             .with_active(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size(size)
-            .with_position([screen.x - size.x - 10.0, screen.y - self.lift - PANEL_H - size.y - 10.0]);
+            .with_position([screen.x - size.x - 10.0, screen.y - self.lift - panel_h() - size.y - 10.0]);
 
         let mut clicked = false;
         let mut dismissed = false;
@@ -2424,7 +2590,7 @@ ui.ctx().request_repaint();
             .with_active(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size(size)
-            .with_position([left, screen.y - self.lift - PANEL_H - size.y - 4.0]);
+            .with_position([left, screen.y - self.lift - panel_h() - size.y - 4.0]);
         ctx.show_viewport_immediate(
             ViewportId::from_hash_of("delfin_tooltip"),
             builder,
@@ -2474,6 +2640,8 @@ ui.ctx().request_repaint();
         self.cfg.aero = c.aero && !c.frost;
         crate::frost::reload_shell();
         self.panel_cfg = panelcfg::PanelCfg::load();
+        crate::frost::want(self.panel_cfg.full_menu);
+        SLIM.store(self.panel_cfg.slim, std::sync::atomic::Ordering::Relaxed);
         self.cfg.aero_color = c.aero_color;
         self.cfg.aero_strength = c.aero_strength;
         self.cfg.win_fx = c.win_fx;
@@ -2609,7 +2777,7 @@ ui.ctx().request_repaint();
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([W, H])
-            .with_position([screen.x - W - 8.0, screen.y - self.lift - PANEL_H - H - 8.0]);
+            .with_position([screen.x - W, screen.y - self.lift - panel_h() - H]);
         let mut close = false;
         let mut open: Option<notify::Toast> = None;
         let mut dismiss: Vec<u32> = Vec::new();
@@ -2708,7 +2876,7 @@ ui.ctx().request_repaint();
             .with_active(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([W, h])
-            .with_position([screen.x - W - 12.0, screen.y - self.lift - PANEL_H - h - 12.0]);
+            .with_position([screen.x - W - 12.0, screen.y - self.lift - panel_h() - h - 12.0]);
         let mut open = false;
         let mut dismiss = false;
         let mut hovered = false;
@@ -2881,7 +3049,9 @@ impl eframe::App for ShellApp {
         if self.switcher.is_some() {
             self.switcher_viewport(ctx, &pal);
         }
-        if self.launcher_open {
+        if self.start.closing.is_some() || (self.launcher_open && self.panel_cfg.full_menu) {
+            self.full_menu_viewport(ctx, &pal);
+        } else if self.launcher_open {
             self.launcher_viewport(ctx, &pal);
         }
         if self.overflow_open {
@@ -2922,7 +3092,7 @@ impl eframe::App for ShellApp {
         // Closing effects: pop-ups that were open and are closing now (their
         // windows still exist until this frame ends).
         let open_now: Vec<&'static str> = [
-            ("Delfin Launcher", self.launcher_open),
+            ("Delfin Launcher", self.launcher_open && !self.panel_cfg.full_menu),
             ("Delfin Quick Settings", self.quick_open),
             ("Delfin Calendar", self.calendar_open),
             ("Delfin Media", self.media_open),
@@ -2957,8 +3127,23 @@ fn uv_full() -> Rect {
 }
 
 
+/// Menu entries for an app in a start menu.
+fn app_menu(pins: &[self::pins::Pin], name: &str, target: &Launch) -> Vec<(String, MenuCmd)> {
+    let mut v = Vec::new();
+    if pins.iter().any(|p| p.same_target(target)) {
+        v.push((crate::i18n::tr("Unpin from taskbar").to_string(), MenuCmd::Unpin(target.clone())));
+    } else {
+        v.push((crate::i18n::tr("Pin to taskbar").to_string(), MenuCmd::Pin(self::pins::Pin::new(name.to_string(), target.clone()))));
+    }
+    if let Some(f) = real_file(target) {
+        v.push((crate::i18n::tr("Open file location").to_string(), MenuCmd::Location(f.clone())));
+        v.push((crate::i18n::tr("Properties").to_string(), MenuCmd::Props(f)));
+    }
+    v
+}
+
 fn launcher_button(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 36.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, item_h()), Sense::click());
     let p = ui.painter();
     if open {
         p.rect_filled(rect, 4.0, pal.select);
@@ -2976,6 +3161,49 @@ fn launcher_button(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
     resp
 }
 
+/// The slim panel's icon: a disc, the program's picture cut round in it.
+/// `state`: 0 not running, 1 running, 2 in front.
+fn round_icon(ui: &Ui, rect: Rect, tex: Option<&TextureHandle>, state: u8, dimmed: bool, hovered: bool, pal: &Palette) {
+    round_disc(ui, rect, state, hovered, pal);
+    let p = ui.painter();
+    let c = rect.center() - vec2(0.0, 1.5);
+    let ir = Rect::from_center_size(c, vec2(17.0, 17.0));
+    match tex {
+        Some(t) => {
+            p.add(egui::epaint::RectShape {
+                rect: ir,
+                rounding: 5.0.into(),
+                fill: if dimmed { Color32::from_white_alpha(120) } else { Color32::WHITE },
+                stroke: Stroke::NONE,
+                blur_width: 0.0,
+                fill_texture_id: t.id(),
+                uv: uv_full(),
+            });
+        }
+        None => icons::paint_tool(p, ir, Tool::Desktop, pal.dim),
+    }
+}
+
+/// The disc behind it and the mark below it.
+fn round_disc(ui: &Ui, rect: Rect, state: u8, hovered: bool, pal: &Palette) {
+    let p = ui.painter();
+    let c = rect.center() - vec2(0.0, 1.5);
+    let light = pal.text.r() < 128;
+    let disc = if light { Color32::from_rgba_premultiplied(110, 110, 112, 112) } else { Color32::from_rgba_premultiplied(26, 26, 28, 26) };
+    p.circle_filled(c, 11.5, if state == 2 { pal.select } else { disc });
+    if hovered {
+        p.circle_filled(c, 11.5, pal.hover);
+    }
+    if state == 2 {
+        p.circle_stroke(c, 11.5, Stroke::new(1.3_f32, pal.accent));
+    }
+    if state > 0 {
+        let w = if state == 2 { 5.0 } else { 2.0 };
+        let y = rect.bottom() - 0.5;
+        p.line_segment([pos2(c.x - w, y), pos2(c.x + w, y)], Stroke::new(2.0_f32, if state == 2 { pal.accent } else { pal.dim }));
+    }
+}
+
 fn task_button(
     ui: &mut Ui,
     title: &str,
@@ -2985,8 +3213,10 @@ fn task_button(
     tex: Option<&TextureHandle>,
     pal: &Palette,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
-    if ui.is_rect_visible(rect) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, item_h()), Sense::click());
+    if slim() && ui.is_rect_visible(rect) {
+        round_icon(ui, rect, tex, if active { 2 } else { 1 }, minimized, resp.hovered(), pal);
+    } else if ui.is_rect_visible(rect) {
         let p = ui.painter();
         if active {
             p.rect_filled(rect, 4.0, pal.select);
@@ -3034,7 +3264,7 @@ fn task_button(
 
 fn clock(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
     let now = chrono::Local::now();
-    let (rect, resp) = ui.allocate_exact_size(vec2(92.0, 36.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(92.0, item_h()), Sense::click());
     let p = ui.painter();
     if open {
         p.rect_filled(rect, 4.0, pal.select);
@@ -3042,17 +3272,17 @@ fn clock(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
         p.rect_filled(rect, 4.0, pal.hover);
     }
     p.text(
-        pos2(rect.center().x, rect.center().y - 8.0),
+        pos2(rect.center().x, rect.center().y - if slim() { 6.0 } else { 8.0 }),
         Align2::CENTER_CENTER,
         now.format("%H:%M").to_string(),
-        FontId::proportional(17.0),
+        FontId::proportional(if slim() { 13.0 } else { 17.0 }),
         pal.text,
     );
     p.text(
-        pos2(rect.center().x, rect.center().y + 10.0),
+        pos2(rect.center().x, rect.center().y + if slim() { 7.5 } else { 10.0 }),
         Align2::CENTER_CENTER,
         now.format("%d.%m.%Y").to_string(),
-        FontId::proportional(13.0),
+        FontId::proportional(if slim() { 11.0 } else { 13.0 }),
         pal.dim,
     );
     resp
@@ -3456,7 +3686,8 @@ impl ShellApp {
         } else if resp.hovered() {
             p.rect_filled(info, 4.0, pal.hover);
         }
-        let art_r = Rect::from_min_size(pos2(info.left() + 3.0, info.center().y - 15.0), vec2(30.0, 30.0));
+        let a = r.height().min(30.0);
+        let art_r = Rect::from_min_size(pos2(info.left() + 3.0, info.center().y - a / 2.0), vec2(a, a));
         match self.media_art(ctx, track) {
             Some(t) => {
                 ui.painter().image(t, art_r, uv_full(), Color32::WHITE);
@@ -3472,8 +3703,8 @@ impl ShellApp {
         let time_w = if time.is_empty() { 0.0 } else { 44.0 };
         let text = Rect::from_min_max(pos2(art_r.right() + 8.0, info.top()), pos2(info.right() - time_w - 4.0, info.bottom()));
         let clip = p.with_clip_rect(text);
-        clip.text(pos2(text.left(), info.center().y - 7.0), Align2::LEFT_CENTER, &track.title, FontId::proportional(13.0), pal.text);
-        clip.text(pos2(text.left(), info.center().y + 9.0), Align2::LEFT_CENTER, &track.artist, FontId::proportional(11.5), pal.dim);
+        clip.text(pos2(text.left(), info.center().y - if slim() { 6.0 } else { 7.0 }), Align2::LEFT_CENTER, &track.title, FontId::proportional(if slim() { 12.0 } else { 13.0 }), pal.text);
+        clip.text(pos2(text.left(), info.center().y + if slim() { 7.0 } else { 9.0 }), Align2::LEFT_CENTER, &track.artist, FontId::proportional(if slim() { 10.5 } else { 11.5 }), pal.dim);
         if !time.is_empty() {
             p.text(pos2(info.right() - 4.0, info.center().y), Align2::RIGHT_CENTER, time, FontId::proportional(12.0), pal.dim);
         }
@@ -3569,7 +3800,7 @@ impl ShellApp {
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([MEDIA_W, MEDIA_H])
-            .with_position([x, screen.y - self.lift - PANEL_H - MEDIA_H - 8.0]);
+            .with_position([x, screen.y - self.lift - panel_h() - MEDIA_H - 8.0]);
 
         let mut close = false;
         let mut cmds: Vec<media::Cmd> = Vec::new();
@@ -3814,7 +4045,7 @@ impl ShellApp {
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([PREVIEW_W, PREVIEW_H])
-            .with_position([x, screen.y - self.lift - PANEL_H - PREVIEW_H - 6.0]);
+            .with_position([x, screen.y - self.lift - panel_h() - PREVIEW_H - 6.0]);
         let ppp = ctx.pixels_per_point();
         let task = self.tasks.iter().find(|t| t.hwnd == p.hwnd).cloned();
         let icon = self.tex_window(ctx, p.hwnd);
@@ -3954,7 +4185,7 @@ impl ShellApp {
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([OSD_W, OSD_H])
-            .with_position([(screen.x - OSD_W) / 2.0, screen.y - self.lift - PANEL_H - OSD_H - 24.0]);
+            .with_position([(screen.x - OSD_W) / 2.0, screen.y - self.lift - panel_h() - OSD_H - 24.0]);
         let (level, muted) = self.vol_state.unwrap_or((0.0, false));
         let mut hidden = self.osd_hidden;
         ctx.show_viewport_immediate(ViewportId::from_hash_of("delfin_osd"), builder, |ctx, _| {
@@ -4008,7 +4239,7 @@ fn is_devmgr_cmd(c: &str) -> bool {
 
 /// Something picked in a right-click menu.
 #[derive(Clone)]
-enum MenuCmd {
+pub(crate) enum MenuCmd {
     Launch(Launch),
     Pin(pins::Pin),
     Unpin(Launch),
@@ -4066,18 +4297,9 @@ impl ShellApp {
 
     /// Menu entries for an app in the launcher or on the desktop.
     fn app_menu_items(&self, name: &str, target: &Launch) -> Vec<(String, MenuCmd)> {
-        let mut v = Vec::new();
-        if self.pins.iter().any(|p| p.same_target(target)) {
-            v.push((crate::i18n::tr("Unpin from taskbar").to_string(), MenuCmd::Unpin(target.clone())));
-        } else {
-            v.push((crate::i18n::tr("Pin to taskbar").to_string(), MenuCmd::Pin(pins::Pin::new(name.to_string(), target.clone()))));
-        }
-        if let Some(f) = real_file(target) {
-            v.push((crate::i18n::tr("Open file location").to_string(), MenuCmd::Location(f.clone())));
-            v.push((crate::i18n::tr("Properties").to_string(), MenuCmd::Props(f)));
-        }
-        v
+        app_menu(&self.pins, name, target)
     }
+
 
     fn open_pin_menu(&mut self, i: usize, x: f32, wins: Vec<isize>) {
         self.preview = None;
@@ -4241,8 +4463,31 @@ impl ShellApp {
 
     /// A pinned app on the panel. `state`: 0 not running, 1 running, 2 in front.
     fn pin_button(&mut self, ui: &mut Ui, ctx: &egui::Context, pin: &pins::Pin, state: u8, pal: &Palette) -> egui::Response {
-        let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 36.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(if slim() { 32.0 } else { 40.0 }, item_h()), Sense::click());
         let p = ui.painter().clone();
+        if slim() {
+            let tool = match &pin.target {
+                Launch::Cmd(c) if c == "delfin" => None,
+                Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => Some(Tool::Terminal),
+                Launch::Cmd(c) => self.apps.iter().find(|a| matches!(&a.target, Launch::Cmd(x) if x.eq_ignore_ascii_case(c))).and_then(|a| a.icon).or(Some(Tool::Desktop)),
+                Launch::Path(_) => None,
+            };
+            let tex = match &pin.target {
+                Launch::Path(path) => self.tex_file(ctx, path, true),
+                _ => None,
+            };
+            let c = rect.center() - vec2(0.0, 1.5);
+            if tex.is_some() {
+                round_icon(ui, rect, tex.as_ref(), state, false, resp.hovered(), pal);
+            } else {
+                round_disc(ui, rect, state, resp.hovered(), pal);
+                match tool {
+                    Some(t) => icons::paint_tool(&p, Rect::from_center_size(c, vec2(14.0, 14.0)), t, pal.text),
+                    None => icons::paint_folder(&p, Rect::from_center_size(c, vec2(15.0, 15.0)), icons::FOLDER),
+                }
+            }
+            return resp;
+        }
         if state == 2 {
             p.rect_filled(rect, 4.0, pal.select);
         } else if resp.hovered() {
@@ -4290,7 +4535,7 @@ impl ShellApp {
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([MENU_W, h])
-            .with_position([x, screen.y - self.lift - PANEL_H - h - 6.0]);
+            .with_position([x, screen.y - self.lift - panel_h() - h - 6.0]);
         let mut picked: Option<MenuCmd> = None;
         let mut close = false;
         ctx.show_viewport_immediate(ViewportId::from_hash_of("delfin_panel_menu"), builder, |ctx, _| {

@@ -70,6 +70,7 @@ impl eframe::App for RenameBox {
             self.pal = pal;
         }
         let pal = self.pal;
+        crate::chrome::title_bar(ctx, &pal);
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut apply = false;
         egui::CentralPanel::default()

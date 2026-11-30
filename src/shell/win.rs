@@ -216,7 +216,7 @@ pub fn reveal_popup(title: &str, activate: bool) -> bool {
         let ex = (ex | 0x80 /* WS_EX_TOOLWINDOW */) & !0x4_0000 /* WS_EX_APPWINDOW */;
         SetWindowLongPtrW(hw, -20, ex);
         // These two grow out of the panel: no rounded bottom edge.
-        if !matches!(title, "Delfin Quick Settings" | "Delfin Tray") {
+        if !matches!(title, "Delfin Quick Settings" | "Delfin Tray" | "Delfin Calendar" | "Delfin Notifications") {
             round_corners(h);
         }
         // Opening effect (Settings › Personalization): starts invisible.
@@ -229,6 +229,53 @@ pub fn reveal_popup(title: &str, activate: bool) -> bool {
         }
     }
     true
+}
+
+/// Show a hidden pop-up fully see-through, to be faded in with `set_alpha`.
+/// Its window, once there is one.
+pub fn reveal_faded(title: &str) -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW;
+    let h = find_window(title)?;
+    let hw = h as HWND;
+    unsafe {
+        if IsWindowVisible(hw) == 0 {
+            let ex = GetWindowLongPtrW(hw, -20 /* GWL_EXSTYLE */);
+            // WS_EX_TOOLWINDOW | WS_EX_LAYERED, not WS_EX_APPWINDOW
+            SetWindowLongPtrW(hw, -20, (ex | 0x80 | 0x8_0000) & !0x4_0000);
+            set_alpha(h, 0);
+            ShowWindow(hw, 5 /* SW_SHOW */);
+            SetForegroundWindow(hw);
+        }
+    }
+    Some(h)
+}
+
+/// Opacity of a layered window.
+pub fn set_alpha(h: isize, alpha: u8) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetLayeredWindowAttributes;
+    unsafe { SetLayeredWindowAttributes(h as HWND, 0, alpha, 2 /* LWA_ALPHA */) };
+}
+
+/// Let clicks fall through a (fading) window, or take them again.
+pub fn click_through(h: isize, on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW;
+    unsafe {
+        let ex = GetWindowLongPtrW(h as HWND, -20);
+        let new = if on { ex | 0x20 /* WS_EX_TRANSPARENT */ } else { ex & !0x20 };
+        if new != ex {
+            SetWindowLongPtrW(h as HWND, -20, new);
+        }
+    }
+}
+
+/// Give the keyboard back to a window (if it is still there and not minimized).
+pub fn focus_back(h: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsIconic;
+    unsafe {
+        if h != 0 && IsWindow(h as HWND) != 0 && IsIconic(h as HWND) == 0 {
+            SetForegroundWindow(h as HWND);
+        }
+    }
 }
 
 pub fn set_shell_window(h: isize) {

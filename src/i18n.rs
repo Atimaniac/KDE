@@ -147,6 +147,17 @@ pub fn weekday_short(d: u32) -> &'static str {
 
 const PL: &[(&str, &str)] = &[
     // ---- file manager
+    ("Slim taskbar", "Smukły pasek zadań"),
+    ("A lower, clearer panel with round icons", "Niższy, bardziej przejrzysty pasek z okrągłymi ikonami"),
+    ("Round window buttons", "Okrągłe przyciski okien"),
+    ("Delfin's windows get their own title bar and fade in and out", "Okna Delfina mają własny pasek tytułu i płynnie się pojawiają oraz znikają"),
+    ("Soft folder icons", "Delikatne ikony folderów"),
+    ("Softly coloured folders with a sign on Documents, Pictures and the like", "Foldery w stonowanym kolorze, ze znakiem na Dokumentach, Obrazach itp."),
+    ("Full-screen start menu", "Menu start na cały ekran"),
+    ("Tiles and all apps on frosted glass instead of the menu window", "Kafelki i wszystkie aplikacje na matowym szkle zamiast okna menu"),
+    ("Pinned", "Przypięte"),
+    ("All apps", "Wszystkie aplikacje"),
+    ("Tiles", "Kafelki"),
     ("Frosted glass", "Matowe szkło"),
     ("The blurred wallpaper shows through every Delfin window, in light and dark mode", "Rozmyta tapeta prześwituje przez wszystkie okna Delfina, w jasnym i ciemnym trybie"),
     ("Opacity", "Krycie"),

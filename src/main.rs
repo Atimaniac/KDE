@@ -4,6 +4,7 @@
 mod app;
 #[cfg(windows)]
 mod archive;
+mod chrome;
 mod config;
 #[cfg(windows)]
 mod devmgr;

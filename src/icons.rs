@@ -117,13 +117,15 @@ pub fn paint_entry_icon(p: &Painter, rect: Rect, is_dir: bool, ext: &str, pal: &
 
 /// Breeze-like flat folder.
 pub fn paint_folder(p: &Painter, rect: Rect, base: Color32) {
+    let soft = crate::frost::soft_icons();
+    let base = if soft && base == FOLDER { Color32::from_rgb(0xa4, 0xb4, 0xe6) } else { base };
     let s = rect.width().min(rect.height());
     let w = s * 0.92;
     let h = s * 0.74;
     let left = rect.center().x - w / 2.0;
     let top = rect.center().y - h / 2.0;
-    let r = (s * 0.06).max(1.0);
-    let back = darken(base, 0.72);
+    let r = (s * if soft { 0.11 } else { 0.06 }).max(1.0);
+    let back = darken(base, if soft { 0.80 } else { 0.72 });
 
     // tab + back sheet
     p.rect_filled(
@@ -151,6 +153,67 @@ pub fn paint_folder(p: &Painter, rect: Rect, base: Color32) {
         ],
         Stroke::new((s * 0.025).max(1.0), lighten(base, 0.35)),
     );
+}
+
+/// A sign on the front of the user's well-known folders (soft icons only).
+pub fn paint_folder_sign(p: &Painter, rect: Rect, path: &std::path::Path) {
+    use std::sync::OnceLock;
+    static KNOWN: OnceLock<Vec<(std::path::PathBuf, u8)>> = OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        [
+            (dirs::desktop_dir(), 0),
+            (dirs::document_dir(), 1),
+            (dirs::download_dir(), 2),
+            (dirs::audio_dir(), 3),
+            (dirs::picture_dir(), 4),
+            (dirs::video_dir(), 5),
+        ]
+        .into_iter()
+        .filter_map(|(d, k)| Some((d?, k)))
+        .collect()
+    });
+    let Some((_, sign)) = known.iter().find(|(d, _)| d == path) else { return };
+    let s = rect.width().min(rect.height());
+    let c = rect.center() + vec2(0.0, s * 0.10);
+    let k = s * 0.145;
+    let col = Color32::from_rgba_unmultiplied(0x2c, 0x38, 0x66, 200);
+    let st = Stroke::new((s * 0.035).max(1.0), col);
+    let line = |pts: &[(f32, f32)]| {
+        p.add(Shape::line(pts.iter().map(|&(x, y)| c + vec2(x, y) * k).collect(), st));
+    };
+    match sign {
+        0 => {
+            p.rect_stroke(Rect::from_center_size(c - vec2(0.0, k * 0.25), vec2(k * 2.2, k * 1.4)), k * 0.15, st);
+            line(&[(0.0, 0.45), (0.0, 0.95)]);
+            line(&[(-0.6, 0.95), (0.6, 0.95)]);
+        }
+        1 => {
+            for y in [-0.7, 0.0, 0.7] {
+                line(&[(-0.9, y), (if y > 0.5 { 0.3 } else { 0.9 }, y)]);
+            }
+        }
+        2 => {
+            line(&[(0.0, -1.0), (0.0, 0.5)]);
+            line(&[(-0.6, 0.0), (0.0, 0.6), (0.6, 0.0)]);
+            line(&[(-0.9, 1.0), (0.9, 1.0)]);
+        }
+        3 => {
+            line(&[(-0.3, 0.6), (-0.3, -0.9), (0.8, -1.1), (0.8, 0.4)]);
+            p.circle_filled(c + vec2(-0.6, 0.65) * k, k * 0.34, col);
+            p.circle_filled(c + vec2(0.5, 0.45) * k, k * 0.34, col);
+        }
+        4 => {
+            line(&[(-1.1, 0.9), (-0.3, -0.3), (0.2, 0.4), (0.5, 0.0), (1.1, 0.9), (-1.1, 0.9)]);
+            p.circle_filled(c + vec2(0.6, -0.7) * k, k * 0.22, col);
+        }
+        _ => {
+            p.add(Shape::convex_polygon(
+                [(-0.6, -0.9), (0.9, 0.0), (-0.6, 0.9)].iter().map(|&(x, y)| c + vec2(x, y) * k).collect(),
+                col,
+                Stroke::NONE,
+            ));
+        }
+    }
 }
 
 /// Sheet of paper with a folded corner and a coloured type band.

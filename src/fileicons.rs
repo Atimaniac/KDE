@@ -92,6 +92,9 @@ fn load(_path: &Path, _tier: u8) -> Option<Pixels> {
 pub fn paint(p: &Painter, rect: Rect, path: &Path, is_dir: bool, ext: &str, pal: &Palette) {
     if is_dir || !has_own_icon(ext) {
         crate::icons::paint_entry_icon(p, rect, is_dir, ext, pal);
+        if is_dir && crate::frost::soft_icons() {
+            crate::icons::paint_folder_sign(p, rect, path);
+        }
         return;
     }
     let w = rect.width();

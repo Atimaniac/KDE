@@ -298,6 +298,7 @@ impl eframe::App for DevMgr {
             self.pal = pal;
         }
         let pal = self.pal;
+        crate::chrome::title_bar(ctx, &pal);
         let (devs, busy) = {
             let mut s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
             if let Some((ok, m)) = s.result.take() {

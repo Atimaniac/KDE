@@ -208,6 +208,7 @@ impl eframe::App for Bin {
             self.pal = pal;
         }
         let pal = self.pal;
+        crate::chrome::title_bar(ctx, &pal);
         if ctx.input(|i| i.key_pressed(egui::Key::F5)) && !self.busy {
             self.reload(ctx);
         }

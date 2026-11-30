@@ -454,6 +454,8 @@ struct Cached {
     look: crate::config::Config,
     win_anim: bool,
     centre: bool,
+    full_menu: bool,
+    slim: bool,
 }
 
 impl Settings {
@@ -641,7 +643,10 @@ impl Settings {
                 self.cached.fit = sys::wallpaper_fit();
                 self.cached.look = crate::config::Config::load();
                 self.cached.win_anim = sys::windows_animations();
-                self.cached.centre = crate::shell::panelcfg::PanelCfg::load().centre;
+                let panel = crate::shell::panelcfg::PanelCfg::load();
+                self.cached.centre = panel.centre;
+                self.cached.full_menu = panel.full_menu;
+                self.cached.slim = panel.slim;
                 self.cached.transparency = sys::transparency();
                 self.wallpaper = sys::wallpaper();
                 self.load_wallpaper(ctx);
@@ -933,6 +938,7 @@ impl eframe::App for Settings {
             self.dark = dark;
             self.pal = pal;
         }
+        crate::chrome::title_bar(ctx, &self.pal);
         self.poll(ctx);
         // Redraw on input and when background work finishes; timers only for
         // what changes by itself.
@@ -2716,6 +2722,37 @@ impl Settings {
             theme::notify_shell();
         }
 
+        let mut slim = self.cached.slim;
+        let mut slim_changed = false;
+        row_with(ui, lk, Some(Ico::Monitor), tr("Slim taskbar"), tr("A lower, clearer panel with round icons"), false, 160.0, |ui| {
+            slim_changed = switch(ui, &pal, &mut slim);
+        });
+        if slim_changed {
+            self.cached.slim = slim;
+            let mut p = crate::shell::panelcfg::PanelCfg::load();
+            p.slim = slim;
+            p.save();
+            theme::notify_shell();
+        }
+        row_with(ui, lk, Some(Ico::Monitor), tr("Round window buttons"), tr("Delfin's windows get their own title bar and fade in and out"), false, 160.0, |ui| {
+            changed |= switch(ui, &pal, &mut cfg.chrome);
+        });
+        row_with(ui, lk, Some(Ico::Brush), tr("Soft folder icons"), tr("Softly coloured folders with a sign on Documents, Pictures and the like"), false, 160.0, |ui| {
+            changed |= switch(ui, &pal, &mut cfg.soft_icons);
+        });
+        let mut full = self.cached.full_menu;
+        let mut full_changed = false;
+        row_with(ui, lk, Some(Ico::Monitor), tr("Full-screen start menu"), tr("Tiles and all apps on frosted glass instead of the menu window"), false, 160.0, |ui| {
+            full_changed = switch(ui, &pal, &mut full);
+        });
+        if full_changed {
+            self.cached.full_menu = full;
+            let mut p = crate::shell::panelcfg::PanelCfg::load();
+            p.full_menu = full;
+            p.save();
+            theme::notify_shell();
+        }
+
         // Aero glass for Delfin's panel, start menu and pop-ups.
         let aero_before = cfg.aero;
         row_with(
@@ -2777,6 +2814,8 @@ impl Settings {
             let mut saved = crate::config::Config::load();
             saved.frost = cfg.frost;
             saved.frost_strength = cfg.frost_strength;
+            saved.chrome = cfg.chrome;
+            saved.soft_icons = cfg.soft_icons;
             saved.aero = cfg.aero;
             saved.aero_color = cfg.aero_color;
             saved.aero_strength = cfg.aero_strength;

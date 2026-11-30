@@ -39,6 +39,10 @@ pub struct Config {
     /// Frosted glass in every Delfin window, and how much colour covers it (0–100).
     pub frost: bool,
     pub frost_strength: u8,
+    /// Delfin's own title bar (round buttons) and fading windows.
+    pub chrome: bool,
+    /// Softly coloured folders with a sign on the well-known ones.
+    pub soft_icons: bool,
 }
 
 impl Default for Config {
@@ -63,6 +67,8 @@ impl Default for Config {
             tm_update_ms: 1000,
             frost: false,
             frost_strength: 45,
+            chrome: false,
+            soft_icons: false,
         }
     }
 }
@@ -121,6 +127,8 @@ impl Config {
                 "win_fx" => c.win_fx = v.parse().unwrap_or(3),
                 "win_fx_speed" => c.win_fx_speed = v.parse().unwrap_or(1),
                 "frost" => c.frost = v == "1",
+                "chrome" => c.chrome = v == "1",
+                "soft_icons" => c.soft_icons = v == "1",
                 "frost_strength" => c.frost_strength = v.parse::<u8>().unwrap_or(45).min(100),
                 "tm_update_ms" => c.tm_update_ms = v.parse().unwrap_or(1000),
                 "aero_strength" => {
@@ -186,6 +194,7 @@ impl Config {
         s += &format!("win_fx={}\nwin_fx_speed={}\n", self.win_fx, self.win_fx_speed);
         s += &format!("tm_update_ms={}\n", self.tm_update_ms);
         s += &format!("frost={}\nfrost_strength={}\n", b(self.frost), self.frost_strength);
+        s += &format!("chrome={}\nsoft_icons={}\n", b(self.chrome), b(self.soft_icons));
         for p in &self.places {
             s += &format!("place={}\n", p.display());
         }
