@@ -1013,6 +1013,11 @@ pub static PANEL_WINDOWS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(V
 /// Wake the panel when a window appears, goes away, changes its title, is
 /// minimized or restored, or the foreground window changes. The panel only
 /// redraws then (and for the clock), instead of polling every half second.
+///
+/// The shell hook (what Explorer's taskbar uses) reports top-level windows
+/// only. Accessibility events would also do, but every program sends them for
+/// each caret move, cursor move, scroll bar and changing text, and each of
+/// those would be carried over to Delfin; only a few low-volume ones are kept.
 pub fn spawn_window_events(ctx: egui::Context) {
     let _ = EVENTS_CTX.set(ctx);
     std::thread::Builder::new()
@@ -1025,20 +1030,62 @@ pub fn spawn_window_events(ctx: egui::Context) {
             for (a, b) in [
                 (0x0003u32, 0x0003u32), // EVENT_SYSTEM_FOREGROUND
                 (0x0016, 0x0017),       // EVENT_SYSTEM_MINIMIZESTART / END
-                (0x8000, 0x8003),       // EVENT_OBJECT_CREATE / DESTROY / SHOW / HIDE
-                (0x800B, 0x800C),       // EVENT_OBJECT_LOCATIONCHANGE / NAMECHANGE
                 (0x000A, 0x000B),       // EVENT_SYSTEM_MOVESIZESTART / END (snapping)
             ] {
                 SetWinEventHook(a, b, null_mut(), Some(win_event), 0, 0, OUTOFCONTEXT | SKIPOWNPROCESS);
             }
+            shell_hook_window();
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-                // Dispatched: the snapping timer and preview window live on this thread.
+                // Dispatched: the shell hook, the snapping timer and preview window live on this thread.
                 windows_sys::Win32::UI::WindowsAndMessaging::TranslateMessage(&msg);
                 windows_sys::Win32::UI::WindowsAndMessaging::DispatchMessageW(&msg);
             }
         })
         .ok();
+}
+
+static SHELLHOOK_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Window titles are on the panel (not with the dock-like one): title changes matter.
+pub static TITLES_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// A hidden window that gets the shell's news about top-level windows.
+unsafe fn shell_hook_window() {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, WNDCLASSW};
+    let class = wide("DelfinShellHook");
+    let wc = WNDCLASSW { lpfnWndProc: Some(shell_hook_proc), hInstance: GetModuleHandleW(null()), lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
+    RegisterClassW(&wc);
+    // A top-level window (message-only ones don't get the shell's messages), never shown.
+    let h = CreateWindowExW(0x80 /* WS_EX_TOOLWINDOW */, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+    if h.is_null() {
+        return;
+    }
+    SHELLHOOK_MSG.store(RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()), std::sync::atomic::Ordering::Relaxed);
+    RegisterShellHookWindow(h);
+}
+
+unsafe extern "system" fn shell_hook_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    use std::sync::atomic::Ordering;
+    let hook = SHELLHOOK_MSG.load(Ordering::Relaxed);
+    if hook != 0 && msg == hook {
+        let delay = match wp as u32 & 0x7fff {
+            // HSHELL_REDRAW: a title or icon changed (also "flashing").
+            6 if !TITLES_SHOWN.load(Ordering::Relaxed) && wp as u32 & 0x8000 == 0 => None,
+            6 => Some(250),
+            // created, destroyed, activated, minimize / restore (GETMINRECT),
+            // full-screen apps (RUDEAPPACTIVATED, 0x8004 → 4 here), monitor changes
+            1 | 2 | 4 | 5 | 16 | 53 | 54 => Some(60),
+            _ => None,
+        };
+        WINDOWS_DIRTY.store(true, Ordering::Relaxed);
+        if let (Some(d), Some(ctx)) = (delay, EVENTS_CTX.get()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(d));
+        }
+        let _ = lp;
+        return 0;
+    }
+    windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, msg, wp, lp)
 }
 
 unsafe extern "system" fn win_event(

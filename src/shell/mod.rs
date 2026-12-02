@@ -281,6 +281,7 @@ struct ShellApp {
     osd: Option<Instant>,
     /// The volume pop-up window is hidden (so it isn't hidden again every frame).
     osd_hidden: bool,
+    osd_last: Instant,
     // what is playing (browser, Spotify, …) and its flyout
     media: media::Media,
     media_open: bool,
@@ -296,6 +297,8 @@ struct ShellApp {
     updater: crate::update::Updater,
     // shared
     textures: HashMap<String, Option<TextureHandle>>,
+    /// Large icons coming from their thread, and those asked for.
+    dock_icons: (std::sync::mpsc::Sender<DockIcon>, Receiver<DockIcon>, std::collections::HashSet<String>),
     hotkeys: Receiver<win::Hotkey>,
     // pinned apps
     pins: Vec<pins::Pin>,
@@ -345,6 +348,7 @@ impl ShellApp {
         let panel_cfg = panelcfg::PanelCfg::load();
         crate::frost::want(panel_cfg.full_menu);
         SLIM.store(panel_cfg.slim, std::sync::atomic::Ordering::Relaxed);
+        win::TITLES_SHOWN.store(!panel_cfg.slim, std::sync::atomic::Ordering::Relaxed);
         Self::apply_theme(&cfg, &cc.egui_ctx);
         anim::configure(cfg.win_fx, cfg.win_fx_speed);
         spawn_look_waiter(cc.egui_ctx.clone());
@@ -456,6 +460,7 @@ impl ShellApp {
             preview_last_hover: long_ago,
             osd: None,
             osd_hidden: false,
+            osd_last: long_ago,
             media: media::Media::start(cc.egui_ctx.clone()),
             media_open: false,
             media_seen_focus: false,
@@ -466,6 +471,7 @@ impl ShellApp {
             switcher: None,
             updater: crate::update::Updater::default(),
             textures: HashMap::new(),
+            dock_icons: { let (tx, rx) = channel(); (tx, rx, Default::default()) },
             hotkeys: rx,
             pins: pins::load(),
             pins_mtime: pins::modified(),
@@ -498,16 +504,26 @@ impl ShellApp {
     }
 
     /// A program's large icon (see `win::dock_icon_rgba`).
+    /// Read on a thread of their own (a 256-pixel icon takes a few
+    /// milliseconds, enough to make the panel stutter when several come at
+    /// once); until it is there, the small icon stands in.
     fn tex_dock(&mut self, ctx: &egui::Context, path: &Path) -> Option<TextureHandle> {
         let key = format!("D:{}", path.display());
-        if let Some(t) = self.textures.get(&key) {
-            return t.clone();
+        while let Ok((k, px)) = self.dock_icons.1.try_recv() {
+            let t = px.map(|(w, h, px)| ctx.load_texture(k.clone(), egui::ColorImage::from_rgba_unmultiplied([w, h], &px), egui::TextureOptions::LINEAR));
+            self.textures.insert(k, t);
         }
-        let t = win::dock_icon_rgba(path).map(|(w, h, px)| {
-            ctx.load_texture(key.clone(), egui::ColorImage::from_rgba_unmultiplied([w, h], &px), egui::TextureOptions::LINEAR)
-        });
-        self.textures.insert(key, t.clone());
-        t
+        if let Some(t) = self.textures.get(&key) {
+            return t.clone().or_else(|| self.tex_file(ctx, path, true));
+        }
+        if self.dock_icons.2.insert(key.clone()) {
+            let (tx, path, ctx) = (self.dock_icons.0.clone(), path.to_path_buf(), ctx.clone());
+            DOCK_ICONS.get_or_init(spawn_dock_icons).lock().unwrap_or_else(|p| p.into_inner()).send(Box::new(move || {
+                let _ = tx.send((key, win::dock_icon_rgba(&path)));
+                ctx.request_repaint();
+            })).ok();
+        }
+        self.tex_file(ctx, path, true)
     }
 
     /// A window's large icon: its program's, or the window's own where the
@@ -2684,6 +2700,7 @@ ui.ctx().request_repaint();
         self.panel_cfg = panelcfg::PanelCfg::load();
         crate::frost::want(self.panel_cfg.full_menu);
         SLIM.store(self.panel_cfg.slim, std::sync::atomic::Ordering::Relaxed);
+        win::TITLES_SHOWN.store(!self.panel_cfg.slim, std::sync::atomic::Ordering::Relaxed);
         self.cfg.aero_color = c.aero_color;
         self.cfg.aero_strength = c.aero_strength;
         self.cfg.win_fx = c.win_fx;
@@ -3042,6 +3059,7 @@ impl eframe::App for ShellApp {
                     }
                     self.vol_state = self.qp.volume_state();
                     self.osd = Some(Instant::now());
+                    self.osd_last = Instant::now();
                 }
                 win::Hotkey::TaskManager => {
                     if let Ok(me) = std::env::current_exe() {
@@ -3123,9 +3141,14 @@ impl eframe::App for ShellApp {
         if self.preview.is_some() {
             self.preview_viewport(ctx, &pal);
         }
-        // Always there (hidden when idle): creating a window takes about a
-        // second, too slow for a pop-up that lives 1.5 s.
-        self.osd_viewport(ctx, &pal);
+        // Kept (hidden) for a minute after it was last shown: creating a window
+        // takes a moment, too long for a pop-up that lives 1.5 s, but a hidden
+        // window is drawn with every frame of the panel.
+        if self.osd.is_some() || self.osd_last.elapsed() < Duration::from_secs(60) {
+            self.osd_viewport(ctx, &pal);
+        } else {
+            self.osd_hidden = false;
+        }
         if self.settings_open {
             self.settings_viewport(ctx, &pal);
         }
@@ -3202,6 +3225,22 @@ fn launcher_button(ui: &mut Ui, open: bool, pal: &Palette) -> egui::Response {
     }
     p.circle_stroke(c, 5.5 * k, Stroke::new(1.2_f32 * k, Color32::WHITE));
     resp
+}
+
+type DockIcon = (String, Option<(usize, usize, Vec<u8>)>);
+type Job = Box<dyn FnOnce() + Send>;
+static DOCK_ICONS: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
+
+/// One thread that reads icons, one after the other.
+fn spawn_dock_icons() -> std::sync::Mutex<std::sync::mpsc::Sender<Job>> {
+    let (tx, rx) = channel::<Job>();
+    let _ = std::thread::Builder::new().name("delfin-icons".into()).spawn(move || {
+        unsafe { windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0x2) };
+        while let Ok(job) = rx.recv() {
+            job();
+        }
+    });
+    std::sync::Mutex::new(tx)
 }
 
 enum DockPic {
