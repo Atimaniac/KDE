@@ -107,6 +107,28 @@ mod imp {
         std::fs::metadata(f).and_then(|m| m.modified()).ok()
     }
 
+    /// winit asks Windows for raw mouse and keyboard input, so that while a
+    /// Delfin window (or the desktop) is in front every movement of a 1000 Hz
+    /// mouse wakes the process and redraws a window, for nothing: egui works
+    /// from the window's own messages. Hand the raw input back.
+    fn stop_raw_input() {
+        #[repr(C)]
+        struct RawInputDevice {
+            usage_page: u16,
+            usage: u16,
+            flags: u32,
+            target: *mut c_void,
+        }
+        #[link(name = "user32")]
+        extern "system" {
+            fn RegisterRawInputDevices(devices: *const RawInputDevice, n: u32, size: u32) -> i32;
+        }
+        const RIDEV_REMOVE: u32 = 0x1;
+        // Generic desktop: 2 mouse, 6 keyboard.
+        let list = [2u16, 6].map(|usage| RawInputDevice { usage_page: 1, usage, flags: RIDEV_REMOVE, target: std::ptr::null_mut() });
+        unsafe { RegisterRawInputDevices(list.as_ptr(), list.len() as u32, std::mem::size_of::<RawInputDevice>() as u32) };
+    }
+
     /// Set a window's look up from the settings. True for dark mode.
     pub fn start(ctx: &egui::Context) -> bool {
         let dark = read(false);
@@ -122,6 +144,7 @@ mod imp {
     }
 
     fn install(ctx: &egui::Context) {
+        stop_raw_input();
         ctx.on_begin_pass("frost", Arc::new(paint));
     }
 

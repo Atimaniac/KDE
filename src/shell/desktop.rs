@@ -309,10 +309,18 @@ unsafe fn paint(hwnd: HWND) {
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut rc);
-    // Drawn off screen first: no flicker.
+    // Only the part that changed (an icon under the pointer, not the whole
+    // screen), drawn off screen first: no flicker.
+    let pr = ps.rcPaint;
+    let (pw, ph) = (pr.right - pr.left, pr.bottom - pr.top);
+    if pw <= 0 || ph <= 0 {
+        EndPaint(hwnd, &ps);
+        return;
+    }
     let mem = CreateCompatibleDC(hdc);
-    let bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+    let bmp = CreateCompatibleBitmap(hdc, pw, ph);
     let old_bmp = SelectObject(mem, bmp);
+    SetViewportOrgEx(mem, -pr.left, -pr.top, null_mut());
     draw_wallpaper(mem, &rc);
     STATE.with(|s| {
         let s = s.borrow();
@@ -357,7 +365,7 @@ unsafe fn paint(hwnd: HWND) {
         }
         SelectObject(mem, old_font);
     });
-    BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+    BitBlt(hdc, pr.left, pr.top, pw, ph, mem, pr.left, pr.top, SRCCOPY);
     SelectObject(mem, old_bmp);
     DeleteObject(bmp);
     DeleteDC(mem);
@@ -627,10 +635,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let mut s = s.borrow_mut();
                 let Some(st) = s.as_mut() else { return (false, false) };
                 let c = st.hover != h;
+                let old = st.hover;
                 st.hover = h;
                 let t = !st.tracking;
                 st.tracking = true;
-                (c, t)
+                if c {
+                    // Just the icon left and the one under the pointer.
+                    let l = layout(st);
+                    for i in [old, h].into_iter().flatten() {
+                        let r = cell_rect(&l, i);
+                        InvalidateRect(hwnd, &r, 0);
+                    }
+                }
+                (false, t)
             });
             if track {
                 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
@@ -645,11 +662,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         0x02A3 /* WM_MOUSELEAVE */ => {
             STATE.with(|s| {
                 if let Some(st) = s.borrow_mut().as_mut() {
-                    st.hover = None;
+                    if let Some(i) = st.hover.take() {
+                        let r = cell_rect(&layout(st), i);
+                        InvalidateRect(hwnd, &r, 0);
+                    }
                     st.tracking = false;
                 }
             });
-            InvalidateRect(hwnd, null(), 0);
             0
         }
         WM_KEYDOWN => {
