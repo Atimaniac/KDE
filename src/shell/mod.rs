@@ -121,13 +121,14 @@ pub fn run() -> Result<(), eframe::Error> {
     r
 }
 
-/// With vsync off nothing spaces the frames out: keep them at most 120 a
-/// second (an effect that redraws every frame would otherwise spin a core).
+/// With vsync off nothing spaces the frames out: keep them at most 60 a
+/// second: enough for the panel and its fades, and a pointer moving over it
+/// (every movement redraws) costs half of what it did at 120.
 fn pace_frames() {
     static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(t) = *last {
-        if let Some(rest) = Duration::from_micros(8_300).checked_sub(t.elapsed()) {
+        if let Some(rest) = Duration::from_micros(16_600).checked_sub(t.elapsed()) {
             std::thread::sleep(rest);
         }
     }
