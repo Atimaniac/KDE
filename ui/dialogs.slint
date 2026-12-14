@@ -1,0 +1,72 @@
+// Small windows that ask one thing.
+
+import { Theme } from "theme.slint";
+import { Button, TextField } from "widgets.slint";
+
+// `delfin.exe --rename <path>`: a new name for a file or a folder.
+export component RenameDialog inherits Window {
+    in property <string> window-title;
+    in property <string> prompt;
+    in property <string> error;
+    in property <string> rename-text;
+    in property <string> cancel-text;
+    in-out property <string> name;
+    callback rename(string);
+    callback cancel();
+
+    title: root.window-title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    width: 420px;
+    height: 158px;
+
+    // Select bytes 0..`to` of the name (the name without its extension).
+    public function select-name(to: int) {
+        field.select(0, to);
+    }
+
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            Text {
+                text: root.prompt;
+                color: Theme.text;
+                overflow: elide;
+            }
+            field := TextField {
+                text <=> root.name;
+                accepted(t) => { root.rename(t); }
+            }
+            Text {
+                height: 16px;
+                text: root.error;
+                color: Theme.danger;
+                font-size: 9pt;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: root.rename-text;
+                    primary: true;
+                    clicked => { root.rename(root.name); }
+                }
+                Button {
+                    text: root.cancel-text;
+                    clicked => { root.cancel(); }
+                }
+            }
+        }
+    }
+}

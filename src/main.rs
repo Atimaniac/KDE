@@ -39,6 +39,8 @@ mod dragdrop;
 mod nativemenu;
 #[cfg(windows)]
 mod slint_shell;
+#[cfg(windows)]
+mod ui;
 mod theme;
 #[cfg(windows)]
 mod taskmgr;
@@ -102,7 +104,10 @@ fn main() -> Result<(), eframe::Error> {
         }
         if let Some(i) = args.iter().position(|a| a == "--rename") {
             if let Some(p) = args.get(i + 1) {
-                return renamebox::run(std::path::PathBuf::from(p));
+                if let Err(e) = renamebox::run(std::path::PathBuf::from(p)) {
+                    platform::message("Delfin", &e.to_string());
+                }
+                return Ok(());
             }
         }
         if has("--screenshot") {

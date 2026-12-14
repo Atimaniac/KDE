@@ -2,6 +2,11 @@
 // The Rust side (src/slint_shell.rs) fills the models and handles the callbacks.
 
 import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// Windows that are not part of the panel (their own files).
+export { RenameDialog } from "dialogs.slint";
+export { Theme }
 
 export struct TaskItem {
     id: int,            // window handle, or -(pin index + 1) for a pin without windows
@@ -18,21 +23,6 @@ export struct TrayItem {
     id: int,
     tip: string,
     icon: image,
-}
-
-// The colours of the whole shell: KDE's Arc Dark colour scheme.
-export global Theme {
-    out property <color> bg: #2f343ff7;         // panel
-    out property <color> surface: #353945f7;    // launcher, menus, calendar
-    out property <color> field: #404552;        // search box, lists
-    out property <color> text: #d3dae3;
-    out property <color> bright: #ffffff;       // text on the accent
-    out property <color> dim: #8b93a1;
-    out property <color> accent: #5294e2;
-    out property <color> selected: #5294e2b3;   // the selected row of a list
-    out property <color> hover: #ffffff14;
-    out property <color> pressed: #5294e259;
-    out property <color> line: #ffffff17;
 }
 
 component PanelButton inherits Rectangle {

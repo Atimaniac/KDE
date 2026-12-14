@@ -26,7 +26,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-slint::include_modules!();
+// The generated components (`ui/*.slint`).
+pub(crate) use crate::ui::*;
 
 /// Panel height in logical pixels (the .slint file lays out for this).
 /// Not lower: Windows makes no window shorter than 39 pixels (SM_CYMINTRACK),
