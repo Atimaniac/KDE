@@ -1,0 +1,241 @@
+// `delfin.exe --recyclebin`: what was deleted, from where and when.
+
+import { ListView, Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Question } from "widgets.slint";
+
+export struct BinRow {
+    name: string,
+    from: string,
+    when: string,
+    size: string,
+    selected: bool,
+}
+
+export struct BinText {
+    title: string,
+    restore: string,
+    delete: string,
+    empty: string,
+    name: string,
+    location: string,
+    date: string,
+    size: string,
+    nothing: string,        // the bin is empty / loading
+    confirm-yes: string,
+    confirm-no: string,
+}
+
+component Cell inherits Text {
+    in property <float> share;
+    in property <length> full;
+    width: root.full * root.share - 8px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component RecycleBin inherits Window {
+    in property <BinText> texts;
+    in property <[BinRow]> rows;
+    in property <string> summary;       // "12 items · 3.4 MB"
+    in property <string> status;        // bottom left
+    in property <string> message;       // bottom right: what the last action did
+    in property <bool> message-is-error;
+    in property <bool> busy;
+    in property <bool> any-selected;
+    // The question before deleting for good ("" = not asked).
+    in property <string> confirm-heading;
+    in property <string> confirm-text;
+
+    callback row-clicked(int, bool, bool);  // index, Ctrl, Shift
+    callback row-menu(int);                 // right click: select it if it isn't
+    callback restore();
+    callback delete();                      // asks first
+    callback empty();                       // asks first
+    callback answered(bool);
+    callback reload();
+    callback select-all();
+
+    title: root.texts.title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 860px;
+    preferred-height: 520px;
+    min-width: 560px;
+    min-height: 320px;
+    forward-focus: keys;
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if root.confirm-heading != "" {
+                if e.text == Key.Escape {
+                    root.answered(false);
+                }
+                return accept;
+            }
+            if e.text == Key.F5 {
+                root.reload();
+                return accept;
+            }
+            if e.text == Key.Delete {
+                root.delete();
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "a" || e.text == "A") {
+                root.select-all();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // Heading and the three actions.
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 10px;
+                Path {
+                    width: 22px;
+                    height: 22px;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    stroke: Theme.text;
+                    stroke-width: 1.5px;
+                    fill: transparent;
+                    commands: "M4 7 H20 M9 7 V4 H15 V7 M6 7 L7 21 H17 L18 7 M10 11 V17 M14 11 V17";
+                }
+                Text {
+                    text: root.texts.title;
+                    color: Theme.text;
+                    font-size: 13pt;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.summary;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    text: root.texts.restore;
+                    primary: true;
+                    enabled: root.any-selected && !root.busy;
+                    clicked => { root.restore(); }
+                }
+                Button {
+                    text: root.texts.delete;
+                    enabled: root.any-selected && !root.busy;
+                    clicked => { root.delete(); }
+                }
+                Button {
+                    text: root.texts.empty;
+                    enabled: root.rows.length > 0 && !root.busy;
+                    clicked => { root.empty(); }
+                }
+            }
+
+            // The list.
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.field;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+                    header := HorizontalLayout {
+                        height: 22px;
+                        padding-left: 4px;
+                        Cell { full: header.width; share: 0.34; text: root.texts.name; color: Theme.dim; font-size: 9pt; }
+                        Cell { full: header.width; share: 0.36; text: root.texts.location; color: Theme.dim; font-size: 9pt; }
+                        Cell { full: header.width; share: 0.18; text: root.texts.date; color: Theme.dim; font-size: 9pt; }
+                        Cell { full: header.width; share: 0.12; text: root.texts.size; color: Theme.dim; font-size: 9pt; }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        if root.rows.length == 0: Text {
+                            text: root.texts.nothing;
+                            color: Theme.dim;
+                            font-size: 12pt;
+                        }
+                        ListView {
+                            for r[i] in root.rows: Rectangle {
+                                height: 26px;
+                                border-radius: 3px;
+                                background: r.selected ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
+                                ta := TouchArea {
+                                    pointer-event(e) => {
+                                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                            root.row-clicked(i, e.modifiers.control, e.modifiers.shift);
+                                        }
+                                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                                            root.row-menu(i);
+                                            menu.show({ x: self.mouse-x, y: self.mouse-y });
+                                        }
+                                    }
+                                }
+                                menu := ContextMenuArea {
+                                    enabled: false;     // opened by the touch area above, after selecting
+                                    Menu {
+                                        MenuItem {
+                                            title: root.texts.restore;
+                                            activated => { root.restore(); }
+                                        }
+                                        MenuItem {
+                                            title: root.texts.delete;
+                                            activated => { root.delete(); }
+                                        }
+                                    }
+                                }
+                                row := HorizontalLayout {
+                                    padding-left: 4px;
+                                    Cell { full: row.width; share: 0.34; text: r.name; color: r.selected ? Theme.bright : Theme.text; }
+                                    Cell { full: row.width; share: 0.36; text: r.from; color: r.selected ? Theme.text : Theme.dim; }
+                                    Cell { full: row.width; share: 0.18; text: r.when; color: r.selected ? Theme.text : Theme.dim; }
+                                    Cell { full: row.width; share: 0.12; text: r.size; color: r.selected ? Theme.text : Theme.dim; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Status.
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                height: 28px;
+                spacing: 10px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.status;
+                    color: Theme.dim;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.message;
+                    color: root.message-is-error ? Theme.danger : Theme.accent;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if root.confirm-heading != "": Question {
+            heading: root.confirm-heading;
+            text: root.confirm-text;
+            yes-text: root.texts.confirm-yes;
+            no-text: root.texts.confirm-no;
+            danger: true;
+            answered(yes) => { root.answered(yes); }
+        }
+    }
+}

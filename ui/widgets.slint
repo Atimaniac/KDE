@@ -6,16 +6,18 @@ import { Theme } from "theme.slint";
 export component Button inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
+    in property <bool> danger;      // deletes something: red
     in property <bool> enabled: true;
     callback clicked();
+    property <color> fill: root.danger ? #da4453 : Theme.accent;
     height: 30px;
     width: Math.max(84px, label.preferred-width + 28px);
     border-radius: 3px;
     border-width: 1px;
-    border-color: root.primary ? Theme.accent : Theme.line;
+    border-color: root.primary || root.danger ? root.fill : Theme.line;
     background: !root.enabled ? transparent
+        : root.primary || root.danger ? (ta.pressed ? root.fill.darker(0.15) : ta.has-hover ? root.fill.brighter(0.12) : root.fill)
         : ta.pressed ? Theme.pressed
-        : root.primary ? (ta.has-hover ? Theme.accent.brighter(0.12) : Theme.accent)
         : ta.has-hover ? Theme.hover : #ffffff0a;
     opacity: root.enabled ? 1.0 : 0.5;
     animate background { duration: 100ms; }
@@ -27,7 +29,7 @@ export component Button inherits Rectangle {
     }
     label := Text {
         text: root.text;
-        color: root.primary ? Theme.bright : Theme.text;
+        color: root.primary || root.danger ? Theme.bright : Theme.text;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -62,5 +64,54 @@ export component TextField inherits Rectangle {
         selection-foreground-color: Theme.bright;
         accepted => { root.accepted(self.text); }
         edited => { root.edited(self.text); }
+    }
+}
+
+// A question over the whole window: nothing under it can be clicked.
+export component Question inherits Rectangle {
+    in property <string> heading;
+    in property <string> text;
+    in property <string> yes-text;
+    in property <string> no-text;
+    in property <bool> danger;      // "yes" deletes something
+    callback answered(bool);
+    background: #00000099;
+    TouchArea { }
+    Rectangle {
+        width: Math.min(parent.width - 40px, 440px);
+        height: box.preferred-height;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.window;
+        box := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: root.heading;
+                color: Theme.text;
+                font-size: 12pt;
+                font-weight: 600;
+            }
+            Text {
+                text: root.text;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: root.yes-text;
+                    danger: root.danger;
+                    primary: !root.danger;
+                    clicked => { root.answered(true); }
+                }
+                Button {
+                    text: root.no-text;
+                    clicked => { root.answered(false); }
+                }
+            }
+        }
     }
 }

@@ -114,7 +114,10 @@ fn main() -> Result<(), eframe::Error> {
             std::process::exit(screenshot::run());
         }
         if has("--recyclebin") {
-            return recyclebin::run();
+            if let Err(e) = recyclebin::run() {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
         if has("--devmgr") {
             return devmgr::run();
