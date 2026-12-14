@@ -61,7 +61,8 @@ component PanelButton inherits Rectangle {
 }
 
 export component Panel inherits Window {
-    title: "Delfin Panel (Slint)";
+    in property <string> panel-title: "Delfin Panel (Slint)";
+    title: root.panel-title;
     no-frame: true;
     always-on-top: true;
     background: Breeze.bg;
@@ -73,6 +74,10 @@ export component Panel inherits Window {
     in property <string> clock-date;
     in property <string> kbd;
     in property <string> kbd-name;
+    // Virtual desktops (0 = hidden: Explorer runs its own).
+    in property <int> desks: 0;
+    in property <int> desk: 0;
+    in property <[string]> desk-names;
 
     callback launcher();
     callback task-left(int);
@@ -81,6 +86,7 @@ export component Panel inherits Window {
     callback tray-click(int, int);   // id, kind: 0 left, 1 right, 2 double, 3 middle
     callback kbd-left();
     callback clock-left();
+    callback desk-picked(int);
 
     Rectangle {
         y: 0;
@@ -108,6 +114,31 @@ export component Panel inherits Window {
                 viewbox-width: 24;
                 viewbox-height: 24;
                 commands: "M12 2 L21 7 L21 17 L12 22 L3 17 L3 7 Z M12 7 L16.5 9.5 L16.5 14.5 L12 17 L7.5 14.5 L7.5 9.5 Z";
+            }
+        }
+
+        // Pager: one button per virtual desktop.
+        if root.desks > 0: HorizontalLayout {
+            spacing: 1px;
+            padding-left: 4px;
+            for d in root.desks: PanelButton {
+                width: 22px;
+                highlighted: d == root.desk;
+                tooltip: root.desk-names[d];
+                left => { root.desk-picked(d); }
+                Rectangle {
+                    width: parent.width - 6px;
+                    height: parent.height - 12px;
+                    border-radius: 2px;
+                    border-width: 1px;
+                    border-color: d == root.desk ? Breeze.accent : Breeze.dim;
+                    background: d == root.desk ? Breeze.accent.with-alpha(0.3) : transparent;
+                    Text {
+                        text: d + 1;
+                        font-size: 8pt;
+                        color: Breeze.text;
+                    }
+                }
             }
         }
 

@@ -24,6 +24,9 @@ pub(crate) mod startmenu;
 pub(crate) mod startup;
 mod tiles;
 pub(crate) mod tray;
+pub(crate) mod toast_activate;
+pub(crate) mod explorer_catch;
+pub(crate) mod sysevents;
 mod usb;
 pub(crate) mod win;
 
@@ -93,6 +96,7 @@ pub fn run() -> Result<(), eframe::Error> {
         return Ok(()); // already running in this session
     }
     shell_log("started");
+    explorer_catch::start();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(PANEL_TITLE)
@@ -2770,6 +2774,9 @@ ui.ctx().request_repaint();
     /// the notification itself would have opened), and drop the notification.
     fn open_notification(&mut self, t: &notify::Toast) {
         self.notifier.remove(t.id);
+        if toast_activate::activate(&t.aumid, &t.details.launch, t.details.kind) {
+            return;
+        }
         let candidates: Vec<source::Candidate> = self
             .tasks
             .iter()
@@ -2786,10 +2793,11 @@ ui.ctx().request_repaint();
         }
     }
 
-    /// One notification card. Returns (opened, dismissed).
-    fn notif_card(&mut self, ui: &mut Ui, ctx: &egui::Context, t: &notify::Toast, pal: &Palette, width: f32) -> (bool, bool) {
+    /// One notification card. Returns (opened, dismissed, button pressed).
+    fn notif_card(&mut self, ui: &mut Ui, ctx: &egui::Context, t: &notify::Toast, pal: &Palette, width: f32) -> (bool, bool, Option<usize>) {
         let body_lines = t.body.lines().count().clamp(0, 3) as f32;
-        let h = 58.0 + body_lines * 17.0;
+        let buttons_h = if t.details.actions.is_empty() { 0.0 } else { 38.0 };
+        let h = 58.0 + body_lines * 17.0 + buttons_h;
         let (r, resp) = ui.allocate_exact_size(vec2(width, h), Sense::click());
         ui.painter().rect(r, 8.0, if resp.hovered() { pal.hover } else { pal.view }, Stroke::new(1.0_f32, pal.border));
         let ir = Rect::from_min_size(r.min + vec2(12.0, 12.0), vec2(18.0, 18.0));
@@ -2820,7 +2828,36 @@ ui.ctx().request_repaint();
             ui.painter().rect_filled(xr, 4.0, pal.hover);
         }
         icons::paint_tool(ui.painter(), xr, Tool::Close, pal.dim);
-        (resp.clicked() && !xresp.hovered(), xresp.clicked())
+        // The app's buttons ("Reply", "Mark as read", …) along the bottom.
+        let mut pressed = None;
+        let mut over_button = false;
+        let n = t.details.actions.len();
+        if n > 0 {
+            let gap = 6.0;
+            let bw = (r.width() - 24.0 - gap * (n as f32 - 1.0)) / n as f32;
+            for (i, a) in t.details.actions.iter().enumerate() {
+                let br = Rect::from_min_size(pos2(r.left() + 12.0 + i as f32 * (bw + gap), r.bottom() - 36.0), vec2(bw, 28.0));
+                let bresp = ui.interact(br, ui.id().with(("notif-btn", t.id, i)), Sense::click());
+                over_button |= bresp.hovered();
+                ui.painter().rect(br, 5.0, if bresp.hovered() { pal.hover } else { pal.window }, Stroke::new(1.0_f32, pal.border));
+                let galley = label_wrapped(ui, &a.label, bw - 10.0, 12.5, pal.text, 1);
+                let pos = br.center() - galley.size() / 2.0;
+                ui.painter().with_clip_rect(br).galley(pos, galley, pal.text);
+                if bresp.clicked() {
+                    pressed = Some(i);
+                }
+            }
+        }
+        (resp.clicked() && !xresp.hovered() && !over_button, xresp.clicked(), pressed)
+    }
+
+    /// A notification's button was pressed.
+    fn notification_button(&mut self, t: &notify::Toast, i: usize) {
+        let Some(a) = t.details.actions.get(i) else { return };
+        self.notifier.remove(t.id);
+        if !toast_activate::activate(&t.aumid, &a.args, a.kind) {
+            self.open_notification(t);
+        }
     }
 
     /// The notification centre above the bell.
@@ -2840,6 +2877,7 @@ ui.ctx().request_repaint();
             .with_position([screen.x - W, screen.y - self.lift - panel_h() - H]);
         let mut close = false;
         let mut open: Option<notify::Toast> = None;
+        let mut button: Option<(notify::Toast, usize)> = None;
         let mut dismiss: Vec<u32> = Vec::new();
         let mut clear = false;
         let list = self.notifier.all();
@@ -2892,9 +2930,12 @@ ui.ctx().request_repaint();
                             });
                         }
                         for t in &list {
-                            let (o, d) = self.notif_card(ui, ctx, t, pal, w - 8.0);
+                            let (o, d, b) = self.notif_card(ui, ctx, t, pal, w - 8.0);
                             if o {
                                 open = Some(t.clone());
+                            }
+                            if let Some(b) = b {
+                                button = Some((t.clone(), b));
                             }
                             if d {
                                 dismiss.push(t.id);
@@ -2914,6 +2955,10 @@ ui.ctx().request_repaint();
             self.open_notification(&t);
             close = true;
         }
+        if let Some((t, b)) = button {
+            self.notification_button(&t, b);
+            close = true;
+        }
         if close {
             self.notif_open = false;
             self.notif_closed_at = Instant::now();
@@ -2924,7 +2969,7 @@ ui.ctx().request_repaint();
     fn toast_viewport(&mut self, ctx: &egui::Context, pal: &Palette) {
         let Some((t, _since)) = self.toast.clone() else { return };
         const W: f32 = 364.0;
-        let h = 74.0 + t.body.lines().count().clamp(0, 3) as f32 * 17.0;
+        let h = 74.0 + t.body.lines().count().clamp(0, 3) as f32 * 17.0 + if t.details.actions.is_empty() { 0.0 } else { 38.0 };
         let screen = Self::screen_points(ctx);
         let builder = ViewportBuilder::default()
             .with_title("Delfin Toast")
@@ -2940,6 +2985,7 @@ ui.ctx().request_repaint();
         let mut open = false;
         let mut dismiss = false;
         let mut hovered = false;
+        let mut button = None;
         ctx.show_viewport_immediate(ViewportId::from_hash_of("delfin_toast"), builder, |ctx, _| {
             // Never takes the focus from what you are doing.
             if !win::reveal_popup("Delfin Toast", false) {
@@ -2949,13 +2995,17 @@ ui.ctx().request_repaint();
                 .frame(Frame::none().fill(pal.window).stroke(Stroke::new(1.0_f32, pal.border)).inner_margin(Margin::same(6.0)))
                 .show(ctx, |ui| {
                     let w = ui.available_width();
-                    let (o, d) = self.notif_card(ui, ctx, &t, pal, w);
+                    let (o, d, b) = self.notif_card(ui, ctx, &t, pal, w);
                     open = o;
                     dismiss = d;
+                    button = b;
                     hovered = ui.rect_contains_pointer(ui.max_rect());
                 });
         });
-        if open {
+        if let Some(b) = button {
+            self.toast = None;
+            self.notification_button(&t, b);
+        } else if open {
             self.toast = None;
             self.open_notification(&t);
         } else if dismiss {
@@ -4503,7 +4553,7 @@ impl ShellApp {
             self.shot_rx = None;
             if done {
                 let (title, body) = (crate::i18n::tr("Screenshot taken"), crate::i18n::tr("Copied, and saved in Pictures \u{203a} Screenshots."));
-                self.toast_queue.push_back(notify::Toast { id: 0, app: "Delfin".into(), aumid: String::new(), title: title.into(), body: body.into(), time: chrono::Utc::now().timestamp(), icon: None });
+                self.toast_queue.push_back(notify::Toast { id: 0, app: "Delfin".into(), aumid: String::new(), title: title.into(), body: body.into(), time: chrono::Utc::now().timestamp(), icon: None, ..Default::default() });
             }
         }
         if let Some(rx) = &self.eject_rx {
@@ -4513,7 +4563,7 @@ impl ShellApp {
                     Ok(()) => (crate::i18n::tr("Safe to remove hardware").to_string(), crate::i18n::trf("{} can now be removed.", &[&name])),
                     Err(e) => (crate::i18n::trf("Can't eject {}", &[&name]), e),
                 };
-                self.toast_queue.push_back(notify::Toast { id: 0, app: "Delfin".into(), aumid: String::new(), title, body, time: chrono::Utc::now().timestamp(), icon: None });
+                self.toast_queue.push_back(notify::Toast { id: 0, app: "Delfin".into(), aumid: String::new(), title, body, time: chrono::Utc::now().timestamp(), icon: None, ..Default::default() });
                 self.usb_drives = usb::drives();
             }
         }

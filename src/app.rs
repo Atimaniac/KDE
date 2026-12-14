@@ -434,6 +434,12 @@ enum Action {
     /// Sort by this column, in this direction.
     SortBy(SortBy, bool),
     Props(PathBuf),
+    /// Drag these items out to another program (Windows' drag and drop).
+    DragOut(Vec<PathBuf>),
+    /// Explorer's full right-click menu of the selection ("Show more options").
+    NativeMenu,
+    /// Explorer's right-click menu of this folder's empty space.
+    NativeBackground(PathBuf),
 }
 
 #[derive(Default)]
@@ -468,6 +474,10 @@ pub struct App {
     title: String,
     /// When files were last pasted (one Ctrl+V can reach us twice).
     last_paste: Instant,
+    /// The window accepts drops (registered once it exists).
+    dnd_ready: bool,
+    /// Reload once more after a drop: big copies are still running.
+    reload_later: Option<Instant>,
     /// Were Ctrl and V both down on the last frame?
     paste_keys: bool,
     /// Letters typed to jump to a file, and when the last one came.
@@ -534,13 +544,19 @@ impl App {
         let cfg = Config::load();
         crate::frost::start(&cc.egui_ctx);
 
+        // A file (from "Show in folder"): open its folder with it selected.
+        let select = start.clone().filter(|p| p.exists() && !p.is_dir());
         let start = start
+            .and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) })
             .filter(|p| p.is_dir())
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("/"));
         let (tx, rx) = channel();
         let _ = REPAINT.set(cc.egui_ctx.clone());
-        let pane = Pane::new(start, &cfg);
+        let mut pane = Pane::new(start, &cfg);
+        if let Some(f) = &select {
+            pane.select_when_loaded(f);
+        }
         let long_ago = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
 
         Self {
@@ -565,6 +581,8 @@ impl App {
             search_focus: false,
             title: String::new(),
             last_paste: long_ago,
+            dnd_ready: false,
+            reload_later: None,
             paste_keys: false,
             typed: String::new(),
             typed_at: long_ago,
@@ -965,6 +983,38 @@ impl App {
                 self.refilter_all();
             }
             Action::Props(p) => shellops::properties(&p),
+            #[cfg(windows)]
+            Action::DragOut(paths) => {
+                crate::dragdrop::drag_out(&paths);
+            }
+            #[cfg(windows)]
+            Action::NativeMenu => {
+                let paths = self.pane().selected_paths();
+                if !paths.is_empty() {
+                    let at = cursor_pos();
+                    match crate::nativemenu::show_items(crate::dragdrop::main_window(), &paths, at) {
+                        crate::nativemenu::Outcome::Rename => self.apply(ctx, Action::Rename),
+                        crate::nativemenu::Outcome::Open(p) => self.apply(ctx, Action::Open(p, true)),
+                        crate::nativemenu::Outcome::Done => {
+                            self.reload_all();
+                            self.reload_later = Some(Instant::now());
+                        }
+                    }
+                }
+            }
+            #[cfg(windows)]
+            Action::NativeBackground(dir) => {
+                let at = cursor_pos();
+                match crate::nativemenu::show_background(crate::dragdrop::main_window(), &dir, at) {
+                    crate::nativemenu::Outcome::Open(p) => self.apply(ctx, Action::Open(p, true)),
+                    _ => {
+                        self.reload_all();
+                        self.reload_later = Some(Instant::now());
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            Action::DragOut(_) | Action::NativeMenu | Action::NativeBackground(_) => {}
             Action::SelectAll => self.with_pane(|p, _| {
                 p.selected = p
                     .visible
@@ -1154,6 +1204,13 @@ impl App {
         }
         if ck(NONE, Key::F2) {
             acts.push(Action::Rename);
+        }
+        if ck(SHIFT, Key::F10) {
+            acts.push(if self.pane().selected_paths().is_empty() {
+                Action::NativeBackground(self.pane().cwd.clone())
+            } else {
+                Action::NativeMenu
+            });
         }
         if ck(NONE, Key::F4) {
             acts.push(Action::Terminal(self.pane().cwd.clone()));
@@ -2158,6 +2215,25 @@ impl eframe::App for App {
         crate::chrome::title_bar(ctx, &pal);
 
         self.poll_jobs();
+        #[cfg(windows)]
+        {
+            if !self.dnd_ready {
+                self.dnd_ready = crate::dragdrop::register();
+            }
+            crate::dragdrop::begin_frame(crate::dragdrop::main_window(), ctx.pixels_per_point());
+            if crate::dragdrop::take_dropped() {
+                self.reload_all();
+                self.reload_later = Some(Instant::now());
+            }
+            if let Some(t) = self.reload_later {
+                if t.elapsed() > Duration::from_millis(1500) {
+                    self.reload_later = None;
+                    self.reload_all();
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(300));
+                }
+            }
+        }
         self.handle_keys(ctx);
 
         self.toolbar(ctx, &pal);
@@ -2479,6 +2555,12 @@ fn item_menu(ui: &mut Ui, m: &ItemMenu, out: &mut PaneOut) {
     if cfg!(windows) && one && mi(ui, tr("Properties"), "Alt+Enter") {
         out.actions.push(Action::Props(path.clone()));
     }
+    if cfg!(windows) {
+        ui.separator();
+        if mi(ui, tr("Show more options"), "Shift+F10") {
+            out.actions.push(Action::NativeMenu);
+        }
+    }
 }
 
 /// The right-click menu of the folder itself (empty space between the items).
@@ -2547,6 +2629,9 @@ fn background_menu(ui: &mut Ui, cwd: &Path, cfg: &Config, can_paste: bool, out: 
     if cfg!(windows) && mi(ui, tr("Properties"), "") {
         out.actions.push(Action::Props(cwd.to_path_buf()));
     }
+    if cfg!(windows) && mi(ui, tr("Show more options"), "") {
+        out.actions.push(Action::NativeBackground(cwd.to_path_buf()));
+    }
 }
 
 /// Everything the right-click menu of this item needs, read once.
@@ -2578,10 +2663,30 @@ fn handle_item(ui: &Ui, pane: &mut Pane, vi: usize, resp: &egui::Response, can_p
         (e.path.clone(), e.is_dir)
     };
     let selected = pane.selected.contains(&path);
+    #[cfg(windows)]
+    crate::dragdrop::add_zone(resp.rect, path.clone(), true);
     if resp.clicked() {
         let m = ui.input(|i| i.modifiers);
         pane.click_select(vi, m);
         out.activated = true;
+    }
+    // Dragging an item: Windows' drag and drop, so it can go anywhere.
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        if !selected {
+            pane.select_only(vi);
+        }
+        out.activated = true;
+        out.actions.push(Action::DragOut(pane.selected_paths()));
+    }
+    // Shift + right-click: Explorer's full menu at once (as on Windows 11).
+    let shift = ui.input(|i| i.modifiers.shift);
+    if resp.secondary_clicked() && shift {
+        if !selected {
+            pane.select_only(vi);
+        }
+        out.activated = true;
+        out.actions.push(Action::NativeMenu);
+        return;
     }
     if resp.double_clicked() {
         out.actions.push(Action::Open(path.clone(), is_dir));
@@ -2635,7 +2740,13 @@ fn pane_view(
         out.activated = true;
     }
     let cwd = pane.cwd.clone();
-    bg.context_menu(|ui| background_menu(ui, &cwd, cfg, can_paste, &mut out));
+    #[cfg(windows)]
+    crate::dragdrop::add_zone(full, cwd.clone(), false);
+    if bg.secondary_clicked() && ui.input(|i| i.modifiers.shift) {
+        out.actions.push(Action::NativeBackground(cwd.clone()));
+    } else {
+        bg.context_menu(|ui| background_menu(ui, &cwd, cfg, can_paste, &mut out));
+    }
 
     Frame::none()
         .inner_margin(Margin::same(6.0))
@@ -2746,7 +2857,7 @@ fn grid_view(
                     if vi >= n {
                         break;
                     }
-                    let (rect, resp) = ui.allocate_exact_size(vec2(cell_w, cell_h), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(cell_w, cell_h), Sense::click_and_drag());
                     if ui.is_rect_visible(rect) {
                         let e = pane.ent(vi);
                         let selected = pane.selected.contains(&e.path);
@@ -2898,7 +3009,7 @@ fn details_view(
     }
     let o = sa.show_rows(ui, row_h, n, |ui, range| {
         for vi in range {
-            let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click_and_drag());
             if ui.is_rect_visible(rect) {
                 let e = pane.ent(vi);
                 let selected = pane.selected.contains(&e.path);
@@ -2979,3 +3090,13 @@ fn open_pc_properties() {
 
 #[cfg(not(windows))]
 fn open_pc_properties() {}
+
+/// The mouse pointer on screen, in pixels.
+#[cfg(windows)]
+fn cursor_pos() -> (i32, i32) {
+    let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+    }
+    (pt.x, pt.y)
+}

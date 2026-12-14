@@ -14,7 +14,7 @@ use std::time::Duration;
 
 pub type Icon = Arc<(usize, usize, Vec<u8>)>;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Toast {
     pub id: u32,
     pub app: String,
@@ -24,6 +24,8 @@ pub struct Toast {
     /// Seconds since 1970.
     pub time: i64,
     pub icon: Option<Icon>,
+    /// What clicking it does and its buttons (from Windows' notification database).
+    pub details: super::toast_activate::Details,
 }
 
 enum Cmd {
@@ -97,9 +99,18 @@ fn worker(ctx: egui::Context, state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
     }
     let mut seen: HashSet<u32> = HashSet::new();
     let mut icons: HashMap<String, Option<Icon>> = HashMap::new();
+    let mut details: HashMap<u32, super::toast_activate::Details> = HashMap::new();
     let mut first = true;
     loop {
-        if let Some(list) = read(&listener, &mut icons) {
+        if let Some(mut list) = read(&listener, &mut icons) {
+            // Launch arguments and buttons, read once per toast.
+            details.retain(|id, _| list.iter().any(|t| t.id == *id));
+            for t in list.iter_mut() {
+                t.details = details
+                    .entry(t.id)
+                    .or_insert_with(|| super::toast_activate::details(t.id).unwrap_or_default())
+                    .clone();
+            }
             let ids: HashSet<u32> = list.iter().map(|t| t.id).collect();
             let fresh: Vec<Toast> = if first { Vec::new() } else { list.iter().filter(|t| !seen.contains(&t.id)).cloned().collect() };
             let changed = ids != seen;
@@ -170,7 +181,7 @@ fn read(listener: &windows::UI::Notifications::Management::UserNotificationListe
             .entry(aumid.clone())
             .or_insert_with(|| display.as_ref().and_then(logo))
             .clone();
-        out.push(Toast { id, app: if app.is_empty() { aumid.clone() } else { app }, aumid, title, body, time, icon });
+        out.push(Toast { id, app: if app.is_empty() { aumid.clone() } else { app }, aumid, title, body, time, icon, ..Default::default() });
     }
     Some(out)
 }

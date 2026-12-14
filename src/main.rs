@@ -32,6 +32,12 @@ mod settings;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
+mod shellobj;
+#[cfg(windows)]
+mod dragdrop;
+#[cfg(windows)]
+mod nativemenu;
+#[cfg(windows)]
 mod slint_shell;
 mod theme;
 #[cfg(windows)]
@@ -41,6 +47,30 @@ mod update;
 
 use eframe::egui;
 use std::path::PathBuf;
+
+/// The folder or file to open, from Delfin's own arguments or Explorer's
+/// (`/select,C:\file`, `/e,C:\folder`, `/root,…`), which programs pass on.
+fn start_path(args: &[String]) -> Option<PathBuf> {
+    let mut it = args.iter().filter(|a| !a.starts_with("--")).peekable();
+    while let Some(a) = it.next() {
+        let lower = a.to_lowercase();
+        let rest = ["/select,", "/e,", "/root,", "/n,"]
+            .iter()
+            .find(|p| lower.starts_with(**p))
+            .map(|p| a[p.len()..].to_string());
+        match rest {
+            Some(r) if r.trim().is_empty() => {
+                if let Some(next) = it.next() {
+                    return Some(PathBuf::from(next.trim_matches('"')));
+                }
+            }
+            Some(r) => return Some(PathBuf::from(r.trim_matches('"'))),
+            None if a.starts_with('/') && a.len() <= 8 && !a.contains('\\') => continue, // /e /n alone
+            None => return Some(PathBuf::from(a.trim_matches('"'))),
+        }
+    }
+    None
+}
 
 fn main() -> Result<(), eframe::Error> {
     // Delete the exe an earlier update replaced (it was still running then).
@@ -140,10 +170,7 @@ fn main() -> Result<(), eframe::Error> {
     }
 
     // File manager, optionally in a folder: `delfin.exe C:\Projects`
-    let start = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .map(PathBuf::from);
+    let start = start_path(&args);
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -151,7 +178,9 @@ fn main() -> Result<(), eframe::Error> {
             .with_app_id("delfin")
             .with_icon(theme::app_icon())
             .with_inner_size([1180.0, 740.0])
-            .with_min_inner_size([640.0, 400.0]),
+            .with_min_inner_size([640.0, 400.0])
+            // Delfin registers its own drop target (see dragdrop.rs).
+            .with_drag_and_drop(false),
         ..Default::default()
     };
 

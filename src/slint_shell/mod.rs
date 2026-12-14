@@ -1,0 +1,869 @@
+//! The shell written in Slint (`delfin.exe --shell-slint`).
+//!
+//! One panel along the bottom of every monitor (each lists the windows on its
+//! own monitor; the first one also has the pinned apps, the notification area
+//! and the keyboard layout), the launcher, virtual desktops of our own while
+//! Explorer isn't running, and reactions to the screen locking, sleep and
+//! wake, remote desktop and monitors coming and going.
+//!
+//! The Win32 code is shared with the egui shell (`shell::win`, `shell::tray`,
+//! `shell::pins`, …). Nothing redraws on a timer: the timers read the system
+//! and touch the models (which is what makes Slint draw) only on a change.
+
+mod launcher;
+mod vdesk;
+
+use crate::shell::startmenu::Launch;
+use crate::shell::{explorer_catch, kbd, pins, startup, sysevents, tray, win};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+slint::include_modules!();
+
+/// Panel height in logical pixels (the .slint file lays out for this).
+pub(crate) const PANEL_H: f32 = 44.0;
+const TITLE: &str = "Delfin Panel (Slint)";
+
+/// The tray thread sets this; the UI thread picks it up on its next tick.
+static TRAY_DIRTY: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn image_from_rgba(w: usize, h: usize, px: &[u8]) -> Option<Image> {
+    if w == 0 || h == 0 || px.len() < w * h * 4 {
+        return None;
+    }
+    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&px[..w * h * 4], w as u32, h as u32);
+    Some(Image::from_rgba8(buf))
+}
+
+// ---------------------------------------------------------------- monitors
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Monitor {
+    handle: isize,
+    /// Screen pixels: left, top, right, bottom.
+    rect: [i32; 4],
+    primary: bool,
+}
+
+fn monitors() -> Vec<Monitor> {
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+    unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 {
+        let list = &mut *(l as *mut Vec<Monitor>);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(m, &mut mi) != 0 {
+            let r = mi.rcMonitor;
+            list.push(Monitor { handle: m as isize, rect: [r.left, r.top, r.right, r.bottom], primary: mi.dwFlags & 1 != 0 });
+        }
+        1
+    }
+    let mut list: Vec<Monitor> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(cb), &mut list as *mut Vec<Monitor> as LPARAM);
+    }
+    // The primary monitor first: its panel has the tray and the pins.
+    list.sort_by_key(|m| (!m.primary, m.rect[0], m.rect[1]));
+    if list.is_empty() {
+        let (w, h) = win::screen_px();
+        list.push(Monitor { handle: 0, rect: [0, 0, w, h], primary: true });
+    }
+    list
+}
+
+fn monitor_of(h: isize) -> isize {
+    unsafe { windows_sys::Win32::Graphics::Gdi::MonitorFromWindow(h as _, 2 /* MONITOR_DEFAULTTONEAREST */) as isize }
+}
+
+/// Maximised windows on this monitor stop above its panel.
+fn set_work_area(m: &Monitor, reserved_px: i32) {
+    let mut r = windows_sys::Win32::Foundation::RECT { left: m.rect[0], top: m.rect[1], right: m.rect[2], bottom: m.rect[3] - reserved_px };
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
+            0x002F, /* SPI_SETWORKAREA */
+            0,
+            &mut r as *mut _ as *mut std::ffi::c_void,
+            0x02, /* SPIF_SENDCHANGE */
+        );
+    }
+}
+
+/// A full-screen window (game, video) covering this monitor.
+fn covers(h: isize, m: &Monitor) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowLongPtrW, GetWindowRect};
+    if h == 0 {
+        return false;
+    }
+    unsafe {
+        let mut cls = [0u16; 64];
+        let n = GetClassNameW(h as _, cls.as_mut_ptr(), cls.len() as i32);
+        let cls = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
+        if matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
+            return false;
+        }
+        let style = GetWindowLongPtrW(h as _, -16) as u32;
+        if style & 0x00C0_0000 == 0x00C0_0000 {
+            return false; // has a title bar: an ordinary maximised window
+        }
+        let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetWindowRect(h as _, &mut r);
+        r.left <= m.rect[0] && r.top <= m.rect[1] && r.right >= m.rect[2] && r.bottom >= m.rect[3]
+    }
+}
+
+// ---------------------------------------------------------------- state
+
+/// What a panel shows in one slot: a pin (maybe with windows) or a window.
+#[derive(Clone, PartialEq)]
+enum Slot {
+    Pin { index: usize, windows: Vec<isize> },
+    Window(isize),
+}
+
+type Row = (i32, String, bool, bool, i32);
+
+struct PanelSlot {
+    ui: Panel,
+    monitor: Monitor,
+    hwnd: isize,
+    tasks: Rc<VecModel<TaskItem>>,
+    tray: Rc<VecModel<TrayItem>>,
+    slots: Vec<Slot>,
+    last_rows: Vec<Row>,
+    covered: bool,
+}
+
+struct State {
+    own_pid: u32,
+    panels: Vec<PanelSlot>,
+    pins: Vec<pins::Pin>,
+    pins_modified: Option<std::time::SystemTime>,
+    pins_loaded: bool,
+    /// The last window in front that isn't ours.
+    last_fg: isize,
+    win_icons: HashMap<isize, (isize, Option<Image>)>,
+    win_exe: HashMap<isize, String>,
+    pin_icons: Vec<Option<Image>>,
+    ticks: u32,
+    tray_icons: HashMap<(isize, u32), (u64, Image)>,
+    /// None while Explorer's taskbar owns the notification area.
+    tray_shared: Option<tray::Shared>,
+    tray_checked: Instant,
+    tray_rows: Vec<tray::TrayIcon>,
+    last_tray: Vec<((isize, u32), u64, String)>,
+    desks: vdesk::Desks,
+    desks_shown: bool,
+    /// The work areas we set (to give back on exit).
+    work_areas_set: bool,
+}
+
+// ---------------------------------------------------------------- run
+
+pub fn run() -> Result<(), slint::PlatformError> {
+    if !win::single_instance("Local\\DelfinShellSlint") {
+        return Ok(());
+    }
+    crate::shell::shell_log("slint shell started");
+    sysevents::start();
+    explorer_catch::start();
+    vdesk::spawn_hotkeys();
+
+    // The tray host must exist before startup apps run, or they decide there is
+    // no taskbar. Next to Explorer (test mode) its tray stays in charge.
+    let tray_shared = start_tray_if_free();
+
+    let state = Rc::new(RefCell::new(State {
+        own_pid: std::process::id(),
+        panels: Vec::new(),
+        pins: Vec::new(),
+        pins_modified: None,
+        pins_loaded: false,
+        last_fg: 0,
+        win_icons: HashMap::new(),
+        win_exe: HashMap::new(),
+        pin_icons: Vec::new(),
+        ticks: 0,
+        tray_icons: HashMap::new(),
+        tray_shared,
+        tray_checked: Instant::now(),
+        tray_rows: Vec::new(),
+        last_tray: Vec::new(),
+        desks: vdesk::Desks::new(),
+        desks_shown: false,
+        work_areas_set: false,
+    }));
+
+    let menu = Rc::new(RefCell::new(launcher::Menu::new()));
+    let launcher = launcher::setup_launcher(menu.clone())?;
+
+    build_panels(&state, &menu, &launcher)?;
+
+    // Startup apps, once per sign-in (Explorer does this, and we may be the shell).
+    if !win::explorer_running() && win::first_shell_start_this_session() {
+        std::thread::spawn(startup::run_startup_items);
+    }
+
+    // ---------------------------------------------------------------- polling
+
+    let fast = Timer::default();
+    {
+        let st = state.clone();
+        let menu = menu.clone();
+        let launcher_weak = launcher.as_weak();
+        fast.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            let events = sysevents::take();
+            if events & (sysevents::DISPLAY | sysevents::SESSION) != 0 {
+                if let Some(l) = launcher_weak.upgrade() {
+                    let _ = rebuild_if_monitors_changed(&st, &menu, &l);
+                }
+                for p in st.borrow_mut().panels.iter_mut() {
+                    p.hwnd = 0; // place again (size, scale, work area)
+                }
+            }
+            if events & sysevents::RESUMED != 0 {
+                TRAY_DIRTY.store(true, Ordering::Relaxed);
+            }
+            // Nobody sees the panel while the screen is locked or the PC sleeps.
+            if sysevents::locked() {
+                return;
+            }
+            if let Some(l) = launcher_weak.upgrade() {
+                launcher::tick_launcher(&l, &mut menu.borrow_mut());
+            }
+            let mut s = st.borrow_mut();
+            let own = s.own_pid;
+            let mut work_area = false;
+            for p in s.panels.iter_mut() {
+                if p.hwnd == 0 {
+                    place(p, own);
+                    work_area = true;
+                }
+            }
+            if work_area {
+                apply_work_areas(&mut s);
+            }
+            run_desktop_commands(&mut s);
+            refresh_tasks(&mut s);
+            adopt_tray(&mut s);
+            if TRAY_DIRTY.swap(false, Ordering::Relaxed) {
+                refresh_tray(&mut s);
+            }
+            keep_on_top(&mut s);
+        });
+    }
+
+    let slow = Timer::default();
+    {
+        let st = state.clone();
+        let tick = move || {
+            if sysevents::locked() {
+                return;
+            }
+            let now = chrono::Local::now();
+            let t: SharedString = now.format("%H:%M").to_string().into();
+            let d: SharedString = now.format("%d.%m.%Y").to_string().into();
+            let (short, name) = kbd::poll().map(|l| (l.short, l.name)).unwrap_or_default();
+            let s = st.borrow();
+            for (i, p) in s.panels.iter().enumerate() {
+                if p.ui.get_clock_time() != t {
+                    p.ui.set_clock_time(t.clone());
+                }
+                if p.ui.get_clock_date() != d {
+                    p.ui.set_clock_date(d.clone());
+                }
+                if i == 0 && p.ui.get_kbd().as_str() != short {
+                    p.ui.set_kbd(short.clone().into());
+                    p.ui.set_kbd_name(name.clone().into());
+                }
+            }
+        };
+        tick();
+        slow.start(TimerMode::Repeated, Duration::from_millis(1000), tick);
+    }
+
+    // `--snap`: save pictures of the panel and the launcher in the current
+    // folder (to check the look without looking at the screen).
+    let _snap_timer = std::env::args().any(|a| a == "--snap").then(|| {
+        let st = state.clone();
+        let l_weak = launcher.as_weak();
+        let m = menu.clone();
+        let t = Timer::default();
+        let step = Rc::new(std::cell::Cell::new(0));
+        t.start(TimerMode::Repeated, Duration::from_millis(2500), move || {
+            let n = step.get();
+            step.set(n + 1);
+            match n {
+                0 => {
+                    let s = st.borrow();
+                    for (i, p) in s.panels.iter().enumerate() {
+                        let name = if i == 0 { "snap-panel.png".to_string() } else { format!("snap-panel-{}.png", i + 1) };
+                        save_snapshot(p.ui.window(), &name);
+                    }
+                    let (corner, scale) = s.panels.first().map(|p| ((p.monitor.rect[0], p.monitor.rect[3]), p.ui.window().scale_factor())).unwrap_or(((0, 0), 1.0));
+                    drop(s);
+                    if let Some(l) = l_weak.upgrade() {
+                        launcher::open_launcher(&l, &mut m.borrow_mut(), corner, scale);
+                    }
+                }
+                1 => {
+                    if let Some(l) = l_weak.upgrade() {
+                        save_snapshot(l.window(), "snap-launcher.png");
+                        launcher::close_launcher(&l, &mut m.borrow_mut());
+                    }
+                }
+                _ => {}
+            }
+        });
+        t
+    });
+
+    let r = slint::run_event_loop();
+    {
+        let mut s = state.borrow_mut();
+        s.desks.show_all();
+        if s.work_areas_set {
+            for p in &s.panels {
+                set_work_area(&p.monitor, 0);
+            }
+        }
+    }
+    crate::shell::shell_log(&format!("slint shell ended: {r:?}"));
+    r
+}
+
+// ---------------------------------------------------------------- panels
+
+/// One panel per monitor, with its callbacks.
+fn build_panels(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>, launcher: &Launcher) -> Result<(), slint::PlatformError> {
+    let mons = monitors();
+    let mut built = Vec::new();
+    for (i, m) in mons.into_iter().enumerate() {
+        let ui = Panel::new()?;
+        ui.set_panel_title(if i == 0 { TITLE.into() } else { format!("{TITLE} {}", i + 1).into() });
+        let tasks = Rc::new(VecModel::<TaskItem>::default());
+        let tray_model = Rc::new(VecModel::<TrayItem>::default());
+        ui.set_tasks(ModelRc::from(tasks.clone()));
+        ui.set_tray(ModelRc::from(tray_model.clone()));
+        let names: Vec<SharedString> = (1..=vdesk::COUNT).map(|n| crate::i18n::trf("Desktop {}", &[&n]).into()).collect();
+        ui.set_desk_names(ModelRc::new(VecModel::from(names)));
+        wire_panel(&ui, i, state, menu, launcher);
+        ui.show()?;
+        built.push(PanelSlot {
+            ui,
+            monitor: m,
+            hwnd: 0,
+            tasks,
+            tray: tray_model,
+            slots: Vec::new(),
+            last_rows: Vec::new(),
+            covered: false,
+        });
+    }
+    let mut s = state.borrow_mut();
+    for old in s.panels.drain(..) {
+        let _ = old.ui.hide();
+    }
+    s.panels = built;
+    s.last_tray.clear();
+    TRAY_DIRTY.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Monitors added, removed or moved: a new set of panels.
+fn rebuild_if_monitors_changed(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>, launcher: &Launcher) -> Result<(), slint::PlatformError> {
+    let now = monitors();
+    let same = {
+        let s = state.borrow();
+        s.panels.len() == now.len() && s.panels.iter().zip(&now).all(|(p, m)| p.monitor.rect == m.rect && p.monitor.primary == m.primary)
+    };
+    if same {
+        return Ok(());
+    }
+    {
+        // Give the old monitors their whole screen back first.
+        let s = state.borrow();
+        if s.work_areas_set {
+            for p in &s.panels {
+                set_work_area(&p.monitor, 0);
+            }
+        }
+    }
+    build_panels(state, menu, launcher)
+}
+
+fn wire_panel(ui: &Panel, index: usize, state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>, launcher: &Launcher) {
+    {
+        let st = state.clone();
+        let m = menu.clone();
+        let l_weak = launcher.as_weak();
+        ui.on_launcher(move || {
+            let Some(l) = l_weak.upgrade() else { return };
+            let (corner, scale) = {
+                let s = st.borrow();
+                let Some(p) = s.panels.get(index) else { return };
+                ((p.monitor.rect[0], p.monitor.rect[3]), p.ui.window().scale_factor())
+            };
+            let mut m = m.borrow_mut();
+            if m.open {
+                launcher::close_launcher(&l, &mut m);
+            } else {
+                launcher::open_launcher(&l, &mut m, corner, scale);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_task_left(move |id| {
+            let s = st.borrow();
+            let Some(slot) = slot_of(&s, index, id) else { return };
+            match slot {
+                Slot::Window(h) => toggle_window(h, s.last_fg),
+                Slot::Pin { index: pin, windows } => match windows.as_slice() {
+                    [] => launch(&s.pins[pin].target),
+                    ws => match ws.iter().position(|&w| w == s.last_fg) {
+                        // The pin's window in front: the next one, or minimise the only one.
+                        Some(i) if ws.len() > 1 => win::activate(ws[(i + 1) % ws.len()]),
+                        Some(_) => win::minimize(ws[0]),
+                        None => win::activate(ws[0]),
+                    },
+                },
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_task_middle(move |id| {
+            let s = st.borrow();
+            match slot_of(&s, index, id) {
+                Some(Slot::Window(h)) => win::close(h),
+                // Middle click on a pin: a new window, like KDE.
+                Some(Slot::Pin { index: pin, .. }) => launch(&s.pins[pin].target),
+                None => {}
+            }
+        });
+    }
+    {
+        // Right click on a window: put it on the next desktop (until the task menu exists).
+        let st = state.clone();
+        ui.on_task_right(move |id| {
+            let mut s = st.borrow_mut();
+            if !vdesk::active() {
+                return;
+            }
+            if let Some(Slot::Window(h)) = slot_of(&s, index, id) {
+                let to = (s.desks.current + 1) % vdesk::COUNT;
+                s.desks.move_window(h, to, false);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_tray_click(move |id, kind| {
+            let s = st.borrow();
+            let Some(ic) = s.tray_rows.get(id as usize) else { return };
+            let (x, y) = cursor();
+            // Programs ask where their icon is (Shell_NotifyIconGetRect) before
+            // showing a menu: answer with a box around the pointer.
+            tray::set_icon_rect(ic.hwnd, ic.uid, [x - 12, y - 12, x + 12, y + 12]);
+            let kind = match kind {
+                1 => tray::Click::Right,
+                2 => tray::Click::Double,
+                3 => tray::Click::Middle,
+                _ => tray::Click::Left,
+            };
+            tray::click(ic, kind, (x, y));
+        });
+    }
+    ui.on_kbd_left(|| {
+        let list = kbd::layouts();
+        if list.len() < 2 {
+            return;
+        }
+        let cur = kbd::current().map(|l| l.hkl);
+        let i = list.iter().position(|l| Some(l.hkl) == cur).map(|i| i + 1).unwrap_or(0);
+        kbd::switch(list[i % list.len()].hkl);
+    });
+    ui.on_clock_left(|| {
+        // The month calendar comes with the Slint flyouts.
+    });
+    {
+        let st = state.clone();
+        ui.on_desk_picked(move |d| {
+            let mut s = st.borrow_mut();
+            s.desks.switch(d.max(0) as usize);
+        });
+    }
+}
+
+/// Size and place a panel along the bottom of its monitor, then make it a tool
+/// window that never takes the focus (clicks then leave the app you were
+/// using in front, so "minimise if in front" works).
+fn place(p: &mut PanelSlot, own_pid: u32) {
+    let window = p.ui.window();
+    let m = p.monitor;
+    // Move first: the window takes the scale of the monitor it is on.
+    let scale = window.scale_factor();
+    let ph = (PANEL_H * scale).round() as i32;
+    window.set_position(slint::PhysicalPosition::new(m.rect[0], m.rect[3] - ph));
+    window.set_size(slint::PhysicalSize::new((m.rect[2] - m.rect[0]) as u32, ph as u32));
+
+    let title = p.ui.get_panel_title();
+    let Some(h) = win::find_window(title.as_str()) else { return };
+    if win::pid_of(h) != own_pid {
+        return;
+    }
+    // The scale may have changed with the move; place again next tick.
+    if (window.scale_factor() - scale).abs() > 0.01 {
+        return;
+    }
+    p.hwnd = h;
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW};
+        let ex = GetWindowLongPtrW(h as _, -20 /* GWL_EXSTYLE */);
+        // WS_EX_TOOLWINDOW (no taskbar button) | WS_EX_NOACTIVATE (never takes the focus)
+        SetWindowLongPtrW(h as _, -20, ex | 0x0000_0080 | 0x0800_0000);
+    }
+    win::panel_on_top(h);
+    p.covered = false;
+}
+
+/// Maximised windows stop above the panels (only when we are the shell:
+/// next to Explorer's taskbar, Explorer owns the work area).
+fn apply_work_areas(s: &mut State) {
+    if win::explorer_running() {
+        return;
+    }
+    for p in &s.panels {
+        let ph = (PANEL_H * p.ui.window().scale_factor()).round() as i32;
+        set_work_area(&p.monitor, ph);
+    }
+    s.work_areas_set = true;
+}
+
+/// Let a full-screen window (a game, a video) cover the panel of its monitor.
+fn keep_on_top(s: &mut State) {
+    let fg = win::foreground();
+    if fg == 0 || win::pid_of(fg) == s.own_pid {
+        return;
+    }
+    let fg_monitor = monitor_of(fg);
+    for p in s.panels.iter_mut().filter(|p| p.hwnd != 0) {
+        let full = (p.monitor.handle == 0 || p.monitor.handle == fg_monitor) && covers(fg, &p.monitor);
+        if full != p.covered {
+            p.covered = full;
+            if full {
+                win::panel_below(p.hwnd, fg);
+            } else {
+                win::panel_on_top(p.hwnd);
+            }
+        }
+    }
+}
+
+fn run_desktop_commands(s: &mut State) {
+    let active = vdesk::active();
+    let cmds = vdesk::take_commands();
+    if active {
+        let front = s.last_fg;
+        for c in cmds {
+            s.desks.run(c, front);
+        }
+    } else if s.desks_shown {
+        // Explorer came back: it has desktops of its own.
+        s.desks.show_all();
+    }
+    if active != s.desks_shown || active {
+        s.desks_shown = active;
+        let (count, cur) = if active { (vdesk::COUNT as i32, s.desks.current as i32) } else { (0, 0) };
+        for p in &s.panels {
+            if p.ui.get_desks() != count {
+                p.ui.set_desks(count);
+            }
+            if p.ui.get_desk() != cur {
+                p.ui.set_desk(cur);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- helpers
+
+fn save_snapshot(w: &slint::Window, name: &str) {
+    let Ok(buf) = w.take_snapshot() else { return };
+    let dir = std::env::current_dir().unwrap_or_default();
+    if let Some(img) = image::RgbaImage::from_raw(buf.width(), buf.height(), buf.as_bytes().to_vec()) {
+        let _ = img.save(dir.join(name));
+    }
+}
+
+fn cursor() -> (i32, i32) {
+    let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+    }
+    (pt.x, pt.y)
+}
+
+fn slot_of(s: &State, panel: usize, id: i32) -> Option<Slot> {
+    s.panels.get(panel)?.slots.iter().find(|slot| slot_id(slot) == id).cloned()
+}
+
+/// The model id of a slot: the window handle, or -(pin index + 1).
+/// (Window handles fit in 32 bits on Windows.)
+fn slot_id(slot: &Slot) -> i32 {
+    match slot {
+        Slot::Window(h) => *h as i32,
+        Slot::Pin { index, .. } => -(*index as i32) - 1,
+    }
+}
+
+fn toggle_window(h: isize, front: isize) {
+    if h == front && !unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(h as _) != 0 } {
+        win::minimize(h);
+    } else {
+        win::activate(h);
+    }
+}
+
+/// Same as the egui shell's `launch`.
+pub(crate) fn launch(l: &Launch) {
+    let self_with = |arg: &str| {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).arg(arg).spawn();
+        }
+    };
+    match l {
+        Launch::Cmd(c) if c == "delfin" => win::spawn_self(None),
+        Launch::Cmd(c) if c.eq_ignore_ascii_case("devmgmt.msc") => self_with("--devmgr"),
+        Launch::Cmd(c) if c.eq_ignore_ascii_case("shell:RecycleBinFolder") => self_with("--recyclebin"),
+        Launch::Cmd(c) if c.starts_with("ms-settings:") => win::shell_open(c),
+        Launch::Cmd(c) => {
+            let _ = win::run_cmdline(c);
+        }
+        Launch::Path(p) if p.is_dir() => win::spawn_self(Some(p)),
+        Launch::Path(p) => win::shell_open(p),
+    }
+}
+
+// ---------------------------------------------------------------- tasks
+
+fn refresh_tasks(s: &mut State) {
+    // Pins (re-read when the file changes: the file manager pins too).
+    let m = pins::modified();
+    if m != s.pins_modified || !s.pins_loaded {
+        s.pins_modified = m;
+        s.pins_loaded = true;
+        s.pins = pins::load();
+        s.pin_icons = s.pins.iter().map(pin_icon).collect();
+        for p in s.panels.iter_mut() {
+            p.slots.clear(); // forces a full update
+        }
+    }
+
+    let fg = win::foreground();
+    if fg != 0 && win::pid_of(fg) != s.own_pid {
+        s.last_fg = fg;
+    }
+
+    let windows = win::task_windows(s.own_pid);
+    s.ticks = s.ticks.wrapping_add(1);
+    let alive: HashSet<isize> = windows.iter().map(|w| w.hwnd).collect();
+    s.win_exe.retain(|h, _| alive.contains(h));
+    if vdesk::active() {
+        let visible: Vec<isize> = windows.iter().map(|w| w.hwnd).collect();
+        s.desks.track(&visible);
+    }
+
+    // Window icons: new windows at once; the others every 2 s (asking a
+    // window for its icon is a message round trip), re-read only when the
+    // window's HICON changed.
+    s.win_icons.retain(|h, _| alive.contains(h));
+    let recheck = s.ticks % 8 == 0;
+    for w in &windows {
+        if !recheck && s.win_icons.contains_key(&w.hwnd) {
+            continue;
+        }
+        let hicon = win::window_icon(w.hwnd);
+        if s.win_icons.get(&w.hwnd).is_none_or(|(old, _)| *old != hicon) {
+            let img = win::icon_rgba(hicon).and_then(|(iw, ih, px)| image_from_rgba(iw, ih, &px));
+            s.win_icons.insert(w.hwnd, (hicon, img));
+        }
+    }
+
+    // Which panel each window goes to; pinned apps' windows on the first
+    // monitor group under their pin there.
+    let panel_of = |h: isize, panels: &[PanelSlot]| -> usize {
+        let m = monitor_of(h);
+        panels.iter().position(|p| p.monitor.handle == m).unwrap_or(0)
+    };
+    let mut per_panel: Vec<Vec<Slot>> = vec![Vec::new(); s.panels.len().max(1)];
+    let mut pin_windows: Vec<Vec<isize>> = vec![Vec::new(); s.pins.len()];
+    for w in &windows {
+        let target = panel_of(w.hwnd, &s.panels);
+        let exe = s
+            .win_exe
+            .entry(w.hwnd)
+            .or_insert_with(|| win::window_exe(w.hwnd).map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default())
+            .clone();
+        let pin = (target == 0).then(|| s.pins.iter().position(|p| !exe.is_empty() && p.owns(&exe))).flatten();
+        match pin {
+            Some(i) => pin_windows[i].push(w.hwnd),
+            None => per_panel[target].push(Slot::Window(w.hwnd)),
+        }
+    }
+    let mut first: Vec<Slot> = pin_windows.into_iter().enumerate().map(|(index, windows)| Slot::Pin { index, windows }).collect();
+    first.append(&mut per_panel[0]);
+    per_panel[0] = first;
+
+    let title_of = |h: isize| windows.iter().find(|w| w.hwnd == h).map(|w| w.title.clone()).unwrap_or_default();
+    let last_fg = s.last_fg;
+    for (pi, slots) in per_panel.into_iter().enumerate() {
+        let Some(panel) = s.panels.get(pi) else { continue };
+        let rows: Vec<Row> = slots
+            .iter()
+            .map(|slot| match slot {
+                Slot::Pin { index, windows } => {
+                    let title = windows.first().map(|&h| title_of(h)).unwrap_or_else(|| s.pins[*index].name.clone());
+                    (slot_id(slot), title, windows.contains(&last_fg), !windows.is_empty(), windows.len() as i32)
+                }
+                Slot::Window(h) => (slot_id(slot), title_of(*h), *h == last_fg, true, 1),
+            })
+            .collect();
+        let shape_changed = slots.len() != panel.slots.len() || slots.iter().zip(&panel.slots).any(|(a, b)| slot_id(a) != slot_id(b));
+        if !shape_changed && rows == panel.last_rows {
+            s.panels[pi].slots = slots;
+            continue;
+        }
+        let item = |i: usize, (id, title, active, running, count): &Row| {
+            let (icon, letter) = match &slots[i] {
+                Slot::Pin { index, windows } => {
+                    let from_window = windows.first().and_then(|h| s.win_icons.get(h)).and_then(|(_, img)| img.clone());
+                    (s.pin_icons.get(*index).cloned().flatten().or(from_window), s.pins[*index].name.clone())
+                }
+                Slot::Window(h) => (s.win_icons.get(h).and_then(|(_, img)| img.clone()), title.clone()),
+            };
+            TaskItem {
+                id: *id,
+                title: title.clone().into(),
+                has_icon: icon.is_some(),
+                icon: icon.unwrap_or_default(),
+                letter: letter.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
+                active: *active,
+                running: *running,
+                count: *count,
+            }
+        };
+        if shape_changed {
+            let items: Vec<TaskItem> = rows.iter().enumerate().map(|(i, r)| item(i, r)).collect();
+            panel.tasks.set_vec(items);
+        } else {
+            for (i, r) in rows.iter().enumerate() {
+                if panel.last_rows.get(i) != Some(r) {
+                    panel.tasks.set_row_data(i, item(i, r));
+                }
+            }
+        }
+        let p = &mut s.panels[pi];
+        p.slots = slots;
+        p.last_rows = rows;
+    }
+}
+
+fn pin_icon(p: &pins::Pin) -> Option<Image> {
+    match &p.target {
+        Launch::Path(path) => win::file_icon_rgba(path, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px)),
+        Launch::Cmd(c) => {
+            // A command: the icon of the program it starts, when it's a plain exe.
+            let exe = c.split_whitespace().next().unwrap_or_default().trim_matches('"');
+            let path = if exe.eq_ignore_ascii_case("delfin") { std::env::current_exe().ok()? } else { in_path(exe)? };
+            win::file_icon_rgba(&path, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px))
+        }
+    }
+}
+
+/// A program named without a folder ("wt.exe"), found the way the command line would.
+fn in_path(exe: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(exe);
+    if p.is_absolute() {
+        return p.exists().then_some(p);
+    }
+    let name = if p.extension().is_some() { exe.to_string() } else { format!("{exe}.exe") };
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>())
+        .map(|d| d.join(&name))
+        .find(|c| c.exists())
+}
+
+// ---------------------------------------------------------------- tray
+
+fn start_tray_if_free() -> Option<tray::Shared> {
+    if win::find_class("Shell_TrayWnd").is_some() {
+        return None;
+    }
+    win::hide_minimized_windows();
+    Some(tray::start_with(Box::new(|| TRAY_DIRTY.store(true, Ordering::Relaxed))))
+}
+
+/// Explorer was running when we started and has since been closed: take over
+/// the notification area (programs re-add their icons on TaskbarCreated).
+fn adopt_tray(s: &mut State) {
+    if s.tray_shared.is_some() || s.tray_checked.elapsed() < Duration::from_secs(2) {
+        return;
+    }
+    s.tray_checked = Instant::now();
+    s.tray_shared = start_tray_if_free();
+}
+
+/// The notification area lives on the first panel.
+fn refresh_tray(s: &mut State) {
+    let Some(shared) = s.tray_shared.clone() else { return };
+    let Some(model) = s.panels.first().map(|p| p.tray.clone()) else { return };
+    let icons: Vec<tray::TrayIcon> = {
+        let mut st = shared.lock().unwrap_or_else(|p| p.into_inner());
+        // Balloons: shown by the notification centre in a later stage; don't let them pile up.
+        st.balloons.clear();
+        st.icons.iter().filter(|i| !i.hidden && i.icon.is_some()).cloned().collect()
+    };
+
+    let rows: Vec<((isize, u32), u64, String)> = icons.iter().map(|i| ((i.hwnd, i.uid), i.icon_gen, i.tip.clone())).collect();
+    if rows == s.last_tray && model.row_count() == rows.len() {
+        return;
+    }
+
+    let keys: HashSet<(isize, u32)> = rows.iter().map(|r| r.0).collect();
+    s.tray_icons.retain(|k, _| keys.contains(k));
+    let mut items = Vec::with_capacity(icons.len());
+    for (n, ic) in icons.iter().enumerate() {
+        let key = (ic.hwnd, ic.uid);
+        let cached = s.tray_icons.get(&key).filter(|(gen, _)| *gen == ic.icon_gen).map(|(_, img)| img.clone());
+        let img = match cached {
+            Some(img) => img,
+            None => {
+                let Some((w, h, px)) = &ic.icon else { continue };
+                let Some(img) = image_from_rgba(*w, *h, px) else { continue };
+                s.tray_icons.insert(key, (ic.icon_gen, img.clone()));
+                img
+            }
+        };
+        items.push(TrayItem { id: n as i32, tip: ic.tip.clone().into(), icon: img });
+    }
+
+    // Same icons in the same order: update in place (no relayout).
+    if model.row_count() == items.len() && s.last_tray.iter().map(|r| r.0).eq(rows.iter().map(|r| r.0)) {
+        for (i, it) in items.into_iter().enumerate() {
+            if s.last_tray[i] != rows[i] {
+                model.set_row_data(i, it);
+            }
+        }
+    } else {
+        model.set_vec(items);
+    }
+    s.tray_rows = icons;
+    s.last_tray = rows;
+}

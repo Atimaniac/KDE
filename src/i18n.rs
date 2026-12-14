@@ -366,6 +366,8 @@ const PL: &[(&str, &str)] = &[
     ("Run…", "Uruchom…"),
     ("Lock", "Zablokuj"),
     ("Type to search", "Wpisz, aby wyszukać"),
+    ("Show more options", "Pokaż więcej opcji"),
+    ("Desktop {}", "Pulpit {}"),
     ("Nothing here", "Nic tu nie ma"),
     ("Press Enter to run it as a command", "Naciśnij Enter, aby uruchomić to jako polecenie"),
     ("Shut Down", "Zamknij"),
