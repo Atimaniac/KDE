@@ -47,7 +47,7 @@ pub struct Desks {
 }
 
 fn file() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("delfin").join("vdesk-hidden.txt"))
+    dirs::data_local_dir().map(|d| d.join("delfin").join(crate::shell::own_name("vdesk-hidden.txt")))
 }
 
 /// Show a window we hid, as it was (maximised stays maximised), without the focus.

@@ -24,6 +24,17 @@ pub(crate) mod tray;
 pub(crate) mod usb;
 pub(crate) mod win;
 
+/// `--apart`: a shell for tests, on a Windows desktop of its own beside the
+/// one in use. What there is one of in a session gets another name.
+pub(crate) fn own_name(name: &str) -> String {
+    static APART: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *APART.get_or_init(|| std::env::args().any(|a| a == "--apart")) {
+        format!("{name}.apart")
+    } else {
+        name.to_string()
+    }
+}
+
 /// One line in %LOCALAPPDATA%\delfin\shell.log: when the shell started and
 /// why it stopped (kept short).
 pub(crate) fn shell_log(what: &str) {

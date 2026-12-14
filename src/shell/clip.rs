@@ -159,13 +159,15 @@ pub fn start() {
             let mut seen = unsafe { GetClipboardSequenceNumber() };
             loop {
                 // Asking for the number costs nothing and wakes no other program.
-                std::thread::sleep(Duration::from_millis(400));
+                // (Off, as Windows has it at first: only look if that changes.)
+                let on = enabled();
+                std::thread::sleep(Duration::from_millis(if on { 400 } else { 3000 }));
                 let now = unsafe { GetClipboardSequenceNumber() };
                 if now == seen {
                     continue;
                 }
                 seen = now;
-                if !super::win::EXPLORER_PRESENT.load(Ordering::Relaxed) && enabled() {
+                if !super::win::EXPLORER_PRESENT.load(Ordering::Relaxed) && on {
                     take();
                 }
             }

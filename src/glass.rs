@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMo
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// What every window is told.
 #[derive(Clone, Default)]
@@ -44,7 +44,13 @@ struct Hub {
     config_time: Option<SystemTime>,
     source: Option<frost::Source>,
     pending: Option<Receiver<(frost::Source, SharedPixelBuffer<Rgb8Pixel>)>>,
-    ticks: u32,
+    /// When the settings and the wallpaper were last looked at.
+    settings_at: Option<Instant>,
+    wallpaper_at: Option<Instant>,
+    /// Its windows say themselves when they move (the shell: nobody drags them).
+    still: bool,
+    /// The timer runs fast.
+    quick: bool,
     timer: Option<Timer>,
 }
 
@@ -73,6 +79,16 @@ pub fn reload() {
     });
     tick(true);
 }
+
+/// This program calls `window_moved` itself: no need to look where its windows are.
+pub fn still() {
+    HUB.with(|h| h.borrow_mut().still = true);
+}
+
+/// Twenty looks a second while glass has to follow a window that may be
+/// dragged, or a picture is on its way; else one.
+const QUICK: Duration = Duration::from_millis(50);
+const SLOW: Duration = Duration::from_millis(1000);
 
 struct Window<T: ComponentHandle + 'static> {
     ui: slint::Weak<T>,
@@ -155,22 +171,23 @@ where
         let mut h = h.borrow_mut();
         if h.timer.is_none() {
             let t = Timer::default();
-            t.start(TimerMode::Repeated, Duration::from_millis(50), || tick(false));
+            t.start(TimerMode::Repeated, QUICK, || tick(false));
             h.timer = Some(t);
+            h.quick = true;
             // (The first window of the program: winit has asked for raw input by now.)
             frost::stop_raw_input();
         }
     });
 }
 
-/// Every 50 ms: the picture, when it is made; every second the settings; every
-/// three the wallpaper. `now`: all of it.
+/// Each time: the picture, when it is made, and where the windows are; every
+/// second the settings; every three the wallpaper. `now`: all of it.
 fn tick(now: bool) {
     let changed = HUB.with(|h| {
         let Ok(mut h) = h.try_borrow_mut() else { return false };
-        h.ticks = h.ticks.wrapping_add(1);
         let mut changed = false;
-        if now || h.ticks % 20 == 0 {
+        if now || h.settings_at.is_none_or(|t| t.elapsed() >= SLOW * 9 / 10) {
+            h.settings_at = Some(Instant::now());
             let time = frost::config_time();
             if h.config_time != time || h.config_time.is_none() {
                 h.config_time = time;
@@ -193,7 +210,8 @@ fn tick(now: bool) {
         }
         // Another wallpaper, or the first one that is needed.
         let wanted = h.look.frost || h.windows.iter().any(|w| w.always());
-        if wanted && h.pending.is_none() && (now || changed || h.ticks % 60 == 0) {
+        if wanted && h.pending.is_none() && (now || changed || h.wallpaper_at.is_none_or(|t| t.elapsed() >= SLOW * 29 / 10)) {
+            h.wallpaper_at = Some(Instant::now());
             let src = frost::source();
             if h.source.as_ref() != Some(&src) {
                 let (tx, rx) = channel();
@@ -203,6 +221,13 @@ fn tick(now: bool) {
                     let buf = SharedPixelBuffer::clone_from_slice(pic.as_raw(), pic.width(), pic.height());
                     let _ = tx.send((src, buf));
                 });
+            }
+        }
+        let quick = h.pending.is_some() || (wanted && !h.still);
+        if quick != h.quick {
+            h.quick = quick;
+            if let Some(t) = &h.timer {
+                t.set_interval(if quick { QUICK } else { SLOW });
             }
         }
         changed

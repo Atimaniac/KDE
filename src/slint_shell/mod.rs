@@ -56,7 +56,7 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 fn watch_event(name: &'static str, flag: &'static AtomicBool) {
     std::thread::spawn(move || unsafe {
         use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
-        let ev = CreateEventW(std::ptr::null(), 0, 0, win::wide(name).as_ptr());
+        let ev = CreateEventW(std::ptr::null(), 0, 0, win::wide(&crate::shell::own_name(name)).as_ptr());
         while !ev.is_null() && WaitForSingleObject(ev, INFINITE) == 0 {
             flag.store(true, Ordering::Relaxed);
         }
@@ -207,7 +207,10 @@ struct State {
     win_icons: HashMap<isize, (isize, Option<Image>)>,
     win_exe: HashMap<isize, String>,
     pin_icons: Vec<Option<Image>>,
-    ticks: u32,
+    /// When the windows and their icons were last read, and the window in front then.
+    tasks_at: Instant,
+    icons_at: Instant,
+    seen_fg: isize,
     tray_icons: HashMap<(isize, u32), (u64, Image)>,
     /// None while Explorer's taskbar owns the notification area.
     tray_shared: Option<tray::Shared>,
@@ -313,7 +316,7 @@ impl Menus {
 /// Remember them on disk, so they can be shown again if the shell is
 /// restarted (a hidden window would otherwise stay invisible).
 fn shelved_file() -> PathBuf {
-    std::env::temp_dir().join("delfin-shelved.txt")
+    std::env::temp_dir().join(crate::shell::own_name("delfin-shelved.txt"))
 }
 
 fn save_shelved(list: &[isize]) {
@@ -359,11 +362,12 @@ fn apply_look(s: &mut State) {
 // ---------------------------------------------------------------- run
 
 pub fn run() -> Result<(), slint::PlatformError> {
-    if !win::single_instance("Local\\DelfinShell") {
+    if !win::single_instance(&crate::shell::own_name("Local\\DelfinShell")) {
         crate::shell::shell_log("another shell is running: exit");
         return Ok(());
     }
     crate::shell::shell_log("started");
+    crate::glass::still();
     sysevents::start();
     explorer_catch::start();
     vdesk::spawn_hotkeys();
@@ -386,7 +390,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         win_icons: HashMap::new(),
         win_exe: HashMap::new(),
         pin_icons: Vec::new(),
-        ticks: 0,
+        tasks_at: Instant::now(),
+        icons_at: Instant::now(),
+        seen_fg: 0,
         tray_icons: HashMap::new(),
         tray_shared,
         tray_checked: Instant::now(),
@@ -498,7 +504,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 s.desktop_started = true;
                 start_desktop();
             }
-            refresh_tasks(&mut s);
+            if tasks_due(&mut s) {
+                refresh_tasks(&mut s);
+            }
             adopt_tray(&mut s);
             if TRAY_DIRTY.swap(false, Ordering::Relaxed) {
                 refresh_tray(&mut s);
@@ -1098,6 +1106,7 @@ fn run_desktop_commands(s: &mut State) {
     if active {
         let front = s.last_fg;
         for c in cmds {
+            win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
             s.desks.run(c, front);
         }
     } else if s.desks_shown {
@@ -1251,6 +1260,24 @@ pub(crate) fn launch(l: &Launch) {
 
 // ---------------------------------------------------------------- tasks
 
+/// Is there anything to read? As the shell we are told when windows change;
+/// next to Explorer (or should a message get lost) it is a look now and then.
+fn tasks_due(s: &mut State) -> bool {
+    let fg = win::foreground();
+    let due = s.tray_shared.is_none()
+        | win::WINDOWS_DIRTY.swap(false, Ordering::Relaxed)
+        | (fg != s.seen_fg)
+        | !s.pins_loaded
+        | (s.big_icons.asked.len() > s.big_icons.map.len())
+        | s.panels.iter().any(|p| p.slots.is_empty())
+        | (s.tasks_at.elapsed() >= Duration::from_secs(2));
+    if due {
+        s.seen_fg = fg;
+        s.tasks_at = Instant::now();
+    }
+    due
+}
+
 fn refresh_tasks(s: &mut State) {
     // Pins (re-read when the file changes: the file manager pins too).
     let m = pins::modified();
@@ -1270,7 +1297,6 @@ fn refresh_tasks(s: &mut State) {
     }
 
     let mut windows = win::task_windows(s.own_pid);
-    s.ticks = s.ticks.wrapping_add(1);
     shelve_minimized(s, &mut windows);
     let mut alive: HashSet<isize> = windows.iter().map(|w| w.hwnd).collect();
     alive.extend(&s.shelved);
@@ -1289,7 +1315,10 @@ fn refresh_tasks(s: &mut State) {
     // window for its icon is a message round trip), re-read only when the
     // window's HICON changed.
     s.win_icons.retain(|h, _| alive.contains(h));
-    let recheck = s.ticks.is_multiple_of(8);
+    let recheck = s.icons_at.elapsed() >= Duration::from_secs(2);
+    if recheck {
+        s.icons_at = Instant::now();
+    }
     for w in &windows {
         if !recheck && s.win_icons.contains_key(&w.hwnd) {
             continue;

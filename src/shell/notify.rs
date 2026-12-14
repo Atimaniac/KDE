@@ -89,6 +89,15 @@ impl Notifier {
     }
 }
 
+/// Changes whenever a notification comes or goes: the state of the file Windows
+/// writes them to first. Looking at it is all there is to do most of the time;
+/// asking Windows for the list takes dozens of messages between processes.
+fn stamp() -> Option<(u64, std::time::SystemTime)> {
+    let f = dirs::data_local_dir()?.join(r"Microsoft\Windows\Notifications\wpndatabase.db-wal");
+    let m = std::fs::File::open(f).ok()?.metadata().ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
 fn worker(state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
     use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
     unsafe { windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0) };
@@ -102,8 +111,18 @@ fn worker(state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
     let mut icons: HashMap<String, Option<Icon>> = HashMap::new();
     let mut details: HashMap<u32, super::toast_activate::Details> = HashMap::new();
     let mut first = true;
+    let mut last = None;
+    let mut read_at = std::time::Instant::now();
     loop {
-        if let Some(mut list) = read(&listener, &mut icons) {
+        // (Taken before reading: what comes in between is seen the next time.)
+        let now = stamp();
+        // Once a minute in any case, and always when the file can't be looked at.
+        let due = first || now.is_none() || now != last || read_at.elapsed() > Duration::from_secs(60);
+        last = now;
+        if due {
+            read_at = std::time::Instant::now();
+        }
+        if let Some(mut list) = due.then(|| read(&listener, &mut icons)).flatten() {
             // Launch arguments and buttons, read once per toast.
             details.retain(|id, _| list.iter().any(|t| t.id == *id));
             for t in list.iter_mut() {
@@ -127,8 +146,8 @@ fn worker(state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
                 st.fresh.extend(fresh);
             }
         }
-        // Every two seconds, or at once after a removal.
-        match rx.recv_timeout(Duration::from_secs(2)) {
+        // Every second, or at once after a removal.
+        match rx.recv_timeout(Duration::from_secs(if now.is_some() { 1 } else { 2 })) {
             Ok(Cmd::Remove(id)) => {
                 let _ = listener.RemoveNotification(id);
             }

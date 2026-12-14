@@ -46,26 +46,24 @@ fn on_disk(p: &str) -> bool {
     !p.is_empty() && !p.starts_with("::") && std::path::Path::new(p).exists()
 }
 
-fn class_of(hwnd: isize) -> String {
-    let mut buf = [0u16; 64];
-    let n = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd as _, buf.as_mut_ptr(), buf.len() as i32) };
-    String::from_utf16_lossy(&buf[..n.max(0) as usize])
-}
-
 /// Explorer folder windows open right now.
 fn explorer_windows() -> Vec<isize> {
-    unsafe extern "system" fn cb(h: windows_sys::Win32::Foundation::HWND, l: isize) -> i32 {
-        let list = &mut *(l as *mut Vec<isize>);
-        if class_of(h as isize) == "CabinetWClass" && windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(h) != 0 {
-            list.push(h as isize);
-        }
-        1
-    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible};
+    // By the class: Windows goes through them itself, far cheaper than asking each.
+    let class = super::win::wide("CabinetWClass");
     let mut list: Vec<isize> = Vec::new();
+    let mut h = std::ptr::null_mut();
     unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::EnumWindows(Some(cb), &mut list as *mut Vec<isize> as isize);
+        loop {
+            h = FindWindowExW(std::ptr::null_mut(), h, class.as_ptr(), std::ptr::null());
+            if h.is_null() || list.len() > 200 {
+                return list;
+            }
+            if IsWindowVisible(h) != 0 {
+                list.push(h as isize);
+            }
+        }
     }
-    list
 }
 
 /// Delfin owns the taskbar (it is the shell), so stray Explorer windows are
@@ -93,6 +91,9 @@ pub fn start() {
                 std::thread::sleep(Duration::from_millis(250));
                 let now = explorer_windows();
                 known.retain(|h| now.contains(h));
+                if pending.is_empty() && now.iter().all(|h| known.contains(h)) {
+                    continue; // nothing new: nothing to ask the registry about
+                }
                 // Only while Delfin is the shell and opens folders (Delfin settings).
                 if !we_are_shell() || !super::install::folder_handler_set() {
                     known = now;

@@ -977,6 +977,10 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
 
 // ----------------------------------------------------------------- window events
 
+/// A window came, went, came to the front or changed its title since the panel
+/// last listed them. Windows tells the shell (`tray` has the window that hears it).
+pub static WINDOWS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Windows tells when a window starts and stops being dragged or resized:
 /// snapping to the edges of the screen (see `snap`).
 pub fn spawn_window_events() {

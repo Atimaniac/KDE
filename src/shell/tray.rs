@@ -317,6 +317,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     // doesn't handle them. Explorer reacts to them; without it, Delfin does.
     static SHELLHOOK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     let shellhook = *SHELLHOOK.get_or_init(|| RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()));
+    if msg == shellhook && wparam != 12 {
+        super::win::WINDOWS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if msg == shellhook && wparam == 12 {
         // HSHELL_APPCOMMAND: the command is in the high word of lParam.
         let cmd = ((lparam as u32 >> 16) & 0x0FFF) as u16;
