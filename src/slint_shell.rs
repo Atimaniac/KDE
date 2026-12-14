@@ -894,7 +894,7 @@ fn pin_icon(p: &pins::Pin) -> Option<Image> {
         Launch::Cmd(c) => {
             // A command: the icon of the program it starts, when it's a plain exe.
             let exe = c.split_whitespace().next().unwrap_or_default().trim_matches('"');
-            let path = if exe.eq_ignore_ascii_case("delfin") { std::env::current_exe().ok()? } else { std::path::PathBuf::from(exe) };
+            let path = if exe.eq_ignore_ascii_case("delfin") { std::env::current_exe().ok()? } else { in_path(exe)? };
             win::file_icon_rgba(&path, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px))
         }
     }
@@ -916,6 +916,20 @@ fn adopt_tray(s: &mut State) {
     }
     s.tray_checked = std::time::Instant::now();
     s.tray_shared = start_tray_if_free();
+}
+
+/// A program named without a folder ("wt.exe"), found the way the command line would.
+fn in_path(exe: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(exe);
+    if p.is_absolute() {
+        return p.exists().then_some(p);
+    }
+    let name = if p.extension().is_some() { exe.to_string() } else { format!("{exe}.exe") };
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>())
+        .map(|d| d.join(&name))
+        .find(|c| c.exists())
 }
 
 fn refresh_tray(s: &mut State, model: &VecModel<TrayItem>) {
