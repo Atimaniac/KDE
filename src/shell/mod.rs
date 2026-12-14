@@ -9,7 +9,7 @@
 
 pub(crate) mod anim;
 pub(crate) mod audio;
-mod desktop;
+pub(crate) mod desktop;
 pub(crate) mod fullmenu;
 pub mod install;
 pub(crate) mod kbd;

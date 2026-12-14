@@ -17,7 +17,7 @@ mod switcher;
 mod vdesk;
 
 use crate::shell::startmenu::Launch;
-use crate::shell::{explorer_catch, kbd, pins, quick, startup, sysevents, tray, win};
+use crate::shell::{desktop, explorer_catch, kbd, pins, quick, startup, sysevents, tray, win};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -186,6 +186,8 @@ struct State {
     seconds: u32,
     /// The wired adapter that is up, read every few seconds.
     wired: Option<String>,
+    /// The desktop (wallpaper and icons) is up: started once Explorer's isn't there.
+    desktop_started: bool,
 }
 
 // ---------------------------------------------------------------- run
@@ -227,6 +229,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         wifi: quick::Wifi::start(eframe::egui::Context::default()),
         seconds: 0,
         wired: quick::wired_name(),
+        desktop_started: false,
     }));
 
     let menu = Rc::new(RefCell::new(launcher::Menu::new()));
@@ -291,6 +294,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 apply_work_areas(&mut s);
             }
             run_desktop_commands(&mut s);
+            if !s.desktop_started && !win::explorer_running() {
+                s.desktop_started = true;
+                start_desktop();
+            }
             refresh_tasks(&mut s);
             adopt_tray(&mut s);
             if TRAY_DIRTY.swap(false, Ordering::Relaxed) {
@@ -738,6 +745,52 @@ fn run_desktop_commands(s: &mut State) {
         s.desks.show_all();
     }
     s.desks_shown = active;
+}
+
+/// The desktop under all windows: the wallpaper and the icons of the Desktop
+/// folders. It is the shell's own Win32 window (`shell::desktop`, shared with
+/// the egui shell) on a thread of its own; what the user picks there comes
+/// back as actions, carried out on another thread (none of them needs the UI).
+fn start_desktop() {
+    let (tx, rx) = std::sync::mpsc::channel::<desktop::DeskAction>();
+    // It repaints an egui context after sending an action; nothing draws this one.
+    desktop::start(tx, eframe::egui::Context::default(), true);
+    std::thread::Builder::new()
+        .name("delfin-desktop-actions".into())
+        .spawn(move || {
+            unsafe {
+                windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0x2);
+            }
+            while let Ok(action) = rx.recv() {
+                use desktop::DeskAction as A;
+                match action {
+                    A::Open(p, true) => win::spawn_self(Some(&p)),
+                    A::Open(p, false) => win::shell_open(&p),
+                    A::ShowInDelfin(p) => {
+                        if let Some(parent) = p.parent() {
+                            win::spawn_self(Some(parent));
+                        }
+                    }
+                    A::Terminal(p) => {
+                        let _ = crate::platform::open_terminal(&p);
+                    }
+                    A::Trash(p) => {
+                        let _ = trash::delete(&p);
+                        desktop::refresh();
+                    }
+                    // The pins file is what counts: the panel reads it again when it changes.
+                    A::Pin(name, p) => pins::pin_path(&name, &p),
+                    A::Unpin(p) => pins::unpin_path(&p),
+                    A::Props(p) => {
+                        if let Ok(exe) = std::env::current_exe() {
+                            let _ = std::process::Command::new(exe).arg("--props").arg(p).spawn();
+                        }
+                    }
+                    A::Uri(u) => launch(&Launch::Cmd(u.to_string())),
+                }
+            }
+        })
+        .ok();
 }
 
 /// Network and volume on the first panel (set only when something changed).
