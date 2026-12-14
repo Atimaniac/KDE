@@ -74,6 +74,16 @@ pub fn poll() -> Option<Layout> {
     current()
 }
 
+/// Win+Space: the next of the installed layouts.
+pub fn next() {
+    let all = layouts();
+    let now = CURRENT.load(Ordering::Relaxed);
+    let i = all.iter().position(|l| l.hkl == now).map_or(0, |i| i + 1);
+    if all.len() > 1 {
+        switch(all[i % all.len()].hkl);
+    }
+}
+
 /// Switch the app you were typing in to another layout, and give it the focus back.
 pub fn switch(hkl: isize) {
     let w = TARGET.load(Ordering::Relaxed);

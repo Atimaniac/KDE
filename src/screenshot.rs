@@ -237,12 +237,13 @@ fn save(w: usize, h: usize, px: &[u32]) -> bool {
     image::save_buffer(path, &rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).is_ok()
 }
 
-pub fn run() -> i32 {
+/// `full`: the whole screen at once, nothing to select (Win+Print Screen).
+pub fn run(full: bool) -> i32 {
     unsafe {
         // Real pixels on every monitor.
         SetProcessDpiAwarenessContext(-4);
         // Let the flyout that started this finish closing.
-        std::thread::sleep(std::time::Duration::from_millis(450));
+        std::thread::sleep(std::time::Duration::from_millis(if full { 50 } else { 450 }));
         let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
         let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
         let (Some(screen), Some(dim), Some(back)) = (pic(w, h), pic(w, h), pic(w, h)) else { return 2 };
@@ -250,6 +251,12 @@ pub fn run() -> i32 {
         BitBlt(screen.dc, 0, 0, w, h, sdc, x, y, SRCCOPY | CAPTUREBLT);
         ReleaseDC(null_mut(), sdc);
         GdiFlush();
+        if full {
+            let st = State { screen, dim, back, start: None, cur: (0, 0), result: None };
+            let (w, h, px) = crop(&st, RECT { left: 0, top: 0, right: w, bottom: h });
+            let copied = copy(&dib(w, h, &px));
+            return if save(w, h, &px) || copied { 0 } else { 2 };
+        }
         let n = (w * h) as usize;
         let from = std::slice::from_raw_parts(screen.bits, n);
         let to = std::slice::from_raw_parts_mut(dim.bits, n);

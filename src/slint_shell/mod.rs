@@ -13,6 +13,7 @@ mod extras;
 mod flyouts;
 mod keys;
 mod launcher;
+mod pickers;
 mod start;
 mod switcher;
 mod vdesk;
@@ -417,7 +418,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let extra = extras::setup(&state, &fly)?;
 
     build_panels(&state, &menus, &fly, &extra)?;
-    keys::start(state.clone(), menus.clone(), fly.clone(), extra.clone(), switch.clone());
+    let pick = pickers::setup()?;
+    crate::shell::clip::start();
+    keys::start(state.clone(), menus.clone(), fly.clone(), extra.clone(), switch.clone(), pick.clone());
 
     // Startup apps, once per sign-in (Explorer does this, and we may be the shell).
     if crate::shell::install::shell_installed() && !win::explorer_running() && win::first_shell_start_this_session() {
@@ -436,6 +439,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let fly = fly.clone();
         let extra = extra.clone();
         let switch = switch.clone();
+        let pick = pick.clone();
         fast.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             if QUIT.swap(false, Ordering::Relaxed) {
                 crate::shell::shell_log("asked to end");
@@ -450,6 +454,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             // The keyboard hook leaves the volume, media and Windows keys to Explorer while it runs.
             win::EXPLORER_PRESENT.store(win::explorer_running(), Ordering::Relaxed);
             switch.borrow_mut().tick();
+            pick.borrow_mut().tick();
             let events = sysevents::take();
             if events & (sysevents::DISPLAY | sysevents::SESSION) != 0 {
                 let _ = rebuild_if_monitors_changed(&st, &menus, &fly, &extra);
@@ -555,7 +560,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let fly = fly.clone();
         let l_weak = launcher.as_weak();
         let m = menu.clone();
-        let (extra, full) = (extra.clone(), menus.start.clone());
+        let (extra, full, pick) = (extra.clone(), menus.start.clone(), pick.clone());
         let t = Timer::default();
         let step = Rc::new(std::cell::Cell::new(0));
         t.start(TimerMode::Repeated, Duration::from_millis(2500), move || {
@@ -617,8 +622,18 @@ pub fn run() -> Result<(), slint::PlatformError> {
                     full.borrow().snapshot("snap-start.png");
                     full.borrow_mut().close();
                 }
+                7 => pick.borrow_mut().open_emoji(&st.borrow()),
+                8 => {
+                    pick.borrow().snapshot("snap-emoji.png");
+                    pick.borrow_mut().close();
+                    pick.borrow_mut().screens(&st.borrow());
+                }
+                9 => {
+                    pick.borrow().snapshot("snap-screens.png");
+                    pick.borrow_mut().close();
+                }
                 // `--snap-quit`: done.
-                7 if std::env::args().any(|a| a == "--snap-quit") => {
+                10 if std::env::args().any(|a| a == "--snap-quit") => {
                     let _ = slint::quit_event_loop();
                 }
                 _ => {}

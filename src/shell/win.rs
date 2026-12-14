@@ -654,6 +654,28 @@ pub enum Hotkey {
     PowerMenu,
     /// Win+1 … Win+9 (0-based)
     Pin(usize),
+    /// Win+V: what was copied.
+    Clipboard,
+    /// Win+. and Win+;
+    Emoji,
+    /// Win+Shift+S; with `true` the whole screen (Win+Print Screen).
+    Screenshot(bool),
+    /// Win+P: which screens show the picture.
+    Screens,
+    /// Win+Tab: all windows, until one is chosen.
+    Overview,
+    /// Win+M
+    MinimizeAll,
+    /// Win+Shift+M
+    RestoreAll,
+    /// Win+Home: all but the window in front.
+    MinimizeOthers,
+    /// Win+Shift+Left / Right
+    ToMonitor(super::snap::Dir),
+    /// Win+Space
+    NextLayout,
+    /// Win++ (the magnifier) and Win+Ctrl+O (the keyboard on the screen).
+    Run(&'static str),
     /// Keyboard media keys: next, previous, play / pause, stop.
     Media(MediaKey),
     /// Keyboard volume keys (also volume knobs and sliders): +1 up, -1 down, 0 mute.
@@ -673,6 +695,8 @@ pub enum SwitchKey {
 /// The window switcher is on screen: the keyboard hook then also takes the
 /// arrows, Enter and Esc (the switcher never takes the keyboard focus).
 pub static SWITCHER_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// It was opened with Win+Tab: letting go of Alt means nothing then.
+pub static SWITCHER_STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MEDIA_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A Windows key is held down, and no other key was pressed since.
 static WIN_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -744,7 +768,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
         // Letting go of Alt switches to the highlighted window, like Windows.
         // The key itself must pass through, or Windows would think Alt is
         // still held down.
-        if open && up && matches!(k.vkCode, 0x12 | 0xA4 | 0xA5) {
+        if open && up && matches!(k.vkCode, 0x12 | 0xA4 | 0xA5) && !SWITCHER_STAYS.load(Ordering::Relaxed) {
             hook_send(Hotkey::Switch(SwitchKey::Confirm));
             return CallNextHookEx(null_mut(), code, wp, lp);
         }
@@ -800,6 +824,57 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
     CallNextHookEx(null_mut(), code, wp, lp)
 }
 
+const CTRL: u32 = 0x2;
+const SHIFT: u32 = 0x4;
+
+/// Shortcuts of the Windows key that only Explorer would answer otherwise:
+/// taken while it isn't running, given back when it is.
+/// (id, modifiers besides the Windows key, key, what it does)
+const WIN_KEYS: &[(i32, u32, u32, Hotkey)] = &[
+    (40, 0, b'V' as u32, Hotkey::Clipboard),
+    (41, 0, 0xBE /* . */, Hotkey::Emoji),
+    (42, 0, 0xBA /* ; */, Hotkey::Emoji),
+    (43, SHIFT, b'S' as u32, Hotkey::Screenshot(false)),
+    (44, 0, 0x2C /* Print Screen */, Hotkey::Screenshot(true)),
+    (45, 0, b'P' as u32, Hotkey::Screens),
+    (46, 0, 0x09 /* Tab */, Hotkey::Overview),
+    (47, 0, b'M' as u32, Hotkey::MinimizeAll),
+    (48, SHIFT, b'M' as u32, Hotkey::RestoreAll),
+    (49, 0, 0x24 /* Home */, Hotkey::MinimizeOthers),
+    (50, 0, b'S' as u32, Hotkey::Launcher),
+    (51, 0, b'Q' as u32, Hotkey::Launcher),
+    (52, SHIFT, 0x25, Hotkey::ToMonitor(super::snap::Dir::Left)),
+    (53, SHIFT, 0x27, Hotkey::ToMonitor(super::snap::Dir::Right)),
+    (54, 0, 0x20 /* Space */, Hotkey::NextLayout),
+    (55, 0, 0xBB /* + */, Hotkey::Run("magnify.exe")),
+    (56, 0, 0x6B /* + of the number pad */, Hotkey::Run("magnify.exe")),
+    (57, CTRL, b'O' as u32, Hotkey::Run("osk.exe")),
+];
+
+/// Take or give back the keys above. Says once which ones another program has.
+unsafe fn win_keys(taken: &mut Vec<i32>, said: &mut bool) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
+    let active = !explorer_running();
+    let mut missing = Vec::new();
+    for &(id, m, vk, _) in WIN_KEYS {
+        let have = taken.contains(&id);
+        if active && !have {
+            if RegisterHotKey(null_mut(), id, 0x8 | 0x4000 | m, vk) != 0 {
+                taken.push(id);
+            } else {
+                missing.push(id);
+            }
+        } else if !active && have {
+            UnregisterHotKey(null_mut(), id);
+            taken.retain(|t| *t != id);
+        }
+    }
+    if active && !*said {
+        *said = true;
+        super::shell_log(&format!("Windows key shortcuts: {} taken, not free: {missing:?}", taken.len()));
+    }
+}
+
 /// Global shortcuts. They are free once explorer.exe isn't running.
 pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
     std::thread::spawn(move || unsafe {
@@ -836,6 +911,8 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
         for k in 0..9u32 {
             RegisterHotKey(null_mut(), 14 + k as i32, MOD_WIN | NOREPEAT, b'1' as u32 + k);
         }
+        let (mut taken, mut said) = (Vec::new(), false);
+        win_keys(&mut taken, &mut said);
         // Keys from the hook go through a forwarding thread, which wakes the UI.
         let (fwd_tx, fwd_rx) = std::sync::mpsc::channel::<Hotkey>();
         let _ = HOOK_OUT.set(std::sync::Mutex::new(fwd_tx));
@@ -862,6 +939,7 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
                     UnhookWindowsHookEx(hook);
                 }
                 hook = install();
+                win_keys(&mut taken, &mut said);
                 continue;
             }
             if msg.message == 0x0312 {
@@ -886,7 +964,10 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
                     34 => Hotkey::Media(MediaKey::Prev),
                     35 => Hotkey::Media(MediaKey::Stop),
                     36 => Hotkey::Media(MediaKey::PlayPause),
-                    _ => continue,
+                    n => match WIN_KEYS.iter().find(|k| k.0 as usize == n) {
+                        Some(k) => k.3,
+                        None => continue,
+                    },
                 };
                 let _ = tx.send(k);
             }

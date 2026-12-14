@@ -190,6 +190,53 @@ pub fn key(dir: Dir) {
     }
 }
 
+/// Win+Shift+Left / Right: the window in front goes to the next monitor, to
+/// the same place on it.
+pub fn to_monitor(dir: Dir) {
+    use windows_sys::Win32::Foundation::LPARAM;
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+    unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 {
+        (*(l as *mut Vec<HMONITOR>)).push(m);
+        1
+    }
+    unsafe {
+        let h = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, &mut pid);
+        if h.is_null() || pid == std::process::id() || IsIconic(h) != 0 {
+            return;
+        }
+        let mut list: Vec<HMONITOR> = Vec::new();
+        EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(cb), &mut list as *mut _ as LPARAM);
+        // From left to right.
+        list.sort_by_key(|&m| (monitor_of(m).0.left, monitor_of(m).0.top));
+        let here = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let Some(i) = list.iter().position(|&m| m == here).filter(|_| list.len() > 1) else { return };
+        let n = list.len();
+        let there = list[if dir == Dir::Left { (i + n - 1) % n } else { (i + 1) % n }];
+        let big = IsZoomed(h) != 0;
+        if big {
+            ShowWindow(h, SW_RESTORE);
+        }
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(h, &mut r);
+        let r = moved(r, monitor_of(here).1, monitor_of(there).1);
+        SetWindowPos(h, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        if big {
+            ShowWindow(h, SW_MAXIMIZE);
+        }
+    }
+}
+
+/// The same place, in proportion, in another work area.
+fn moved(r: RECT, from: RECT, to: RECT) -> RECT {
+    let (fw, fh) = ((from.right - from.left).max(1) as f64, (from.bottom - from.top).max(1) as f64);
+    let (kx, ky) = ((to.right - to.left) as f64 / fw, (to.bottom - to.top) as f64 / fh);
+    let x = |v: i32| to.left + ((v - from.left) as f64 * kx).round() as i32;
+    let y = |v: i32| to.top + ((v - from.top) as f64 * ky).round() as i32;
+    RECT { left: x(r.left), top: y(r.top), right: x(r.right), bottom: y(r.bottom) }
+}
+
 // ------------------------------------------------------------------ dragging to an edge
 
 struct Drag {

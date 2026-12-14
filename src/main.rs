@@ -121,7 +121,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
         if has("--screenshot") {
-            std::process::exit(screenshot::run());
+            std::process::exit(screenshot::run(has("--full")));
         }
         if has("--recyclebin") {
             if let Err(e) = recyclebin::run() {

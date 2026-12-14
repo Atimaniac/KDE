@@ -4,6 +4,7 @@
 
 pub(crate) mod anim;
 pub(crate) mod audio;
+pub(crate) mod clip;
 pub(crate) mod desktop;
 pub(crate) mod explorer_catch;
 pub mod install;

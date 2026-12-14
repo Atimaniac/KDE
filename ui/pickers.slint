@@ -1,0 +1,178 @@
+// What the keyboard opens in the middle above the panel: a list to choose from
+// (the clipboard's history, the screens) and the emoji.
+
+import { Backdrop, Theme } from "theme.slint";
+
+component Frame inherits Rectangle {
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+export component PickList inherits Window {
+    title: "Delfin Pick (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.window;
+    default-font-size: 10pt;
+
+    in property <string> heading;
+    in property <[string]> entries;
+    in-out property <int> selected;
+    callback picked(int);
+    callback close-requested();
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    Backdrop { }
+    Frame { }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            if e.text == Key.DownArrow || e.text == Key.Tab {
+                root.selected = mod(root.selected + 1, max(1, root.entries.length));
+                return accept;
+            }
+            if e.text == Key.UpArrow || e.text == Key.Backtab {
+                root.selected = mod(root.selected + root.entries.length - 1, max(1, root.entries.length));
+                return accept;
+            }
+            if e.text == Key.Return {
+                root.picked(root.selected);
+                return accept;
+            }
+            reject
+        }
+        Text {
+            x: 14px;
+            y: 8px;
+            height: 24px;
+            text: root.heading;
+            color: Theme.dim;
+            font-size: 9pt;
+            vertical-alignment: center;
+        }
+        for e[i] in root.entries: Rectangle {
+            x: 6px;
+            y: 36px + i * 34px;
+            width: parent.width - 12px;
+            height: 32px;
+            border-radius: 4px;
+            background: i == root.selected ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: e;
+            ta := TouchArea { clicked => { root.picked(i); } }
+            Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text: e;
+                color: i == root.selected ? Theme.on-selected : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component EmojiPicker inherits Window {
+    title: "Delfin Emoji (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.window;
+    default-font-size: 10pt;
+
+    in property <[string]> tabs;            // an emoji each
+    in property <[string]> names;           // and what it stands for
+    in-out property <int> tab;
+    in property <[string]> emoji;           // of that tab
+    in-out property <int> selected;
+    property <int> columns: 9;
+    property <length> cell: 40px;
+    property <length> row-top;
+    callback tab-picked(int);
+    callback picked(int);
+    callback close-requested();
+
+    public function focus-keys() {
+        keys.focus();
+    }
+    function go(to: int) {
+        root.selected = Math.clamp(to, 0, max(0, root.emoji.length - 1));
+        root.row-top = floor(root.selected / root.columns) * root.cell;
+        if root.row-top + root.cell > area.height - area.content-y {
+            area.content-y = area.height - root.row-top - root.cell;
+        }
+        if root.row-top < -area.content-y {
+            area.content-y = -root.row-top;
+        }
+    }
+    function to-tab(i: int) {
+        root.tab = mod(i + root.tabs.length, max(1, root.tabs.length));
+        area.content-y = 0;
+        root.selected = 0;
+        root.tab-picked(root.tab);
+    }
+
+    Backdrop { }
+    Frame { }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            if e.text == Key.RightArrow { root.go(root.selected + 1); return accept; }
+            if e.text == Key.LeftArrow { root.go(root.selected - 1); return accept; }
+            if e.text == Key.DownArrow { root.go(root.selected + root.columns); return accept; }
+            if e.text == Key.UpArrow { root.go(root.selected - root.columns); return accept; }
+            if e.text == Key.Tab { root.to-tab(root.tab + 1); return accept; }
+            if e.text == Key.Backtab { root.to-tab(root.tab - 1); return accept; }
+            if e.text == Key.Return { root.picked(root.selected); return accept; }
+            reject
+        }
+        for t[i] in root.tabs: Rectangle {
+            x: 10px + i * 45px;
+            y: 8px;
+            width: 43px;
+            height: 38px;
+            border-radius: 6px;
+            background: i == root.tab ? Theme.pressed : tab-area.has-hover ? Theme.hover : transparent;
+            accessible-role: AccessibleRole.tab;
+            accessible-label: root.names[i];
+            tab-area := TouchArea { clicked => { root.to-tab(i); } }
+            Text { text: t; font-size: 14pt; color: Theme.text; }
+            if i == root.tab: Rectangle { y: parent.height - 2px; width: 24px; height: 2px; background: Theme.accent; }
+        }
+        Text {
+            x: 14px;
+            y: 50px;
+            height: 20px;
+            text: root.names[root.tab];
+            color: Theme.dim;
+            font-size: 9pt;
+            vertical-alignment: center;
+        }
+        area := Flickable {
+            x: 10px;
+            y: 74px;
+            width: root.columns * root.cell;
+            height: parent.height - 84px;
+            content-height: ceil(root.emoji.length / root.columns) * root.cell;
+            for m[i] in root.emoji: Rectangle {
+                x: mod(i, root.columns) * root.cell;
+                y: floor(i / root.columns) * root.cell;
+                width: root.cell;
+                height: root.cell;
+                border-radius: 6px;
+                background: i == root.selected ? Theme.selected : one.has-hover ? Theme.hover : transparent;
+                one := TouchArea { clicked => { root.picked(i); } }
+                Text { text: m; font-size: 17pt; color: Theme.text; }
+            }
+        }
+    }
+}

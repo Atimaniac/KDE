@@ -4,11 +4,11 @@
 //! `shell::win` registers them and runs the keyboard hook. Its thread hands
 //! each key to the UI thread, which acts on it here.
 
-use super::{extras, flyouts, switcher, Menus, Slot, State};
+use super::{extras, flyouts, pickers, switcher, Menus, Slot, State};
 use crate::i18n::tr;
 use crate::shell::startmenu::Launch;
 use crate::shell::win::{self, Hotkey, MediaKey};
-use crate::shell::{media, quick, snap};
+use crate::shell::{kbd, media, quick, snap};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -19,6 +19,7 @@ pub struct Ctx {
     pub fly: Rc<RefCell<flyouts::Flyouts>>,
     pub extra: Rc<RefCell<extras::Extras>>,
     pub switch: Rc<RefCell<switcher::Switch>>,
+    pub pick: Rc<RefCell<pickers::Pickers>>,
     /// Windows that Win+D minimised (the next Win+D brings them back).
     shown_desktop: Vec<isize>,
 }
@@ -33,8 +34,9 @@ pub fn start(
     fly: Rc<RefCell<flyouts::Flyouts>>,
     extra: Rc<RefCell<extras::Extras>>,
     switch: Rc<RefCell<switcher::Switch>>,
+    pick: Rc<RefCell<pickers::Pickers>>,
 ) {
-    CTX.with(|c| *c.borrow_mut() = Some(Ctx { state, menus, fly, extra, switch, shown_desktop: Vec::new() }));
+    CTX.with(|c| *c.borrow_mut() = Some(Ctx { state, menus, fly, extra, switch, pick, shown_desktop: Vec::new() }));
     let (tx, rx) = std::sync::mpsc::channel::<Hotkey>();
     win::spawn_hotkeys(tx);
     std::thread::Builder::new()
@@ -53,6 +55,32 @@ fn self_with(arg: &str) {
     }
 }
 
+impl Ctx {
+    fn close_all(&self) {
+        self.fly.borrow_mut().close_all();
+        self.extra.borrow_mut().close_all();
+        self.menus.close();
+    }
+
+    /// Minimise the windows, but not `keep`.
+    fn minimize(&mut self, keep: isize) {
+        let own = self.state.borrow().own_pid;
+        for t in win::task_windows(own).into_iter().filter(|t| !t.minimized && t.hwnd != keep) {
+            win::minimize(t.hwnd);
+            self.shown_desktop.push(t.hwnd);
+        }
+    }
+
+    /// And back, in the order they were in: the one in front last.
+    fn restore(&mut self) {
+        for h in self.shown_desktop.drain(..).rev() {
+            if win::is_window(h) {
+                win::restore(h);
+            }
+        }
+    }
+}
+
 fn handle(key: Hotkey) {
     CTX.with(|c| {
         let Ok(mut c) = c.try_borrow_mut() else { return };
@@ -65,20 +93,46 @@ fn handle(key: Hotkey) {
             }
             Hotkey::ShowDesktop => {
                 if c.shown_desktop.is_empty() {
-                    let own = c.state.borrow().own_pid;
-                    for t in win::task_windows(own).into_iter().filter(|t| !t.minimized) {
-                        win::minimize(t.hwnd);
-                        c.shown_desktop.push(t.hwnd);
-                    }
+                    c.minimize(0);
                 } else {
-                    // Back in the order they were in: the one in front last.
-                    for h in c.shown_desktop.drain(..).rev() {
-                        if win::is_window(h) {
-                            win::restore(h);
-                        }
-                    }
+                    c.restore();
                 }
             }
+            Hotkey::MinimizeAll => c.minimize(0),
+            Hotkey::RestoreAll => c.restore(),
+            Hotkey::MinimizeOthers => {
+                if c.shown_desktop.is_empty() {
+                    c.minimize(win::foreground());
+                } else {
+                    c.restore();
+                }
+            }
+            Hotkey::Clipboard | Hotkey::Emoji | Hotkey::Screens => {
+                c.close_all();
+                let (s, mut p) = (c.state.borrow(), c.pick.borrow_mut());
+                match key {
+                    Hotkey::Clipboard => p.clipboard(&s),
+                    Hotkey::Emoji => p.open_emoji(&s),
+                    _ => p.screens(&s),
+                }
+            }
+            Hotkey::Overview => {
+                c.close_all();
+                c.switch.borrow_mut().overview(&c.state.borrow());
+            }
+            Hotkey::Screenshot(full) => {
+                if let Ok(exe) = std::env::current_exe() {
+                    let mut cmd = std::process::Command::new(exe);
+                    cmd.arg("--screenshot");
+                    if full {
+                        cmd.arg("--full");
+                    }
+                    let _ = cmd.spawn();
+                }
+            }
+            Hotkey::ToMonitor(d) => snap::to_monitor(d),
+            Hotkey::NextLayout => kbd::next(),
+            Hotkey::Run(what) => super::launch(&Launch::Cmd(what.into())),
             Hotkey::Switch(k) => {
                 c.fly.borrow_mut().close_all();
                 c.extra.borrow_mut().close_all();

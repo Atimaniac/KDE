@@ -31,6 +31,9 @@ pub struct Switch {
     open: bool,
     opened: Instant,
     hwnd: isize,
+    /// Opened with Win+Tab: it stays until a window is chosen, or another one
+    /// than this comes to the front.
+    stays: Option<isize>,
     /// Ticks in a row on which Alt was up while the switcher was open.
     alt_up_ticks: u32,
 }
@@ -47,6 +50,7 @@ pub fn setup() -> Result<Rc<RefCell<Switch>>, slint::PlatformError> {
         open: false,
         opened: Instant::now(),
         hwnd: 0,
+        stays: None,
         alt_up_ticks: 0,
     }));
     let weak = Rc::downgrade(&sw);
@@ -70,6 +74,18 @@ pub fn setup() -> Result<Rc<RefCell<Switch>>, slint::PlatformError> {
 }
 
 impl Switch {
+    /// Win+Tab.
+    pub fn overview(&mut self, s: &State) {
+        if self.open {
+            return self.close();
+        }
+        self.show(s, false);
+        if self.open {
+            self.stays = Some(win::foreground());
+            win::SWITCHER_STAYS.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn key(&mut self, key: SwitchKey, s: &State) {
         use SwitchKey as K;
         if !self.open {
@@ -96,6 +112,12 @@ impl Switch {
     /// was replaced): switch anyway, so the keys never stay taken.
     pub fn tick(&mut self) {
         if !self.open || self.opened.elapsed() < Duration::from_millis(300) {
+            return;
+        }
+        if let Some(front) = self.stays {
+            if win::foreground() != front {
+                self.close();
+            }
             return;
         }
         // Up on two ticks in a row (or up for the hook as well): switch.
@@ -201,6 +223,8 @@ impl Switch {
 
     pub fn close(&mut self) {
         win::SWITCHER_OPEN.store(false, Ordering::Relaxed);
+        win::SWITCHER_STAYS.store(false, Ordering::Relaxed);
+        self.stays = None;
         for id in self.thumbs.drain(..).flatten() {
             win::thumb_unregister(id);
         }
