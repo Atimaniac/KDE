@@ -417,10 +417,10 @@ export component DeviceManager inherits Window {
                         // Everything known about it: click a value to copy it.
                         Flickable {
                             vertical-stretch: 1;
-                            viewport-width: self.width;
-                            viewport-height: fields.preferred-height;
+                            content-width: self.width;
+                            content-height: fields.preferred-height;
                             fields := VerticalLayout {
-                                width: parent.viewport-width;
+                                width: parent.content-width;
                                 spacing: 2px;
                                 alignment: start;
                                 for f[i] in root.sel-fields: VerticalLayout {

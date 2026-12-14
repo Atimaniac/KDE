@@ -88,7 +88,10 @@ fn main() -> Result<(), eframe::Error> {
         // Task manager. When it replaces taskmgr.exe, Windows starts it as
         // `delfin.exe --taskmgr <path of taskmgr.exe>`, so this comes first.
         if has("--taskmgr") {
-            return taskmgr::run();
+            if let Err(e) = taskmgr::run() {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
         if let Some(i) = args.iter().position(|a| a == "--replace-taskmgr") {
             let on = args.get(i + 1).map(|v| v != "off").unwrap_or(true);

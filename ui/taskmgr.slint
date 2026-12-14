@@ -1,0 +1,763 @@
+// `delfin.exe --taskmgr`: processes, performance, start-up apps, details,
+// services.
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, CheckBox, TextField, TitleBar } from "widgets.slint";
+import { Table, TableCol, TableRow } from "table.slint";
+import { Info } from "props.slint";
+
+// A graph of the last minute: one column per reading (0..1).
+component Graph inherits Rectangle {
+    in property <[float]> values;
+    in property <color> ink;
+    in property <bool> grid;
+    clip: true;
+    if root.grid: Rectangle {
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.35);
+        for i in 3: Rectangle {
+            y: parent.height * (i + 1) / 4;
+            height: 1px;
+            background: root.ink.with-alpha(0.18);
+        }
+        for i in 5: Rectangle {
+            x: parent.width * (i + 1) / 6;
+            width: 1px;
+            background: root.ink.with-alpha(0.18);
+        }
+    }
+    for v[i] in root.values: Rectangle {
+        x: root.width * i / Math.max(1, root.values.length);
+        width: root.width / Math.max(1, root.values.length) + 1px;
+        y: root.height * (1 - Math.clamp(v, 0, 1));
+        height: root.height - self.y;
+        background: root.ink.with-alpha(0.22);
+        Rectangle {
+            y: 0;
+            height: 1.5px;
+            background: root.ink;
+        }
+    }
+}
+
+export struct PerfTile {
+    title: string,
+    sub: string,
+    values: [float],
+    ink: color,
+    selected: bool,
+}
+
+export struct StartupRow {
+    name: string,
+    command: string,
+    enabled: bool,
+}
+
+export struct TmText {
+    title: string,
+    search: string,
+    pages: [string],            // the five pages of the side bar
+    settings: string,
+    end-task: string,
+    run-task: string,
+    refresh: string,
+    startup-note: string,
+    enabled: string,
+    disabled: string,
+    enable: string,
+    disable: string,
+    open-services: string,
+    start: string,
+    stop: string,
+    restart: string,
+    seconds: string,
+    replace-title: string,
+    replace-note: string,
+    on-top: string,
+    speed-title: string,
+    speed-note: string,
+    speeds: [string],
+    run-note: string,
+    run-admin: string,
+    ok: string,
+    cancel: string,
+}
+
+component SideItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 36px;
+    border-radius: 5px;
+    background: root.selected ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Text {
+        x: 12px;
+        text: root.text;
+        color: root.selected ? Theme.bright : Theme.text;
+        font-size: 10.5pt;
+        vertical-alignment: center;
+    }
+}
+
+component PageTitle inherits HorizontalLayout {
+    in property <string> text;
+    height: 34px;
+    spacing: 8px;
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: Theme.text;
+        font-size: 15pt;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+// One of a few, where only one can be on.
+component Radio inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 26px;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        spacing: 9px;
+        Rectangle {
+            width: 16px;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: root.on ? Theme.accent : ta.has-hover ? Theme.text : Theme.dim;
+                background: Theme.field;
+                if root.on: Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component TaskManager inherits Window {
+    in property <TmText> texts;
+    in-out property <int> page: 0;      // 0 processes, 1 performance, 2 start-up, 3 details, 4 services, 5 settings
+    in-out property <string> query;
+    in property <string> status;        // bottom left
+    in property <string> paused;        // "Updates paused", or ""
+    in property <string> message;       // bottom right
+
+    // One table for the pages that list things.
+    in property <[TableCol]> columns;
+    in property <[TableRow]> rows;
+    in property <[string]> row-menu;
+    in property <bool> has-selection;
+
+    // Processes: the five summary cards.
+    in property <[PerfTile]> cards;
+    // Performance.
+    in property <[PerfTile]> tiles;
+    in property <string> perf-title;
+    in property <string> perf-sub;
+    in property <string> perf-label;
+    in property <[float]> perf-values;
+    in property <color> perf-ink;
+    in property <[Info]> perf-stats;
+    in property <[float]> cores;        // 0..1 for each logical processor
+    // Start-up apps.
+    in property <[StartupRow]> startup;
+    // Services: what can be done with the selected one.
+    in property <bool> service-running;
+    in property <bool> service-stopped;
+    // Settings.
+    in property <string> replace-status;
+    in property <string> replace-button;
+    in-out property <bool> on-top;
+    in property <int> speed;            // which of `texts.speeds` is on
+    in property <string> version;
+    // "Run new task".
+    in property <bool> run-open;
+    in property <string> run-error;
+    in-out property <string> run-text;
+    in-out property <bool> run-admin;
+
+    callback page-picked(int);
+    callback query-edited(string);
+    callback sort(int);
+    callback row-clicked(int);
+    callback row-opened(int);
+    callback arrow-clicked(int);
+    callback menu-picked(int, int);
+    callback end-task();
+    callback card-clicked(int);
+    callback tile-clicked(int);
+    callback refresh();                 // F5, and the button of the start-up page
+    callback startup-toggled(int);
+    callback service-command(int);      // 0 start, 1 stop, 2 restart, 3 open Windows' Services
+    callback replace-toggled();
+    callback speed-picked(int);
+    callback run-asked();               // open the "Run new task" box
+    callback run-answered(bool);
+
+    title: root.texts.title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 1080px;
+    preferred-height: 720px;
+    min-width: 760px;
+    min-height: 480px;
+    always-on-top: root.on-top;
+    forward-focus: keys;
+
+    // The keyboard back to the window's own shortcuts (after a box closes).
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if root.run-open {
+                if e.text == Key.Escape {
+                    root.run-answered(false);
+                }
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "f" || e.text == "F") {
+                search.focus-field();
+                return accept;
+            }
+            if e.text == Key.Delete && (root.page == 0 || root.page == 3) {
+                root.end-task();
+                return accept;
+            }
+            if e.text == Key.F5 {
+                root.refresh();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            TitleBar { title: root.title; }
+
+            // Title and search.
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 6px;
+                padding-bottom: 10px;
+                spacing: 10px;
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: Theme.accent;
+                    Path {
+                        width: 18px;
+                        height: 12px;
+                        viewbox-width: 18;
+                        viewbox-height: 12;
+                        stroke: Theme.bright;
+                        stroke-width: 1.6px;
+                        fill: transparent;
+                        commands: "M0 7 L5 7 L7 1 L11 12 L13 5 L18 5";
+                    }
+                }
+                Text {
+                    text: root.texts.title;
+                    color: Theme.text;
+                    font-size: 13pt;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 14px; }
+                search := TextField {
+                    max-width: 460px;
+                    horizontal-stretch: 1;
+                    placeholder: root.texts.search;
+                    text <=> root.query;
+                    edited(t) => { root.query-edited(t); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // Pages.
+                VerticalLayout {
+                    width: 190px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    for p[i] in root.texts.pages: SideItem {
+                        text: p;
+                        selected: root.page == i;
+                        clicked => { root.page-picked(i); }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    SideItem {
+                        text: root.texts.settings;
+                        selected: root.page == 5;
+                        clicked => { root.page-picked(5); }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.field;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+
+                        // ---- Processes
+                        if root.page == 0: PageTitle {
+                            text: root.texts.pages[0];
+                            Button {
+                                text: root.texts.run-task;
+                                clicked => { root.run-asked(); }
+                            }
+                            Button {
+                                text: root.texts.end-task;
+                                enabled: root.has-selection;
+                                clicked => { root.end-task(); }
+                            }
+                        }
+                        if root.page == 0: HorizontalLayout {
+                            height: 86px;
+                            spacing: 10px;
+                            for c[i] in root.cards: Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                background: card.has-hover ? Theme.hover : Theme.window;
+                                clip: true;
+                                card := TouchArea { clicked => { root.card-clicked(i); } }
+                                Graph {
+                                    x: 2px;
+                                    y: 50px;
+                                    width: parent.width - 4px;
+                                    height: parent.height - 52px;
+                                    values: c.values;
+                                    ink: c.ink;
+                                }
+                                Text {
+                                    x: 12px;
+                                    y: 8px;
+                                    text: c.title;
+                                    color: Theme.text;
+                                    font-size: 10.5pt;
+                                }
+                                Text {
+                                    x: 12px;
+                                    y: 29px;
+                                    width: parent.width - 20px;
+                                    text: c.sub;
+                                    color: Theme.dim;
+                                    font-size: 8.5pt;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        // ---- Details
+                        if root.page == 3: PageTitle {
+                            text: root.texts.pages[3];
+                            Button {
+                                text: root.texts.end-task;
+                                enabled: root.has-selection;
+                                clicked => { root.end-task(); }
+                            }
+                        }
+
+                        // ---- Services
+                        if root.page == 4: PageTitle {
+                            text: root.texts.pages[4];
+                            Button {
+                                text: root.texts.start;
+                                enabled: root.service-stopped;
+                                clicked => { root.service-command(0); }
+                            }
+                            Button {
+                                text: root.texts.stop;
+                                enabled: root.service-running;
+                                clicked => { root.service-command(1); }
+                            }
+                            Button {
+                                text: root.texts.restart;
+                                enabled: root.service-running;
+                                clicked => { root.service-command(2); }
+                            }
+                            Button {
+                                text: root.texts.open-services;
+                                clicked => { root.service-command(3); }
+                            }
+                        }
+
+                        // The table of those three pages.
+                        if root.page == 0 || root.page == 3 || root.page == 4: Table {
+                            vertical-stretch: 1;
+                            columns: root.columns;
+                            rows: root.rows;
+                            menu: root.row-menu;
+                            icons: root.page != 4;
+                            totals: root.page == 0;
+                            row-height: root.page == 0 ? 32px : 26px;
+                            sort(c) => { root.sort(c); }
+                            row-clicked(i) => { root.row-clicked(i); }
+                            row-opened(i) => { root.row-opened(i); }
+                            arrow-clicked(i) => { root.arrow-clicked(i); }
+                            menu-picked(i, j) => { root.menu-picked(i, j); }
+                        }
+
+                        // ---- Performance
+                        if root.page == 1: PageTitle { text: root.texts.pages[1]; }
+                        if root.page == 1: HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 16px;
+                            // One tile per device.
+                            Flickable {
+                                width: 240px;
+                                content-width: 240px;
+                                content-height: tiles.preferred-height;
+                                tiles := VerticalLayout {
+                                    width: 240px;
+                                    spacing: 6px;
+                                    alignment: start;
+                                    for t[i] in root.tiles: Rectangle {
+                                        height: 64px;
+                                        border-radius: 6px;
+                                        border-width: 1px;
+                                        border-color: Theme.line;
+                                        background: t.selected ? Theme.selected : tile.has-hover ? Theme.hover : Theme.window;
+                                        clip: true;
+                                        tile := TouchArea { clicked => { root.tile-clicked(i); } }
+                                        Rectangle {
+                                            x: 8px;
+                                            y: 12px;
+                                            width: 64px;
+                                            height: 40px;
+                                            background: Theme.field;
+                                            Graph { values: t.values; ink: t.ink; }
+                                        }
+                                        Text {
+                                            x: 82px;
+                                            y: 13px;
+                                            width: parent.width - 90px;
+                                            text: t.title;
+                                            color: t.selected ? Theme.bright : Theme.text;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            x: 82px;
+                                            y: 34px;
+                                            width: parent.width - 90px;
+                                            text: t.sub;
+                                            color: t.selected ? Theme.text : Theme.dim;
+                                            font-size: 8.5pt;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                            // The selected device.
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    Text {
+                                        text: root.perf-title;
+                                        color: Theme.text;
+                                        font-size: 16pt;
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: root.perf-sub;
+                                        color: Theme.dim;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                Text {
+                                    text: root.perf-label;
+                                    color: Theme.dim;
+                                    font-size: 9pt;
+                                }
+                                Graph {
+                                    vertical-stretch: 1;
+                                    min-height: 140px;
+                                    values: root.perf-values;
+                                    ink: root.perf-ink;
+                                    grid: true;
+                                }
+                                HorizontalLayout {
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: root.texts.seconds;
+                                        color: Theme.dim;
+                                        font-size: 8pt;
+                                    }
+                                    Text {
+                                        text: "0";
+                                        color: Theme.dim;
+                                        font-size: 8pt;
+                                    }
+                                }
+                                Rectangle { height: 6px; }
+                                HorizontalLayout {
+                                    spacing: 26px;
+                                    alignment: start;
+                                    for s in root.perf-stats: VerticalLayout {
+                                        Text {
+                                            text: s.label;
+                                            color: Theme.dim;
+                                            font-size: 9pt;
+                                        }
+                                        Text {
+                                            text: s.value;
+                                            color: Theme.text;
+                                            font-size: 13pt;
+                                        }
+                                    }
+                                }
+                                // One bar per logical processor.
+                                if root.cores.length > 0: HorizontalLayout {
+                                    height: 52px;
+                                    padding-top: 8px;
+                                    spacing: 2px;
+                                    for c in root.cores: Rectangle {
+                                        horizontal-stretch: 1;
+                                        border-radius: 2px;
+                                        background: Theme.window;
+                                        clip: true;
+                                        Rectangle {
+                                            y: parent.height * (1 - Math.clamp(c, 0, 1));
+                                            height: parent.height - self.y;
+                                            background: root.perf-ink.with-alpha(0.8);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---- Start-up apps
+                        if root.page == 2: PageTitle {
+                            text: root.texts.pages[2];
+                            Button {
+                                text: root.texts.refresh;
+                                clicked => { root.refresh(); }
+                            }
+                        }
+                        if root.page == 2: Text {
+                            text: root.texts.startup-note;
+                            color: Theme.dim;
+                            wrap: word-wrap;
+                        }
+                        if root.page == 2: Flickable {
+                            vertical-stretch: 1;
+                            content-width: self.width;
+                            content-height: apps.preferred-height;
+                            apps := VerticalLayout {
+                                width: parent.content-width;
+                                alignment: start;
+                                for s[i] in root.startup: Rectangle {
+                                    height: 48px;
+                                    border-radius: 5px;
+                                    background: row.has-hover ? Theme.hover : transparent;
+                                    row := TouchArea { }
+                                    Text {
+                                        x: 12px;
+                                        y: 7px;
+                                        width: parent.width - 260px;
+                                        text: s.name;
+                                        color: Theme.text;
+                                        font-size: 10.5pt;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        x: 12px;
+                                        y: 27px;
+                                        width: parent.width - 260px;
+                                        text: s.command;
+                                        color: Theme.dim;
+                                        font-size: 8.5pt;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        x: parent.width - 240px;
+                                        width: 110px;
+                                        text: s.enabled ? root.texts.enabled : root.texts.disabled;
+                                        color: s.enabled ? Theme.text : Theme.dim;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                    Button {
+                                        x: parent.width - 116px;
+                                        width: 104px;
+                                        height: 28px;
+                                        text: s.enabled ? root.texts.disable : root.texts.enable;
+                                        clicked => { root.startup-toggled(i); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---- Settings
+                        if root.page == 5: PageTitle { text: root.texts.settings; }
+                        if root.page == 5: VerticalLayout {
+                            vertical-stretch: 1;
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.texts.replace-title;
+                                color: Theme.text;
+                                font-size: 12pt;
+                            }
+                            Text {
+                                text: root.texts.replace-note;
+                                color: Theme.dim;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.replace-status;
+                                color: Theme.text;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                Button {
+                                    text: root.replace-button;
+                                    clicked => { root.replace-toggled(); }
+                                }
+                            }
+                            Rectangle { height: 10px; }
+                            CheckBox {
+                                text: root.texts.on-top;
+                                checked <=> root.on-top;
+                            }
+                            Rectangle { height: 10px; }
+                            Text {
+                                text: root.texts.speed-title;
+                                color: Theme.text;
+                                font-size: 12pt;
+                            }
+                            Text {
+                                text: root.texts.speed-note;
+                                color: Theme.dim;
+                            }
+                            for s[i] in root.texts.speeds: Radio {
+                                text: s;
+                                on: root.speed == i;
+                                clicked => { root.speed-picked(i); }
+                            }
+                            Rectangle { height: 10px; }
+                            Text {
+                                text: root.version;
+                                color: Theme.dim;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Status.
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                height: 28px;
+                spacing: 14px;
+                Text {
+                    text: root.status;
+                    color: Theme.dim;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.paused;
+                    color: Theme.accent;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.message;
+                    color: Theme.danger;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // "Run new task".
+        if root.run-open: Rectangle {
+            background: #00000099;
+            TouchArea { }
+            Rectangle {
+                width: 440px;
+                height: box.preferred-height;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.window;
+                box := VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text {
+                        text: root.texts.run-task;
+                        color: Theme.text;
+                        font-size: 12pt;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: root.texts.run-note;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    TextField {
+                        text <=> root.run-text;
+                        accepted => { root.run-answered(true); }
+                        init => { self.focus-field(); }
+                    }
+                    CheckBox {
+                        text: root.texts.run-admin;
+                        checked <=> root.run-admin;
+                    }
+                    if root.run-error != "": Text {
+                        text: root.run-error;
+                        color: Theme.danger;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button {
+                            text: root.texts.ok;
+                            primary: true;
+                            clicked => { root.run-answered(true); }
+                        }
+                        Button {
+                            text: root.texts.cancel;
+                            clicked => { root.run-answered(false); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

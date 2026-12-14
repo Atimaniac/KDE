@@ -11,7 +11,7 @@ slint::include_modules!();
 /// otherwise), once the window is on screen.
 pub fn dark_title_bar(title: &str) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-    let Some(h) = crate::shell::win::find_window(title).filter(|&h| crate::shell::win::pid_of(h) == std::process::id()) else { return };
+    let Some(h) = own_window(title) else { return };
     let on: i32 = 1;
     unsafe {
         // DWMWA_USE_IMMERSIVE_DARK_MODE (20; 19 on Windows 10 before 20H1).
@@ -31,6 +31,45 @@ pub fn centre(window: &slint::Window, width: f32, height: f32) {
     let scale = window.scale_factor();
     let (w, h) = ((width * scale).round() as i32, (height * scale).round() as i32);
     window.set_position(slint::PhysicalPosition::new((sw - w).max(0) / 2, (sh - h).max(0) / 2));
+}
+
+/// Make a list show `rows`, changing it in place so that it keeps its scroll
+/// position (and an open menu) while its contents are refreshed.
+pub fn sync_rows<T: Clone + 'static>(model: &slint::VecModel<T>, rows: Vec<T>) {
+    use slint::Model;
+    let (have, want) = (model.row_count(), rows.len());
+    for i in (want..have).rev() {
+        model.remove(i);
+    }
+    for (i, r) in rows.into_iter().enumerate() {
+        if i < have {
+            model.set_row_data(i, r);
+        } else {
+            model.push(r);
+        }
+    }
+}
+
+/// A list for Slint out of an ordinary one.
+pub fn list<T: Clone + 'static>(v: Vec<T>) -> slint::ModelRc<T> {
+    slint::ModelRc::new(slint::VecModel::from(v))
+}
+
+/// This program's window with that title. (Another program may have one of the
+/// same name: Windows' own Task Manager.)
+fn own_window(title: &str) -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowExW;
+    let t = crate::shell::win::wide(title);
+    let mut h = std::ptr::null_mut();
+    loop {
+        h = unsafe { FindWindowExW(std::ptr::null_mut(), h, std::ptr::null(), t.as_ptr()) };
+        if h.is_null() {
+            return None;
+        }
+        if crate::shell::win::pid_of(h as _) == std::process::id() {
+            return Some(h as isize);
+        }
+    }
 }
 
 // ------------------------------------------------------------------ title bar
@@ -134,8 +173,7 @@ where
 {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let Some(ui) = weak.upgrade() else { return };
-    let found = crate::shell::win::find_window(&title).filter(|&h| crate::shell::win::pid_of(h) == std::process::id());
-    let Some(h) = found else {
+    let Some(h) = own_window(&title) else {
         // Up to two seconds.
         if attempt < 40 {
             slint::Timer::single_shot(std::time::Duration::from_millis(50), move || install_title_bar(weak, title, attempt + 1));

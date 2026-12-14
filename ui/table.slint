@@ -29,6 +29,7 @@ export component Table inherits Rectangle {
     in property <[TableCol]> columns;
     in property <[TableRow]> rows;
     in property <[string]> menu;        // the entries of a row's context menu
+    in property <bool> icons: true;     // room for the arrow and icon of the first column
     in property <bool> totals;          // the header shows the columns' totals
     in property <length> row-height: 28px;
     callback sort(int);
@@ -112,6 +113,7 @@ export component Table inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if !r.section: HorizontalLayout {
+                    padding-right: 14px;    // the scroll bar
                     for c[k] in root.columns: Rectangle {
                         min-width: c.width;
                         max-width: c.width == 0px ? 100000px : c.width;
@@ -154,7 +156,7 @@ export component Table inherits Rectangle {
                                 }
                             }
                             Text {
-                                x: parent.start + 44px;
+                                x: root.icons ? parent.start + 44px : 8px;
                                 width: parent.width - self.x - (r.leaf ? 28px : 6px);
                                 text: k < r.cells.length ? r.cells[k] : "";
                                 color: r.selected ? Theme.bright : r.faded ? Theme.dim : Theme.text;

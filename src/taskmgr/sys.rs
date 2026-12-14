@@ -453,17 +453,20 @@ fn boring_adapter(name: &str) -> bool {
         .any(|k| l.contains(k))
 }
 
-pub fn start(ctx: eframe::egui::Context) -> Arc<Mutex<Snapshot>> {
+/// Goes up with every new snapshot (the window looks at it on a timer).
+pub static SNAPSHOTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn start() -> Arc<Mutex<Snapshot>> {
     let out = Arc::new(Mutex::new(Snapshot::default()));
     let shared = out.clone();
     std::thread::Builder::new()
         .name("delfin-taskmgr-sampler".into())
-        .spawn(move || sampler(ctx, shared))
+        .spawn(move || sampler(shared))
         .ok();
     out
 }
 
-fn sampler(ctx: eframe::egui::Context, out: Arc<Mutex<Snapshot>>) {
+fn sampler(out: Arc<Mutex<Snapshot>>) {
     let pdh = Pdh::open();
     let mut nvml: Option<Nvml> = None;
     // No NVIDIA library on this PC: don't keep trying.
@@ -703,7 +706,7 @@ fn sampler(ctx: eframe::egui::Context, out: Arc<Mutex<Snapshot>>) {
             threads: total_threads,
         };
         *out.lock().unwrap_or_else(|p| p.into_inner()) = snap;
-        ctx.request_repaint();
+        SNAPSHOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         first = false;
         // Wait in short steps so a new update speed (or un-pausing) applies at once.
         let waited = Instant::now();
