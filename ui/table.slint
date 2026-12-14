@@ -88,8 +88,11 @@ export component Table inherits Rectangle {
                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                             root.row-clicked(i);
                         }
-                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && root.menu.length > 0 {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
                             root.row-clicked(i);
+                        }
+                        // (When the button is up: the menu takes the release otherwise.)
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && r.selected && root.menu.length > 0 {
                             popup.show({ x: self.mouse-x, y: self.mouse-y });
                         }
                     }

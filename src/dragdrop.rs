@@ -8,7 +8,7 @@
 //!   So copy / move / link, the right-drag menu, Shift / Ctrl / Alt and files
 //!   dragged out of mail or browsers behave exactly as in Explorer.
 //!
-//! The UI tells this module, every frame, where items are on screen (`Zones`).
+//! The window tells this module where its folders and items are (`set_zones`).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -26,54 +26,41 @@ use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDropTargetHelper, SHDoDra
 
 /// One place things can be dropped: an item, or a pane (its folder).
 struct Zone {
-    /// Screen pixels: left, top, right, bottom.
-    rect: [i32; 4],
+    /// In the window, in logical pixels: left, top, right, bottom.
+    rect: [f32; 4],
     path: PathBuf,
     item: bool,
 }
 
 struct Zones {
-    /// Client area origin on screen and pixels per egui point, for this frame.
-    origin: (i32, i32),
-    ppp: f32,
+    /// Screen pixels per logical pixel.
+    scale: f32,
     list: Vec<Zone>,
 }
 
-static ZONES: Mutex<Zones> = Mutex::new(Zones { origin: (0, 0), ppp: 1.0, list: Vec::new() });
+static ZONES: Mutex<Zones> = Mutex::new(Zones { scale: 1.0, list: Vec::new() });
 
 /// Set when something was dropped on us: the panes reload.
 static DROPPED: AtomicBool = AtomicBool::new(false);
 
-/// Start a frame's zones: where the window's client area is, and its scale.
-pub fn begin_frame(hwnd: isize, pixels_per_point: f32) {
-    let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-    unsafe {
-        windows_sys::Win32::Graphics::Gdi::ClientToScreen(hwnd as _, &mut pt);
-    }
+/// What the window shows now, and where: each pane, then its items
+/// (rectangle in logical pixels, path, is an item).
+pub fn set_zones(scale: f32, list: Vec<([f32; 4], PathBuf, bool)>) {
     let mut z = ZONES.lock().unwrap_or_else(|p| p.into_inner());
-    z.origin = (pt.x, pt.y);
-    z.ppp = pixels_per_point;
-    z.list.clear();
-}
-
-/// Remember that `rect` (egui points) shows `path`. Panes first, then their items.
-pub fn add_zone(rect: eframe::egui::Rect, path: PathBuf, item: bool) {
-    let mut z = ZONES.lock().unwrap_or_else(|p| p.into_inner());
-    let (ox, oy, s) = (z.origin.0 as f32, z.origin.1 as f32, z.ppp);
-    let r = [
-        (ox + rect.left() * s) as i32,
-        (oy + rect.top() * s) as i32,
-        (ox + rect.right() * s) as i32,
-        (oy + rect.bottom() * s) as i32,
-    ];
-    z.list.push(Zone { rect: r, path, item });
+    z.scale = scale;
+    z.list = list.into_iter().map(|(rect, path, item)| Zone { rect, path, item }).collect();
 }
 
 /// What is under this screen point: (path, is an item).
 fn zone_at(x: i32, y: i32) -> Option<(PathBuf, bool)> {
+    let mut pt = windows_sys::Win32::Foundation::POINT { x, y };
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::ScreenToClient(main_window() as _, &mut pt);
+    }
     let z = ZONES.lock().unwrap_or_else(|p| p.into_inner());
-    let inside = |r: &[i32; 4]| x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
-    // Items were added after their pane, so look from the end.
+    let (x, y) = (pt.x as f32 / z.scale, pt.y as f32 / z.scale);
+    let inside = |r: &[f32; 4]| x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
+    // Items come after their pane, so look from the end.
     z.list.iter().rev().find(|zone| inside(&zone.rect)).map(|zone| (zone.path.clone(), zone.item))
 }
 

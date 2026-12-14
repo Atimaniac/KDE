@@ -34,8 +34,9 @@ pub fn centre(window: &slint::Window, width: f32, height: f32) {
 }
 
 /// Make a list show `rows`, changing it in place so that it keeps its scroll
-/// position (and an open menu) while its contents are refreshed.
-pub fn sync_rows<T: Clone + 'static>(model: &slint::VecModel<T>, rows: Vec<T>) {
+/// position (and an open menu) while its contents are refreshed. Rows that
+/// are the same are left alone.
+pub fn sync_rows<T: Clone + PartialEq + 'static>(model: &slint::VecModel<T>, rows: Vec<T>) {
     use slint::Model;
     let (have, want) = (model.row_count(), rows.len());
     for i in (want..have).rev() {
@@ -43,7 +44,9 @@ pub fn sync_rows<T: Clone + 'static>(model: &slint::VecModel<T>, rows: Vec<T>) {
     }
     for (i, r) in rows.into_iter().enumerate() {
         if i < have {
-            model.set_row_data(i, r);
+            if model.row_data(i).as_ref() != Some(&r) {
+                model.set_row_data(i, r);
+            }
         } else {
             model.push(r);
         }

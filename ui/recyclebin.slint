@@ -183,6 +183,9 @@ export component RecycleBin inherits Window {
                                         }
                                         if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
                                             root.row-menu(i);
+                                        }
+                                        // (When the button is up: the menu takes the release otherwise.)
+                                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
                                             menu.show({ x: self.mouse-x, y: self.mouse-y });
                                         }
                                     }

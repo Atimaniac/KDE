@@ -1,7 +1,6 @@
 // Hide the console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
 #[cfg(windows)]
 mod archive;
 mod chrome;
@@ -10,6 +9,9 @@ mod config;
 mod devmgr;
 #[cfg(windows)]
 mod display;
+#[cfg(windows)]
+mod files;
+mod filetypes;
 mod fsops;
 mod i18n;
 mod fileicons;
@@ -18,6 +20,8 @@ mod icons;
 #[cfg(windows)]
 mod props;
 mod platform;
+#[cfg(windows)]
+mod popup;
 #[cfg(windows)]
 mod recyclebin;
 #[cfg(windows)]
@@ -47,7 +51,6 @@ mod taskmgr;
 #[cfg(windows)]
 mod update;
 
-use eframe::egui;
 use std::path::PathBuf;
 
 /// The folder or file to open, from Delfin's own arguments or Explorer's
@@ -189,21 +192,9 @@ fn main() -> Result<(), eframe::Error> {
     // File manager, optionally in a folder: `delfin.exe C:\Projects`
     let start = start_path(&args);
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Delfin")
-            .with_app_id("delfin")
-            .with_icon(theme::app_icon())
-            .with_inner_size([1180.0, 740.0])
-            .with_min_inner_size([640.0, 400.0])
-            // Delfin registers its own drop target (see dragdrop.rs).
-            .with_drag_and_drop(false),
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        "Delfin",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start)))),
-    )
+    #[cfg(windows)]
+    if let Err(e) = files::run(start) {
+        platform::message("Delfin", &e.to_string());
+    }
+    Ok(())
 }

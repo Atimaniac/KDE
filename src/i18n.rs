@@ -1111,4 +1111,8 @@ const PL: &[(&str, &str)] = &[
     ("New Text Document", "Nowy dokument tekstowy"),
     ("Duplicated {} item(s)", "Zduplikowano elementy ({})"),
     ("Cannot paste: {}", "Nie można wkleić: {}"),
+    ("Delfin will replace explorer.exe for your user account: a panel with the launcher and your windows, the desktop, and Delfin as the folder window.", "Delfin zastąpi explorer.exe na Twoim koncie: panel z menu programów i oknami, pulpit oraz Delfin jako okno folderów."),
+    ("To go back: Launcher → Back to Explorer. In an emergency: Ctrl+Alt+Del → Task Manager → Run new task → explorer.exe, then run delfin.exe --uninstall-shell.", "Powrót: menu programów → Wróć do Eksploratora. Awaryjnie: Ctrl+Alt+Del → Menedżer zadań → Uruchom nowe zadanie → explorer.exe, a potem delfin.exe --uninstall-shell."),
+    ("A KDE Dolphin-style file manager and desktop for Windows.", "Menedżer plików i pulpit dla Windows w stylu KDE Dolphin."),
+    ("Places panel", "Panel miejsc"),
 ];

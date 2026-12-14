@@ -184,7 +184,7 @@ unsafe fn run(tx: Sender<DeskAction>, ctx: egui::Context, dark: bool) {
 }
 
 /// Dark context menus to match the dark theme (uxtheme's unnamed exports).
-unsafe fn dark_menus(dark: bool) {
+pub(crate) unsafe fn dark_menus(dark: bool) {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let lib = LoadLibraryW(wide("uxtheme.dll").as_ptr());
     if lib.is_null() {

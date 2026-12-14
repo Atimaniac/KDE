@@ -245,6 +245,9 @@ export component DeviceManager inherits Window {
                                     }
                                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !r.is-class {
                                         root.row-clicked(i);
+                                    }
+                                    // (When the button is up: the menu takes the release otherwise.)
+                                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && !r.is-class {
                                         menu.show({ x: self.mouse-x, y: self.mouse-y });
                                     }
                                 }

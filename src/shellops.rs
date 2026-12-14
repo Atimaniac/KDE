@@ -36,6 +36,7 @@ mod imp {
         fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
         fn GlobalLock(mem: *mut c_void) -> *mut c_void;
         fn GlobalUnlock(mem: *mut c_void) -> i32;
+        fn GlobalSize(mem: *mut c_void) -> usize;
         fn GlobalFree(mem: *mut c_void) -> *mut c_void;
     }
 
@@ -184,6 +185,27 @@ mod imp {
             let ok = !h.is_null() && !SetClipboardData(CF_UNICODETEXT, h).is_null();
             CloseClipboard();
             ok
+        }
+    }
+
+    /// The plain text on the clipboard.
+    pub fn get_text() -> Option<String> {
+        unsafe {
+            if IsClipboardFormatAvailable(CF_UNICODETEXT) == 0 || !open_clipboard() {
+                return None;
+            }
+            let h = GetClipboardData(CF_UNICODETEXT);
+            let p = if h.is_null() { null() } else { GlobalLock(h) as *const u16 };
+            let text = (!p.is_null()).then(|| {
+                let max = GlobalSize(h) / 2;
+                let n = (0..max).position(|i| *p.add(i) == 0).unwrap_or(max);
+                String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+            });
+            if !p.is_null() {
+                GlobalUnlock(h);
+            }
+            CloseClipboard();
+            text
         }
     }
 

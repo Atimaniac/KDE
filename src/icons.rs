@@ -7,91 +7,11 @@ use eframe::egui::{
 
 pub const FOLDER: Color32 = Color32::from_rgb(0x3d, 0xae, 0xe9);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Folder,
-    Image,
-    Video,
-    Audio,
-    Archive,
-    Pdf,
-    Doc,
-    Sheet,
-    Slides,
-    Code,
-    Exe,
-    Text,
-    Other,
-}
-
-pub fn kind_of(ext: &str, is_dir: bool) -> Kind {
-    if is_dir {
-        return Kind::Folder;
-    }
-    match ext {
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "tif" | "tiff"
-        | "heic" | "avif" | "raw" | "psd" | "kra" | "xcf" => Kind::Image,
-        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" | "flv" | "m4v" | "mpg" | "mpeg" => {
-            Kind::Video
-        }
-        "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac" | "opus" | "wma" => Kind::Audio,
-        "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2" | "zst" | "cab" | "iso" => Kind::Archive,
-        "pdf" => Kind::Pdf,
-        "doc" | "docx" | "odt" | "rtf" => Kind::Doc,
-        "xls" | "xlsx" | "ods" | "csv" => Kind::Sheet,
-        "ppt" | "pptx" | "odp" => Kind::Slides,
-        "rs" | "py" | "js" | "ts" | "c" | "h" | "cpp" | "hpp" | "cs" | "java" | "go" | "json"
-        | "toml" | "yaml" | "yml" | "html" | "css" | "xml" | "sh" | "lua" | "kt" | "swift"
-        | "php" | "rb" | "sql" => Kind::Code,
-        "exe" | "msi" | "bat" | "cmd" | "ps1" | "com" | "appimage" | "lnk" | "dll" | "sys" => {
-            Kind::Exe
-        }
-        "txt" | "md" | "log" | "ini" | "cfg" | "conf" | "nfo" => Kind::Text,
-        _ => Kind::Other,
-    }
-}
+pub use crate::filetypes::{kind_of, Kind};
 
 pub fn kind_color(k: Kind) -> Color32 {
-    match k {
-        Kind::Folder => FOLDER,
-        Kind::Image => Color32::from_rgb(0x9b, 0x59, 0xb6),
-        Kind::Video => Color32::from_rgb(0xda, 0x44, 0x53),
-        Kind::Audio => Color32::from_rgb(0xf6, 0x74, 0x00),
-        Kind::Archive => Color32::from_rgb(0xc9, 0x9a, 0x2e),
-        Kind::Pdf => Color32::from_rgb(0xe7, 0x4c, 0x3c),
-        Kind::Doc => Color32::from_rgb(0x1d, 0x99, 0xf3),
-        Kind::Sheet => Color32::from_rgb(0x27, 0xae, 0x60),
-        Kind::Slides => Color32::from_rgb(0xf4, 0x77, 0x50),
-        Kind::Code => Color32::from_rgb(0x1a, 0xbc, 0x9c),
-        Kind::Exe => Color32::from_rgb(0x4d, 0x4d, 0x4d),
-        Kind::Text => Color32::from_rgb(0x7f, 0x8c, 0x8d),
-        Kind::Other => Color32::from_rgb(0x95, 0xa5, 0xa6),
-    }
-}
-
-pub fn type_name(ext: &str, is_dir: bool) -> String {
-    let up = ext.to_uppercase();
-    match kind_of(ext, is_dir) {
-        Kind::Folder => crate::i18n::tr("Folder").into(),
-        Kind::Image => crate::i18n::trf("{} image", &[&up]),
-        Kind::Video => crate::i18n::trf("{} video", &[&up]),
-        Kind::Audio => crate::i18n::trf("{} audio", &[&up]),
-        Kind::Archive => crate::i18n::trf("{} archive", &[&up]),
-        Kind::Pdf => crate::i18n::tr("PDF document").into(),
-        Kind::Doc => crate::i18n::trf("{} document", &[&up]),
-        Kind::Sheet => crate::i18n::trf("{} spreadsheet", &[&up]),
-        Kind::Slides => crate::i18n::trf("{} presentation", &[&up]),
-        Kind::Code => crate::i18n::trf("{} source", &[&up]),
-        Kind::Exe => match ext {
-            "exe" | "msi" | "appimage" => crate::i18n::tr("Application").into(),
-            "lnk" => crate::i18n::tr("Shortcut").into(),
-            "dll" | "sys" => crate::i18n::tr("System file").into(),
-            _ => crate::i18n::tr("Script").into(),
-        },
-        Kind::Text => crate::i18n::trf("{} text", &[&up]),
-        Kind::Other if ext.is_empty() => crate::i18n::tr("File").into(),
-        Kind::Other => crate::i18n::trf("{} file", &[&up]),
-    }
+    let [r, g, b] = crate::filetypes::kind_color(k);
+    Color32::from_rgb(r, g, b)
 }
 
 fn darken(c: Color32, f: f32) -> Color32 {

@@ -1,0 +1,1021 @@
+// The file manager: tabs, places, one or two folder views, details, status.
+//
+// The Rust side (src/files) decides what is where in a folder view: it gets the
+// view's size, the wheel and the mouse, and gives back the items on screen.
+
+import { Palette, Slider } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, TextField, TitleBar } from "widgets.slint";
+import { Info } from "props.slint";
+
+export struct FileIconData {
+    kind: int,              // 0 folder, 1 file, 2 drive, 3 computer, 4 `image`
+    ink: color,             // the folder, or the band of a file
+    label: string,          // on the band: the extension
+    sign: string,           // on a folder: path commands in a 24 x 24 box
+    image: image,
+}
+
+export struct FileItem {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    name: string,
+    size: string,
+    modified: string,
+    type: string,
+    icon: FileIconData,
+    selected: bool,
+    hovered: bool,
+    dim: bool,              // hidden or cut
+    stripe: bool,           // every other row of the details view
+}
+
+export struct PaneData {
+    items: [FileItem],
+    icon-size: length,
+    view: int,              // 0 icons, 1 compact, 2 details
+    scroll: length,
+    content-height: length,
+    note: string,           // "Folder is empty", "Loading…"
+    error: string,
+    highlighted: bool,      // the active one of two
+    name-width: length,     // details view
+    sort: int,              // the column sorted by
+    ascending: bool,
+}
+
+export struct PlaceRow {
+    section: bool,
+    label: string,
+    icon: FileIconData,
+    active: bool,
+    has-bar: bool,
+    used: float,
+}
+
+export struct FilesText {
+    filter: string,
+    working: string,
+    zoom: string,
+    columns: [string],      // name, size, modified, type
+    tips: [string],         // back, forward, up, home, icons, compact, details, info, split, menu, close tab, new tab
+}
+
+// A folder, a sheet of paper, a drive: drawn, so sharp at any size.
+export component FileIcon inherits Rectangle {
+    in property <FileIconData> data;
+    in property <length> size: 64px;
+    width: root.size;
+    height: root.size;
+    property <float> u: root.size / 1px;
+
+    if root.data.kind == 0: Rectangle {
+        x: root.size * 0.04;
+        y: root.size * 0.13;
+        width: root.size * 0.92;
+        height: root.size * 0.74;
+        property <length> r: Math.max(1px, root.size * 0.06);
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * 0.42;
+            height: parent.height * 0.3;
+            border-radius: parent.r;
+            background: root.data.ink.darker(0.35);
+        }
+        Rectangle {
+            x: 0;
+            y: parent.height * 0.12;
+            width: parent.width;
+            height: parent.height * 0.88;
+            border-radius: parent.r;
+            background: root.data.ink.darker(0.35);
+        }
+        Rectangle {
+            x: 0;
+            y: parent.height * 0.26;
+            width: parent.width;
+            height: parent.height * 0.74;
+            border-radius: parent.r;
+            background: root.data.ink;
+            Rectangle {
+                x: parent.border-radius;
+                y: 0;
+                width: parent.width - 2 * self.x;
+                height: Math.max(1px, root.size * 0.025);
+                background: root.data.ink.brighter(0.35);
+            }
+            if root.data.sign != "": Path {
+                width: root.size * 0.34;
+                height: root.size * 0.34;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: #2c3866c8;
+                stroke-width: Math.max(1px, root.size * 0.035);
+                fill: transparent;
+                commands: root.data.sign;
+            }
+        }
+    }
+    if root.data.kind == 1: Rectangle {
+        width: root.size * 0.70;
+        height: root.size * 0.92;
+        Path {
+            viewbox-width: 70;
+            viewbox-height: 92;
+            fill: #eff0f1;
+            stroke: #a8aaac;
+            stroke-width: 1px;
+            commands: "M1 1 L50 1 L69 20 L69 91 L1 91 Z";
+        }
+        Path {
+            viewbox-width: 70;
+            viewbox-height: 92;
+            fill: #c4c5c6;
+            stroke: #a8aaac;
+            stroke-width: 1px;
+            commands: "M50 1 L50 20 L69 20 Z M0 0 M70 92";
+        }
+        Rectangle {
+            x: 1px;
+            y: parent.height * 0.56;
+            width: parent.width - 2px;
+            height: parent.height * 0.26;
+            background: root.data.ink;
+            if self.height >= 9px: Text {
+                text: root.data.label;
+                color: #ffffff;
+                font-size: Math.min(16px, parent.height * 0.62);
+            }
+        }
+    }
+    if root.data.kind == 2: Rectangle {
+        width: root.size * 0.9;
+        height: root.size * 0.5;
+        border-radius: root.size * 0.1;
+        border-width: 1px;
+        border-color: #586262;
+        background: #7f8c8d;
+        Rectangle {
+            x: parent.width * 0.15;
+            width: parent.width * 0.4;
+            height: 1px;
+            background: #b2babb;
+        }
+        Rectangle {
+            x: parent.width - parent.height * 0.35 - self.width / 2;
+            width: Math.max(3px, root.size * 0.12);
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.accent;
+        }
+    }
+    if root.data.kind == 3: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.text;
+        stroke-width: 1.5px;
+        fill: transparent;
+        commands: "M3 5 H21 V16 H3 Z M12 16 V20 M8 20 H16";
+    }
+    if root.data.kind == 4: Image {
+        width: root.size;
+        height: root.size;
+        source: root.data.image;
+        image-fit: contain;
+        image-rendering: smooth;
+    }
+}
+
+component ToolButton inherits Rectangle {
+    in property <string> glyph;         // path commands in a 24 x 24 box
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    callback clicked();
+    callback hint(string);              // what it is, while the pointer is on it
+    width: 32px;
+    height: 30px;
+    border-radius: 4px;
+    background: !root.enabled ? transparent : ta.pressed ? Theme.pressed : root.on ? Theme.selected.with-alpha(0.45) : ta.has-hover ? Theme.hover : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.tip;
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        changed has-hover => { root.hint(self.has-hover ? root.tip : ""); }
+    }
+    Path {
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.text;
+        stroke-width: 1.6px;
+        fill: transparent;
+        commands: root.glyph;
+    }
+}
+
+component ToolGap inherits Rectangle {
+    width: 9px;
+    Rectangle {
+        width: 1px;
+        height: 18px;
+        background: Theme.line;
+    }
+}
+
+// One folder view.
+component FolderView inherits Rectangle {
+    in property <PaneData> data;
+    in property <[string]> columns;
+    callback area(length, length, length, length);          // the list, in the window
+    callback mouse(int, int, length, length, bool, bool);   // what (0 down, 1 up, 2 move, 3 away), button (0 left, 1 right, 2 middle, 3 back, 4 forward), where, Ctrl, Shift
+    callback wheel(length, bool);                           // distance, Ctrl
+    callback scroll-to(length);
+    callback sort(int);
+
+    clip: true;
+    background: Theme.field;
+
+    if root.data.highlighted: Rectangle {
+        y: 0;
+        height: 2px;
+        background: Theme.accent;
+    }
+    if root.data.view == 2 && root.data.error == "": HorizontalLayout {
+        x: 6px;
+        y: 6px;
+        width: list.width - 12px;
+        height: 24px;
+        for c[i] in root.columns: Rectangle {
+            width: i == 0 ? root.data.name-width : i == 1 ? 90px : 140px;
+            background: head.has-hover ? Theme.hover : transparent;
+            head := TouchArea { clicked => { root.sort(i); } }
+            Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: c + (root.data.sort == i ? (root.data.ascending ? "  ▲" : "  ▼") : "");
+                color: Theme.dim;
+                font-size: 9pt;
+                horizontal-alignment: i == 1 ? right : left;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    if root.data.view == 2 && root.data.error == "": Rectangle {
+        x: 6px;
+        y: 30px;
+        width: parent.width - 12px;
+        height: 1px;
+        background: Theme.line;
+    }
+    list := Rectangle {
+        x: 6px;
+        y: root.data.view == 2 ? 32px : 6px;
+        width: parent.width - 12px;
+        height: Math.max(0px, parent.height - self.y - 4px);
+        clip: true;
+        function tell() {
+            root.area(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+        }
+        init => { self.tell(); }
+        changed width => { self.tell(); }
+        changed height => { self.tell(); }
+        changed absolute-position => { self.tell(); }
+
+        for f in root.data.items: Rectangle {
+            x: f.x;
+            y: f.y;
+            width: f.w;
+            height: f.h;
+            border-radius: 4px;
+            border-width: f.selected || (f.hovered && root.data.view != 2) ? 1px : 0px;
+            border-color: f.selected ? Theme.accent : Theme.accent.with-alpha(0.5);
+            background: f.selected ? Theme.selected.with-alpha(0.45) : f.hovered ? Theme.hover : f.stripe ? #ffffff08 : transparent;
+
+            FileIcon {
+                data: f.icon;
+                size: root.data.view == 2 ? 18px : root.data.icon-size;
+                x: root.data.view == 0 ? (parent.width - self.width) / 2 : root.data.view == 1 ? 4px : 5px;
+                y: root.data.view == 0 ? 6px : (parent.height - self.height) / 2;
+                opacity: f.dim ? 0.45 : 1;
+            }
+            if root.data.view == 0: Text {
+                x: 4px;
+                y: root.data.icon-size + 10px;
+                width: parent.width - 8px;
+                height: 36px;
+                text: f.name;
+                color: f.selected ? Theme.bright : Theme.text;
+                font-size: 9.5pt;
+                horizontal-alignment: center;
+                vertical-alignment: top;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            if root.data.view == 1: Text {
+                x: root.data.icon-size + 10px;
+                width: parent.width - self.x - 4px;
+                text: f.name;
+                color: f.selected ? Theme.bright : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.data.view == 2: Text {
+                x: 30px;
+                width: root.data.name-width - 36px;
+                text: f.name;
+                color: f.selected ? Theme.bright : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.data.view == 2: Text {
+                x: root.data.name-width;
+                width: 82px;
+                text: f.size;
+                color: Theme.dim;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            if root.data.view == 2: Text {
+                x: root.data.name-width + 98px;
+                width: 130px;
+                text: f.modified;
+                color: Theme.dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.data.view == 2: Text {
+                x: root.data.name-width + 238px;
+                width: 128px;
+                text: f.type;
+                color: Theme.dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.data.error != "" || root.data.note != "": Text {
+            width: parent.width - 40px;
+            text: root.data.error != "" ? root.data.error : root.data.note;
+            color: root.data.error != "" ? Theme.danger : Theme.dim;
+            font-size: 12pt;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        TouchArea {
+            function button(b: PointerEventButton) -> int {
+                return b == PointerEventButton.left ? 0 : b == PointerEventButton.right ? 1 : b == PointerEventButton.middle ? 2 : b == PointerEventButton.back ? 3 : b == PointerEventButton.forward ? 4 : 5;
+            }
+            pointer-event(e) => {
+                root.mouse(e.kind == PointerEventKind.down ? 0 : e.kind == PointerEventKind.move ? 2 : 1,
+                    self.button(e.button), self.mouse-x, self.mouse-y, e.modifiers.control, e.modifiers.shift);
+            }
+            changed has-hover => {
+                if !self.has-hover {
+                    root.mouse(3, 5, 0px, 0px, false, false);
+                }
+            }
+            scroll-event(e) => {
+                root.wheel(e.delta-y, e.modifiers.control);
+                accept
+            }
+        }
+        // The scroll bar.
+        if root.data.content-height > self.height: Rectangle {
+            x: parent.width - 11px;
+            width: 11px;
+            property <length> track: self.height;
+            property <length> thumb-height: Math.max(28px, self.track * (self.track / root.data.content-height));
+            property <length> most: root.data.content-height - self.track;
+            property <length> from;         // where the thumb was when it was taken
+            thumb := Rectangle {
+                x: bar.has-hover || bar.pressed ? 3px : 6px;
+                y: parent.most > 0px ? (parent.track - parent.thumb-height) * (root.data.scroll / parent.most) : 0px;
+                width: bar.has-hover || bar.pressed ? 7px : 4px;
+                height: parent.thumb-height;
+                border-radius: self.width / 2;
+                background: bar.pressed ? Theme.accent : #ffffff50;
+            }
+            bar := TouchArea {
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        // Beside the thumb: bring its middle here first.
+                        if self.mouse-y < thumb.y || self.mouse-y > thumb.y + thumb.height {
+                            root.scroll-to((self.mouse-y - parent.thumb-height / 2) / (parent.track - parent.thumb-height) * parent.most);
+                        }
+                        parent.from = self.mouse-y - thumb.y;
+                    }
+                }
+                moved => {
+                    root.scroll-to((self.mouse-y - parent.from) / (parent.track - parent.thumb-height) * parent.most);
+                }
+                scroll-event(e) => {
+                    root.wheel(e.delta-y, e.modifiers.control);
+                    accept
+                }
+            }
+        }
+    }
+}
+
+export component FileManager inherits Window {
+    in property <string> window-title: "Delfin";
+    in property <FilesText> texts;
+
+    // Toolbar.
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <bool> can-up;
+    in property <[string]> crumbs;
+    in-out property <bool> editing;             // the location is a text field
+    in-out property <string> location;
+    in-out property <string> filter;
+    in property <int> view;
+    in property <bool> split;
+
+    in property <[string]> tabs;
+    in property <int> tab;
+
+    in property <bool> show-places: true;
+    in property <[PlaceRow]> places;
+    in property <[PaneData]> panes;
+
+    in property <bool> show-info;
+    in property <FileIconData> info-icon;
+    in property <string> info-title;
+    in property <[Info]> info-rows;
+
+    // Status bar.
+    in property <string> status;
+    in property <string> message;
+    in property <bool> message-is-error;
+    in property <bool> busy;
+    in property <bool> has-space;
+    in property <float> used;
+    in property <string> free;
+    in-out property <float> zoom: 64;
+
+    // The box that asks something ("" = closed).
+    in property <string> box-title;
+    in property <string> box-text;
+    in property <bool> box-has-field;
+    in-out property <string> box-field;
+    in property <string> box-yes;
+    in property <string> box-no;                // "" = only one button
+    in property <bool> box-danger;
+
+    callback back();
+    callback forward();
+    callback up();
+    callback home();
+    callback view-picked(int);
+    callback toggle-info();
+    callback toggle-split();
+    callback open-menu();
+    callback crumb(int, bool);                  // which, in a new tab
+    callback edit-location();
+    callback location-entered(string);
+    callback location-width(length);
+    callback filter-edited(string);
+    callback filter-closed();
+    callback tab-picked(int);
+    callback tab-closed(int);
+    callback tab-added();
+    callback place(int, int);                   // which, button (0 left, 1 right, 2 middle)
+    callback area(int, length, length, length, length);
+    callback mouse(int, int, int, length, length, bool, bool);
+    callback wheel(int, length, bool);
+    callback scroll-to(int, length);
+    callback sort(int);
+    callback zoom-changed(float);
+    callback answered(bool);
+    callback key(string, bool, bool, bool, bool) -> bool;   // text, Ctrl, Shift, Alt, anywhere (also in text fields)
+
+    property <string> hint;                     // what the button under the pointer does
+    property <length> places-width: 200px;
+    property <length> info-width: 250px;
+
+    title: root.window-title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 1180px;
+    preferred-height: 740px;
+    min-width: 640px;
+    min-height: 400px;
+    forward-focus: keys;
+
+    // The keyboard back to the files.
+    public function focus-files() {
+        keys.focus();
+    }
+    public function focus-location() {
+        root.editing = true;
+        place-field.focus-field();
+    }
+    public function focus-filter() {
+        filter-field.focus-field();
+    }
+    // The box's text field, with bytes 0..`to` selected.
+    public function focus-box(to: int) {
+        box-input.select(0, to);
+    }
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if root.box-title != "" {
+                if e.text == Key.Escape {
+                    root.answered(false);
+                    return accept;
+                }
+                return reject;
+            }
+            if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, true) {
+                return accept;
+            }
+            reject
+        }
+        key-pressed(e) => {
+            if root.box-title != "" {
+                return reject;
+            }
+            if e.text == Key.Escape && (filter-field.has-focus || place-field.has-focus) {
+                if filter-field.has-focus {
+                    root.filter-closed();
+                }
+                root.editing = false;
+                self.focus();
+                return accept;
+            }
+            if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, false) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            TitleBar { title: root.window-title; }
+
+            // ---- toolbar
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 2px;
+                padding-bottom: 6px;
+                height: 38px;
+                spacing: 2px;
+                ToolButton {
+                    glyph: "M15 5 L8 12 L15 19";
+                    enabled: root.can-back;
+                    tip: root.texts.tips[0];
+                    clicked => { root.back(); }
+                    hint(t) => { root.hint = t; }
+                }
+                ToolButton {
+                    glyph: "M9 5 L16 12 L9 19";
+                    enabled: root.can-forward;
+                    tip: root.texts.tips[1];
+                    clicked => { root.forward(); }
+                    hint(t) => { root.hint = t; }
+                }
+                ToolButton {
+                    glyph: "M5 15 L12 8 L19 15";
+                    enabled: root.can-up;
+                    tip: root.texts.tips[2];
+                    clicked => { root.up(); }
+                    hint(t) => { root.hint = t; }
+                }
+                ToolButton {
+                    glyph: "M3 12 L12 4 L21 12 M6 10 V20 H18 V10";
+                    tip: root.texts.tips[3];
+                    clicked => { root.home(); }
+                    hint(t) => { root.hint = t; }
+                }
+                // Where we are: a button for each folder, or a text field.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 120px;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: root.editing ? Theme.accent : Theme.line;
+                    background: Theme.field;
+                    clip: true;
+                    init => { root.location-width(self.width); }
+                    changed width => { root.location-width(self.width); }
+                    if !root.editing: TouchArea {
+                        mouse-cursor: text;
+                        clicked => { root.edit-location(); }
+                    }
+                    if !root.editing: HorizontalLayout {
+                        padding-left: 4px;
+                        alignment: start;
+                        for c[i] in root.crumbs: HorizontalLayout {
+                            Rectangle {
+                                width: crumb-text.preferred-width + 14px;
+                                border-radius: 3px;
+                                background: ct.has-hover ? Theme.hover : transparent;
+                                ct := TouchArea {
+                                    clicked => { root.crumb(i, false); }
+                                    pointer-event(e) => {
+                                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                                            root.crumb(i, true);
+                                        }
+                                    }
+                                }
+                                crumb-text := Text {
+                                    text: c;
+                                    color: Theme.text;
+                                    font-weight: i == root.crumbs.length - 1 ? 600 : 400;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if i < root.crumbs.length - 1: Rectangle {
+                                width: 10px;
+                                Path {
+                                    width: 5px;
+                                    height: 8px;
+                                    viewbox-width: 5;
+                                    viewbox-height: 8;
+                                    stroke: Theme.dim;
+                                    stroke-width: 1.2px;
+                                    fill: transparent;
+                                    commands: "M1 0 L5 4 L1 8";
+                                }
+                            }
+                        }
+                    }
+                    place-field := TextField {
+                        visible: root.editing;
+                        x: root.editing ? 0px : -10000px;
+                        height: parent.height;
+                        border-width: 0px;
+                        text <=> root.location;
+                        accepted(t) => {
+                            root.editing = false;
+                            keys.focus();
+                            root.location-entered(t);
+                        }
+                        changed has-focus => {
+                            if !self.has-focus {
+                                root.editing = false;
+                            }
+                        }
+                    }
+                }
+                ToolGap { }
+                ToolButton {
+                    glyph: "M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z";
+                    on: root.view == 0;
+                    tip: root.texts.tips[4];
+                    clicked => { root.view-picked(0); }
+                    hint(t) => { root.hint = t; }
+                }
+                ToolButton {
+                    glyph: "M4 5 H7 V8 H4 Z M9 6.5 H12 M4 11 H7 V14 H4 Z M9 12.5 H12 M4 17 H7 V20 H4 Z M9 18.5 H12 M14 5 H17 V8 H14 Z M19 6.5 H21 M14 11 H17 V14 H14 Z M19 12.5 H21 M14 17 H17 V20 H14 Z M19 18.5 H21";
+                    on: root.view == 1;
+                    tip: root.texts.tips[5];
+                    clicked => { root.view-picked(1); }
+                    hint(t) => { root.hint = t; }
+                }
+                ToolButton {
+                    glyph: "M4 6 H20 M4 10 H20 M4 14 H20 M4 18 H20";
+                    on: root.view == 2;
+                    tip: root.texts.tips[6];
+                    clicked => { root.view-picked(2); }
+                    hint(t) => { root.hint = t; }
+                }
+                ToolGap { }
+                ToolButton {
+                    glyph: "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 11 V16.5 M12 7.2 V8";
+                    on: root.show-info;
+                    tip: root.texts.tips[7];
+                    clicked => { root.toggle-info(); }
+                    hint(t) => { root.hint = t; }
+                }
+                ToolButton {
+                    glyph: "M3 5 H21 V19 H3 Z M12 5 V19";
+                    on: root.split;
+                    tip: root.texts.tips[8];
+                    clicked => { root.toggle-split(); }
+                    hint(t) => { root.hint = t; }
+                }
+                ToolGap { }
+                filter-field := TextField {
+                    width: 180px;
+                    height: 30px;
+                    placeholder: root.texts.filter;
+                    text <=> root.filter;
+                    edited(t) => { root.filter-edited(t); }
+                    accepted => { keys.focus(); }
+                }
+                ToolButton {
+                    glyph: "M4 7 H20 M4 12 H20 M4 17 H20";
+                    tip: root.texts.tips[9];
+                    clicked => { root.open-menu(); }
+                    hint(t) => { root.hint = t; }
+                }
+            }
+
+            // ---- tabs
+            if root.tabs.length > 1: HorizontalLayout {
+                height: 32px;
+                padding-left: 8px;
+                padding-bottom: 4px;
+                spacing: 4px;
+                alignment: start;
+                for t[i] in root.tabs: Rectangle {
+                    width: Math.min(220px, tab-text.preferred-width + 44px);
+                    border-radius: 4px;
+                    background: i == root.tab ? Theme.selected.with-alpha(0.45) : tab-area.has-hover ? Theme.hover : #ffffff08;
+                    tab-area := TouchArea {
+                        clicked => { root.tab-picked(i); }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                                root.tab-closed(i);
+                            }
+                        }
+                    }
+                    tab-text := Text {
+                        x: 12px;
+                        width: parent.width - 40px;
+                        text: t;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    ToolButton {
+                        x: parent.width - 25px;
+                        width: 21px;
+                        height: 21px;
+                        glyph: "M7 7 L17 17 M17 7 L7 17";
+                        tip: root.texts.tips[10];
+                        clicked => { root.tab-closed(i); }
+                        hint(t) => { root.hint = t; }
+                    }
+                }
+                ToolButton {
+                    glyph: "M12 5 V19 M5 12 H19";
+                    height: 28px;
+                    tip: root.texts.tips[11];
+                    clicked => { root.tab-added(); }
+                    hint(t) => { root.hint = t; }
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // ---- places and devices
+                if root.show-places: Flickable {
+                    width: root.places-width;
+                    content-width: self.width;
+                    content-height: place-list.preferred-height;
+                    interactive: false;
+                    place-list := VerticalLayout {
+                        width: root.places-width;
+                        padding: 6px;
+                        spacing: 1px;
+                        alignment: start;
+                        for p[i] in root.places: Rectangle {
+                            height: p.section ? 26px : p.has-bar ? 34px : 27px;
+                            border-radius: 4px;
+                            background: p.active ? Theme.selected.with-alpha(0.45) : !p.section && place-area.has-hover ? Theme.hover : transparent;
+                            if p.section: Text {
+                                x: 6px;
+                                y: 7px;
+                                text: p.label;
+                                color: Theme.dim;
+                                font-size: 9pt;
+                            }
+                            place-area := TouchArea {
+                                enabled: !p.section;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.up && self.mouse-y >= 0 && self.mouse-y < self.height {
+                                        root.place(i, e.button == PointerEventButton.left ? 0 : e.button == PointerEventButton.right ? 1 : 2);
+                                    }
+                                }
+                            }
+                            if !p.section: FileIcon {
+                                x: 6px;
+                                size: 18px;
+                                data: p.icon;
+                            }
+                            if !p.section: Text {
+                                x: 32px;
+                                y: p.has-bar ? 5px : (parent.height - self.height) / 2;
+                                width: parent.width - 38px;
+                                text: p.label;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+                            if p.has-bar: Rectangle {
+                                x: 32px;
+                                y: parent.height - 8px;
+                                width: parent.width - 42px;
+                                height: 3px;
+                                border-radius: 1.5px;
+                                background: Theme.line;
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width * Math.clamp(p.used, 0, 1);
+                                    border-radius: 1.5px;
+                                    background: p.used > 0.9 ? Theme.danger : Theme.accent;
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.show-places: Rectangle {
+                    width: 4px;
+                    background: places-edge.has-hover || places-edge.pressed ? Theme.accent.with-alpha(0.5) : transparent;
+                    places-edge := TouchArea {
+                        mouse-cursor: ew-resize;
+                        moved => {
+                            root.places-width = Math.clamp(root.places-width + self.mouse-x - self.pressed-x, 150px, 340px);
+                        }
+                    }
+                }
+
+                // ---- the folders
+                for p[i] in root.panes: FolderView {
+                    horizontal-stretch: 1;
+                    min-width: 100px;
+                    preferred-width: 300px;
+                    data: p;
+                    columns: root.texts.columns;
+                    area(x, y, w, h) => { root.area(i, x, y, w, h); }
+                    mouse(what, button, x, y, ctrl, shift) => {
+                        if what == 0 {
+                            keys.focus();
+                        }
+                        root.mouse(i, what, button, x, y, ctrl, shift);
+                    }
+                    wheel(d, ctrl) => { root.wheel(i, d, ctrl); }
+                    scroll-to(y) => { root.scroll-to(i, y); }
+                    sort(c) => { root.sort(c); }
+                }
+
+                // ---- about the selection
+                if root.show-info: Rectangle {
+                    width: 4px;
+                    background: info-edge.has-hover || info-edge.pressed ? Theme.accent.with-alpha(0.5) : transparent;
+                    info-edge := TouchArea {
+                        mouse-cursor: ew-resize;
+                        moved => {
+                            root.info-width = Math.clamp(root.info-width - (self.mouse-x - self.pressed-x), 180px, 420px);
+                        }
+                    }
+                }
+                if root.show-info: VerticalLayout {
+                    width: root.info-width;
+                    padding: 12px;
+                    spacing: 8px;
+                    alignment: start;
+                    Rectangle {
+                        height: 128px;
+                        FileIcon {
+                            size: 112px;
+                            data: root.info-icon;
+                        }
+                    }
+                    Text {
+                        text: root.info-title;
+                        color: Theme.text;
+                        font-size: 11.5pt;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    for r in root.info-rows: VerticalLayout {
+                        Text {
+                            text: r.label;
+                            color: Theme.dim;
+                            font-size: 9pt;
+                        }
+                        Text {
+                            text: r.value;
+                            color: Theme.text;
+                            wrap: char-wrap;
+                        }
+                    }
+                }
+            }
+
+            // ---- status bar
+            HorizontalLayout {
+                height: 30px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Text {
+                    text: root.hint != "" ? root.hint : root.status;
+                    color: Theme.dim;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.busy ? root.texts.working : root.message;
+                    color: !root.busy && root.message-is-error ? Theme.danger : Theme.accent;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.has-space: Rectangle {
+                    width: 160px;
+                    Rectangle {
+                        height: 16px;
+                        border-radius: 3px;
+                        background: Theme.field;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * Math.clamp(root.used, 0, 1);
+                            background: Theme.accent.with-alpha(0.55);
+                        }
+                        Text {
+                            text: root.free;
+                            color: Theme.text;
+                            font-size: 8pt;
+                        }
+                    }
+                }
+                Text {
+                    text: root.texts.zoom;
+                    color: Theme.dim;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                }
+                Slider {
+                    width: 110px;
+                    minimum: 24;
+                    maximum: 160;
+                    value <=> root.zoom;
+                    changed(v) => { root.zoom-changed(v); }
+                }
+            }
+        }
+
+        // ---- the box that asks something
+        Rectangle {
+            visible: root.box-title != "";
+            x: self.visible ? 0px : -10000px;
+            background: #00000099;
+            TouchArea { }
+            Rectangle {
+                width: Math.min(parent.width - 40px, 460px);
+                height: box.preferred-height;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.window;
+                box := VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    Text {
+                        text: root.box-title;
+                        color: Theme.text;
+                        font-size: 12pt;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: root.box-text;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    box-input := TextField {
+                        visible: root.box-has-field;
+                        height: root.box-has-field ? 32px : 0px;
+                        text <=> root.box-field;
+                        accepted => { root.answered(true); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button {
+                            text: root.box-yes;
+                            primary: !root.box-danger;
+                            danger: root.box-danger;
+                            clicked => { root.answered(true); }
+                        }
+                        if root.box-no != "": Button {
+                            text: root.box-no;
+                            clicked => { root.answered(false); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
