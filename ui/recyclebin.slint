@@ -26,10 +26,14 @@ export struct BinText {
     confirm-no: string,
 }
 
+// `share`: its part of the row. Not a width worked out from the row's own:
+// that would make the window's smallest size follow its current one, and the
+// window resize itself.
 component Cell inherits Text {
     in property <float> share;
-    in property <length> full;
-    width: root.full * root.share - 8px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: root.share;
     vertical-alignment: center;
     overflow: elide;
 }
@@ -150,13 +154,14 @@ export component RecycleBin inherits Window {
                 VerticalLayout {
                     padding: 10px;
                     spacing: 4px;
-                    header := HorizontalLayout {
+                    HorizontalLayout {
                         height: 22px;
                         padding-left: 4px;
-                        Cell { full: header.width; share: 0.34; text: root.texts.name; color: Theme.dim; font-size: 9pt; }
-                        Cell { full: header.width; share: 0.36; text: root.texts.location; color: Theme.dim; font-size: 9pt; }
-                        Cell { full: header.width; share: 0.18; text: root.texts.date; color: Theme.dim; font-size: 9pt; }
-                        Cell { full: header.width; share: 0.12; text: root.texts.size; color: Theme.dim; font-size: 9pt; }
+                        spacing: 8px;
+                        Cell { share: 0.34; text: root.texts.name; color: Theme.dim; font-size: 9pt; }
+                        Cell { share: 0.36; text: root.texts.location; color: Theme.dim; font-size: 9pt; }
+                        Cell { share: 0.18; text: root.texts.date; color: Theme.dim; font-size: 9pt; }
+                        Cell { share: 0.12; text: root.texts.size; color: Theme.dim; font-size: 9pt; }
                     }
                     Rectangle { height: 1px; background: Theme.line; }
                     Rectangle {
@@ -195,12 +200,13 @@ export component RecycleBin inherits Window {
                                         }
                                     }
                                 }
-                                row := HorizontalLayout {
+                                HorizontalLayout {
                                     padding-left: 4px;
-                                    Cell { full: row.width; share: 0.34; text: r.name; color: r.selected ? Theme.bright : Theme.text; }
-                                    Cell { full: row.width; share: 0.36; text: r.from; color: r.selected ? Theme.text : Theme.dim; }
-                                    Cell { full: row.width; share: 0.18; text: r.when; color: r.selected ? Theme.text : Theme.dim; }
-                                    Cell { full: row.width; share: 0.12; text: r.size; color: r.selected ? Theme.text : Theme.dim; }
+                                    spacing: 8px;
+                                    Cell { share: 0.34; text: r.name; color: r.selected ? Theme.bright : Theme.text; }
+                                    Cell { share: 0.36; text: r.from; color: r.selected ? Theme.text : Theme.dim; }
+                                    Cell { share: 0.18; text: r.when; color: r.selected ? Theme.text : Theme.dim; }
+                                    Cell { share: 0.12; text: r.size; color: r.selected ? Theme.text : Theme.dim; }
                                 }
                             }
                         }
