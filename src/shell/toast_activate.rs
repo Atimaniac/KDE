@@ -192,9 +192,9 @@ fn from_shortcuts(aumid: &str) -> Option<GUID> {
                 return None;
             }
             unsafe {
-                let Ok(store) = SHGetPropertyStoreFromParsingName::<_, IPropertyStore>(&HSTRING::from(p.as_os_str()), None, GPS_DEFAULT) else {
-                    continue;
-                };
+                let store: windows::core::Result<IPropertyStore> =
+                    SHGetPropertyStoreFromParsingName(&HSTRING::from(p.as_os_str()), None::<&windows::Win32::System::Com::IBindCtx>, GPS_DEFAULT);
+                let Ok(store) = store else { continue };
                 let Ok(id) = store.GetValue(&PKEY_AppUserModel_ID) else { continue };
                 let Ok(id) = PropVariantToStringAlloc(&id) else { continue };
                 let id_str = id.to_string().unwrap_or_default();

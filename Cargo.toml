@@ -27,6 +27,8 @@ windows = { version = "0.62", features = [
 # Reads the toast database (launch arguments and buttons of notifications).
 rusqlite = { version = "0.32", features = ["bundled"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp"] }
+# `#[implement]` expands to paths in `::windows_core`.
+windows-core = "0.62"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",

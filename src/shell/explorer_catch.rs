@@ -11,7 +11,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use windows::core::{Interface, BSTR, VARIANT};
+use windows::core::{Interface, BSTR};
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{Folder2, FolderItems, IShellFolderViewDual, IShellWindows, IWebBrowserApp, ShellWindows};
 
