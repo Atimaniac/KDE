@@ -8,11 +8,13 @@
 //! and all registry entries live under HKEY_CURRENT_USER, so no admin rights.
 
 use crate::i18n::{tr, trf, Lang};
-use crate::theme::{self, Palette};
-use eframe::egui::{self, vec2, Color32, RichText, Stroke};
+use crate::ui::{SetupOption, SetupWindow};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode};
+use std::cell::RefCell;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
@@ -184,15 +186,19 @@ fn explorer_running() -> bool {
 /// Close a running Delfin shell (the panel window), if any.
 fn close_running_shell() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
-    let title: Vec<u16> = "Delfin Panel".encode_utf16().chain(Some(0)).collect();
-    unsafe {
-        let h = FindWindowW(std::ptr::null(), title.as_ptr());
-        if h.is_null() {
-            return false;
+    // The Slint panel, and the one of versions before 0.9.
+    let mut any = false;
+    for title in ["Delfin Panel (Slint)", "Delfin Panel"] {
+        let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let h = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !h.is_null() {
+                PostMessageW(h, WM_CLOSE, 0, 0);
+                any = true;
+            }
         }
-        PostMessageW(h, WM_CLOSE, 0, 0);
     }
-    true
+    any
 }
 
 /// Swap Explorer for the Delfin shell right now, without signing out.
@@ -238,9 +244,9 @@ fn uninstall(remove_settings: bool) -> Result<(), String> {
     Ok(())
 }
 
-// ------------------------------------------------------------------ wizard UI
+// ------------------------------------------------------------------ the window
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Clone, Copy)]
 enum Mode {
     Install,
     Uninstall,
@@ -253,23 +259,20 @@ enum Page {
 }
 
 struct Wizard {
+    ui: SetupWindow,
     mode: Mode,
     page: Page,
     opts: Options,
     remove_settings: bool,
     result: Arc<Mutex<Option<Result<(), String>>>>,
-    pal: Palette,
 }
 
-pub fn run_install() -> Result<(), eframe::Error> {
-    run(Mode::Install)
-}
+const DEFAULTS: Options = Options { shell: true, folders: true, start_menu: true, desktop: false, taskmgr: true };
 
 /// `--setup --silent`: install with the default choices (shell, folders,
 /// Start menu shortcut) without showing the wizard. Exit code 0 = success.
 pub fn run_install_silent() -> i32 {
-    let o = Options { shell: true, folders: true, start_menu: true, desktop: false, taskmgr: true };
-    match install(o) {
+    match install(DEFAULTS) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("{e}");
@@ -278,224 +281,174 @@ pub fn run_install_silent() -> i32 {
     }
 }
 
-pub fn run_uninstall() -> Result<(), eframe::Error> {
+pub fn run_install() -> Result<(), slint::PlatformError> {
+    run(Mode::Install)
+}
+
+pub fn run_uninstall() -> Result<(), slint::PlatformError> {
     run(Mode::Uninstall)
 }
 
-fn run(mode: Mode) -> Result<(), eframe::Error> {
-    let title = if mode == Mode::Install { tr("Delfin Setup") } else { tr("Uninstall Delfin") };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(title)
-            .with_icon(theme::app_icon())
-            .with_inner_size([600.0, 500.0])
-            .with_resizable(false)
-            .with_maximize_button(false),
-        centered: true,
-        ..Default::default()
-    };
-    eframe::run_native(
-        title,
-        options,
-        Box::new(move |cc| {
-            theme::install_fonts(&cc.egui_ctx);
-            let dark = crate::config::Config::load().dark;
-            theme::apply(&cc.egui_ctx, dark);
-            Ok(Box::new(Wizard {
-                mode,
-                page: Page::Options,
-                opts: Options { shell: true, folders: true, start_menu: true, desktop: false, taskmgr: true },
-                remove_settings: false,
-                result: Arc::new(Mutex::new(None)),
-                pal: theme::palette(dark),
-            }))
-        }),
-    )
-}
+fn run(mode: Mode) -> Result<(), slint::PlatformError> {
+    let ui = SetupWindow::new()?;
+    let w = Rc::new(RefCell::new(Wizard { ui: ui.clone_strong(), mode, page: Page::Options, opts: DEFAULTS, remove_settings: false, result: Arc::default() }));
+    w.borrow().show();
 
-fn logo(ui: &mut egui::Ui, pal: &Palette) {
-    let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
-    let p = ui.painter();
-    let (c, rad) = (r.center(), 26.0);
-    p.circle_filled(c, rad, pal.accent);
-    for i in 0..3 {
-        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 3.0;
-        p.circle_filled(c + vec2(a.cos(), a.sin()) * rad * 0.46, rad * 0.2, Color32::WHITE);
-    }
-    p.circle_stroke(c, rad * 0.46, Stroke::new(rad * 0.1, Color32::WHITE));
-}
-
-impl eframe::App for Wizard {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Page::Working = self.page {
-            if let Some(r) = self.result.lock().unwrap_or_else(|p| p.into_inner()).take() {
-                self.page = Page::Done(r);
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            }
+    let x = w.clone();
+    ui.on_toggled(move |i, on| x.borrow_mut().toggle(i, on));
+    let x = w.clone();
+    ui.on_main(move || x.borrow_mut().main());
+    let x = w.clone();
+    ui.on_other(move || {
+        // Cancel, Close or "At next sign-in": nothing more to do.
+        let _ = x.borrow().ui.hide();
+    });
+    let x = w.clone();
+    ui.on_language(move |polish| {
+        crate::i18n::set_lang(if polish { Lang::Pl } else { Lang::En });
+        x.borrow().show();
+    });
+    // While it works the window stays: closing it would leave half an install.
+    let x = w.clone();
+    ui.window().on_close_requested(move || match x.try_borrow().as_ref().map(|w| &w.page) {
+        Ok(Page::Working) => slint::CloseRequestResponse::KeepWindowShown,
+        _ => slint::CloseRequestResponse::HideWindow,
+    });
+    let tick = Timer::default();
+    let x = w.clone();
+    tick.start(TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
+        let mut w = x.borrow_mut();
+        let done = w.result.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(r) = done {
+            w.page = Page::Done(r);
+            w.show();
         }
-        let pal = self.pal;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.window).inner_margin(egui::Margin::same(24.0)))
-            .show(ctx, |ui| {
-                // Header: logo, name, version, language.
-                ui.horizontal(|ui| {
-                    logo(ui, &pal);
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("Delfin").size(24.0).strong());
-                        ui.label(RichText::new(trf("Version {}", &[&crate::update::CURRENT])).color(pal.dim));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                        let mut lang = crate::i18n::lang();
-                        ui.selectable_value(&mut lang, Lang::Pl, "Polski");
-                        ui.selectable_value(&mut lang, Lang::En, "English");
-                        if lang != crate::i18n::lang() {
-                            crate::i18n::set_lang(lang);
-                        }
-                    });
-                });
-                ui.add_space(14.0);
-                ui.separator();
-                ui.add_space(10.0);
+    });
 
-                match (&self.mode, &self.page) {
-                    (Mode::Install, Page::Options) => self.install_options(ui, &pal),
-                    (Mode::Uninstall, Page::Options) => self.uninstall_options(ui, &pal),
-                    (_, Page::Working) => {
-                        ui.add_space(40.0);
-                        ui.vertical_centered(|ui| {
-                            ui.spinner();
-                            ui.add_space(8.0);
-                            ui.label(if self.mode == Mode::Install { tr("Installing…") } else { tr("Removing…") });
-                        });
-                    }
-                    (_, Page::Done(r)) => {
-                        let r = r.clone();
-                        self.done(ui, ctx, &pal, r);
-                    }
-                }
-            });
-    }
+    crate::ui::centre(ui.window(), 600.0, 500.0);
+    crate::glass::dress(&ui);
+    ui.show()?;
+    crate::ui::own_title_bar(&ui, ui.get_window_title().as_str());
+    let r = slint::run_event_loop();
+    drop(tick);
+    r
 }
 
 impl Wizard {
-    fn start<F: FnOnce() -> Result<(), String> + Send + 'static>(&mut self, job: F) {
+    fn start(&mut self, job: impl FnOnce() -> Result<(), String> + Send + 'static) {
         self.page = Page::Working;
         let slot = self.result.clone();
         std::thread::spawn(move || {
             let r = job();
             *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(r);
         });
+        self.show();
     }
 
-    fn install_options(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        ui.label(RichText::new(tr("Delfin replaces Windows Explorer: a Plasma-style panel, launcher, desktop and system tray, plus the Delfin file manager.")).size(14.0));
-        ui.add_space(12.0);
-        ui.checkbox(&mut self.opts.shell, RichText::new(tr("Use Delfin as the Windows shell (panel, launcher, desktop)")).size(14.0));
-        ui.add_enabled_ui(!self.opts.shell, |ui| {
-            if self.opts.shell {
-                self.opts.folders = true;
+    fn toggle(&mut self, i: i32, on: bool) {
+        if self.mode == Mode::Uninstall {
+            self.remove_settings = on;
+        } else {
+            let o = &mut self.opts;
+            match i {
+                0 => o.shell = on,
+                1 => o.folders = on,
+                2 => o.start_menu = on,
+                3 => o.desktop = on,
+                _ => o.taskmgr = on,
             }
-            ui.checkbox(&mut self.opts.folders, RichText::new(tr("Open folders in Delfin instead of Explorer")).size(14.0));
-        });
-        ui.checkbox(&mut self.opts.start_menu, RichText::new(tr("Start menu shortcut")).size(14.0));
-        ui.checkbox(&mut self.opts.desktop, RichText::new(tr("Desktop shortcut")).size(14.0));
-        ui.checkbox(&mut self.opts.taskmgr, RichText::new(tr("Replace Windows Task Manager (asks for administrator rights)")).size(14.0));
-        ui.add_space(12.0);
-        ui.label(RichText::new(trf("Installs to: {}", &[&install_dir().display()])).size(12.0).color(pal.dim));
-        ui.label(RichText::new(tr("Only for your Windows account. No administrator rights needed.")).size(12.0).color(pal.dim));
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new(tr("Install")).size(15.0)).min_size(vec2(130.0, 34.0))).clicked() {
-                    let o = self.opts;
-                    self.start(move || install(o));
-                }
-                if ui.add(egui::Button::new(tr("Cancel")).min_size(vec2(90.0, 34.0))).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-        });
+            // As the shell, Delfin opens the folders too.
+            o.folders |= o.shell;
+        }
+        self.show();
     }
 
-    fn uninstall_options(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        ui.label(RichText::new(tr("Remove Delfin from this computer? Windows Explorer becomes the shell and file manager again.")).size(14.0));
-        ui.add_space(12.0);
-        ui.checkbox(&mut self.remove_settings, RichText::new(tr("Also remove my Delfin settings")).size(14.0));
-        ui.add_space(8.0);
-        ui.label(RichText::new(tr("If Delfin is running as your shell, it closes and Explorer starts.")).size(12.0).color(pal.dim));
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new(tr("Uninstall")).size(15.0)).min_size(vec2(130.0, 34.0))).clicked() {
-                    let remove = self.remove_settings;
-                    self.start(move || uninstall(remove));
-                }
-                if ui.add(egui::Button::new(tr("Cancel")).min_size(vec2(90.0, 34.0))).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-        });
-    }
-
-    fn done(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: &Palette, r: Result<(), String>) {
-        match r {
-            Err(e) => {
-                ui.label(RichText::new(tr("Something went wrong")).size(16.0).color(pal.danger));
-                ui.add_space(6.0);
-                ui.label(e);
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
-                    if ui.add(egui::Button::new(tr("Close")).min_size(vec2(90.0, 34.0))).clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
+    /// The main button: what it does depends on the step.
+    fn main(&mut self) {
+        match (self.mode, &self.page) {
+            (Mode::Install, Page::Options) => {
+                let o = self.opts;
+                self.start(move || install(o));
             }
-            Ok(()) if self.mode == Mode::Uninstall => {
-                ui.label(RichText::new(tr("Delfin has been removed.")).size(16.0));
-                ui.add_space(6.0);
-                ui.label(RichText::new(tr("Its files are deleted a few seconds after this window closes.")).color(pal.dim));
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
-                    if ui.add(egui::Button::new(tr("Close")).min_size(vec2(90.0, 34.0))).clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
+            (Mode::Uninstall, Page::Options) => {
+                let remove = self.remove_settings;
+                self.start(move || uninstall(remove));
             }
-            Ok(()) => {
-                ui.label(RichText::new(tr("Delfin is installed.")).size(16.0));
-                ui.add_space(6.0);
+            (Mode::Install, Page::Done(Ok(()))) => {
                 if self.opts.shell {
-                    ui.label(tr("Delfin starts as your shell the next time you sign in. You can also switch right now: Explorer closes and the Delfin panel starts (open windows stay open)."));
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(tr("If anything goes wrong: Ctrl+Shift+Esc → Run new task → explorer.exe"))
-                            .size(12.0)
-                            .color(pal.dim),
-                    );
+                    switch_now();
                 } else {
-                    ui.label(tr("Open Delfin from the Start menu."));
+                    let _ = Command::new(installed_exe()).spawn();
                 }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
-                    ui.horizontal(|ui| {
-                        if self.opts.shell {
-                            if ui.add(egui::Button::new(RichText::new(tr("Switch now")).size(15.0)).min_size(vec2(130.0, 34.0))).clicked() {
-                                switch_now();
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                            if ui.add(egui::Button::new(tr("At next sign-in")).min_size(vec2(130.0, 34.0))).clicked() {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        } else {
-                            if ui.add(egui::Button::new(RichText::new(tr("Open Delfin")).size(15.0)).min_size(vec2(130.0, 34.0))).clicked() {
-                                let _ = Command::new(installed_exe()).spawn();
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                            if ui.add(egui::Button::new(tr("Close")).min_size(vec2(90.0, 34.0))).clicked() {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        }
-                    });
-                });
+                let _ = self.ui.hide();
+            }
+            _ => {}
+        }
+    }
+
+    fn show(&self) {
+        let ui = &self.ui;
+        let installing = self.mode == Mode::Install;
+        let mut heading = "";
+        let mut text = String::new();
+        let mut options: Vec<(&str, bool, bool)> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let (mut main, mut other) = ("", "");
+        match &self.page {
+            Page::Options if installing => {
+                let o = self.opts;
+                text = tr("Delfin replaces Windows Explorer: a Plasma-style panel, launcher, desktop and system tray, plus the Delfin file manager.").into();
+                options = vec![
+                    (tr("Use Delfin as the Windows shell (panel, launcher, desktop)"), o.shell, true),
+                    (tr("Open folders in Delfin instead of Explorer"), o.folders, !o.shell),
+                    (tr("Start menu shortcut"), o.start_menu, true),
+                    (tr("Desktop shortcut"), o.desktop, true),
+                    (tr("Replace Windows Task Manager (asks for administrator rights)"), o.taskmgr, true),
+                ];
+                notes = vec![trf("Installs to: {}", &[&install_dir().display()]), tr("Only for your Windows account. No administrator rights needed.").into()];
+                (main, other) = (tr("Install"), tr("Cancel"));
+            }
+            Page::Options => {
+                text = tr("Remove Delfin from this computer? Windows Explorer becomes the shell and file manager again.").into();
+                options = vec![(tr("Also remove my Delfin settings"), self.remove_settings, true)];
+                notes = vec![tr("If Delfin is running as your shell, it closes and Explorer starts.").into()];
+                (main, other) = (tr("Uninstall"), tr("Cancel"));
+            }
+            Page::Working => heading = if installing { tr("Installing…") } else { tr("Removing…") },
+            Page::Done(Err(e)) => {
+                heading = tr("Something went wrong");
+                text = e.clone();
+                other = tr("Close");
+            }
+            Page::Done(Ok(())) if !installing => {
+                heading = tr("Delfin has been removed.");
+                notes = vec![tr("Its files are deleted a few seconds after this window closes.").into()];
+                other = tr("Close");
+            }
+            Page::Done(Ok(())) => {
+                heading = tr("Delfin is installed.");
+                if self.opts.shell {
+                    text = tr("Delfin starts as your shell the next time you sign in. You can also switch right now: Explorer closes and the Delfin panel starts (open windows stay open).").into();
+                    notes = vec![tr("If anything goes wrong: Ctrl+Shift+Esc → Run new task → explorer.exe").into()];
+                    (main, other) = (tr("Switch now"), tr("At next sign-in"));
+                } else {
+                    text = tr("Open Delfin from the Start menu.").into();
+                    (main, other) = (tr("Open Delfin"), tr("Close"));
+                }
             }
         }
+        ui.set_window_title(if installing { tr("Delfin Setup") } else { tr("Uninstall Delfin") }.into());
+        ui.set_version(trf("Version {}", &[&crate::update::CURRENT]).into());
+        ui.set_polish(crate::i18n::lang() == Lang::Pl);
+        ui.set_heading(heading.into());
+        ui.set_failed(matches!(self.page, Page::Done(Err(_))));
+        ui.set_text(text.into());
+        ui.set_working(matches!(self.page, Page::Working));
+        let options = options.into_iter().map(|(text, on, enabled)| SetupOption { text: text.into(), on, enabled }).collect();
+        ui.set_options(crate::ui::list(options));
+        let notes: ModelRc<SharedString> = crate::ui::list(notes.into_iter().map(SharedString::from).collect());
+        ui.set_notes(notes);
+        ui.set_main_button(main.into());
+        ui.set_other_button(other.into());
     }
 }

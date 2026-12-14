@@ -190,9 +190,23 @@ where
     };
     dark_title_bar(&title);
     unsafe {
+        let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let client = || {
+            let mut r: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
+            GetClientRect(h as _, &mut r);
+            r.bottom
+        };
+        let before = client();
         windows_sys::Win32::UI::Shell::SetWindowSubclass(h as _, Some(bar_proc), 1, 0);
         // Work out the frame again: the caption is gone.
-        SetWindowPos(h as _, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        SetWindowPos(h as _, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOSIZE | keep | SWP_FRAMECHANGED);
+        // Its height went to the contents: give it back, they have the size they asked for.
+        let more = client() - before;
+        if more > 0 && IsZoomed(h as _) == 0 {
+            let mut r: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
+            GetWindowRect(h as _, &mut r);
+            SetWindowPos(h as _, std::ptr::null_mut(), 0, 0, r.right - r.left, r.bottom - r.top - more, keep);
+        }
     }
     ui.global::<Chrome>().on_command(move |what| unsafe {
         match what {

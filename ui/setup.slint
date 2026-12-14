@@ -1,0 +1,174 @@
+// The installer and uninstaller: one window whose text, boxes to tick and two
+// buttons change from step to step (src/setup.rs).
+
+import { Backdrop, Theme } from "theme.slint";
+import { Button, TitleBar } from "widgets.slint";
+
+export struct SetupOption {
+    text: string,
+    on: bool,
+    enabled: bool,
+}
+
+component Lang inherits Text {
+    in property <bool> on;
+    callback clicked();
+    color: root.on ? Theme.text : Theme.dim;
+    font-weight: root.on ? 600 : 400;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SetupWindow inherits Window {
+    in property <string> window-title;
+    in property <string> version;
+    in property <string> text;
+    in property <string> heading;           // "" = none
+    in property <bool> failed;              // the heading in red
+    in property <[SetupOption]> options;
+    in property <[string]> notes;
+    in property <bool> working;
+    in property <string> main-button;       // "" = none
+    in property <string> other-button;
+    in property <bool> polish;
+    callback toggled(int, bool);
+    callback main();
+    callback other();
+    callback language(bool);                // Polish
+
+    title: root.window-title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10.5pt;
+    width: 600px;
+    height: 500px;
+
+    Backdrop { }
+
+    VerticalLayout {
+        TitleBar {
+            title: root.window-title;
+            can-maximise: false;
+        }
+        VerticalLayout {
+            padding: 24px;
+            padding-top: 10px;
+            spacing: 12px;
+            HorizontalLayout {
+                height: 60px;
+                spacing: 16px;
+                Image {
+                    width: 56px;
+                    height: 56px;
+                    source: @image-url("../assets/delfin.png");
+                    image-rendering: smooth;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: "Delfin";
+                        color: Theme.text;
+                        font-size: 18pt;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: root.version;
+                        color: Theme.dim;
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 14px;
+                        Lang { text: "English"; on: !root.polish; clicked => { root.language(false); } }
+                        Lang { text: "Polski"; on: root.polish; clicked => { root.language(true); } }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            if root.heading != "": Text {
+                text: root.heading;
+                color: root.failed ? Theme.danger : Theme.text;
+                font-size: 13pt;
+                font-weight: 600;
+            }
+            if root.text != "": Text {
+                text: root.text;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            for o[i] in root.options: Rectangle {
+                height: 26px;
+                // (Not the shared CheckBox: what is ticked is up to the Rust side.)
+                opacity: o.enabled ? 1 : 0.5;
+                ta := TouchArea {
+                    enabled: o.enabled;
+                    clicked => { root.toggled(i, !o.on); }
+                }
+                Rectangle {
+                    x: 0;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 3px;
+                    border-width: 1px;
+                    border-color: o.on ? Theme.accent : ta.has-hover ? Theme.text : Theme.dim;
+                    background: o.on ? Theme.accent : Theme.field;
+                    if o.on: Path {
+                        width: 11px;
+                        height: 11px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        stroke: Theme.bright;
+                        stroke-width: 2px;
+                        fill: transparent;
+                        commands: "M3 12 L10 19 L21 5";
+                    }
+                }
+                Text {
+                    x: 28px;
+                    width: parent.width - 28px;
+                    text: o.text;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            for n in root.notes: Text {
+                text: n;
+                color: Theme.dim;
+                font-size: 9.5pt;
+                wrap: word-wrap;
+            }
+            if root.working: Rectangle {
+                height: 60px;
+                for i in 3: Rectangle {
+                    x: parent.width / 2 - 30px + i * 24px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: Theme.accent.with-alpha(0.35 + 0.65 * Math.abs(Math.sin((animation-tick() / 900ms + i * 0.33) * 180deg)));
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                height: 34px;
+                spacing: 10px;
+                alignment: end;
+                if root.main-button != "": Button {
+                    height: 34px;
+                    text: root.main-button;
+                    primary: true;
+                    clicked => { root.main(); }
+                }
+                if root.other-button != "": Button {
+                    height: 34px;
+                    text: root.other-button;
+                    clicked => { root.other(); }
+                }
+            }
+        }
+    }
+}

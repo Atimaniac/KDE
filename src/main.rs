@@ -152,13 +152,19 @@ fn main() -> Result<(), eframe::Error> {
             return Ok(());
         }
         if has("--uninstall") {
-            return setup::run_uninstall();
+            if let Err(e) = setup::run_uninstall() {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
         if has("--silent") && (has("--setup") || setup::started_as_setup()) {
             std::process::exit(setup::run_install_silent());
         }
         if has("--setup") || (setup::started_as_setup() && !has("--shell")) {
-            return setup::run_install();
+            if let Err(e) = setup::run_install() {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
     }
 
