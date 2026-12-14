@@ -599,7 +599,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.window().set_size(slint::LogicalSize::new(1040.0, 680.0));
     crate::ui::centre(ui.window(), 1040.0, 680.0);
     ui.show()?;
-    crate::ui::dark_title_bar(title);
+    crate::ui::own_title_bar(&ui, title);
     let r = slint::run_event_loop();
     drop(tick);
     r

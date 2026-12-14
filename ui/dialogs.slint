@@ -1,7 +1,7 @@
 // Small windows that ask one thing.
 
 import { Theme } from "theme.slint";
-import { Button, TextField } from "widgets.slint";
+import { Button, TextField, TitleBar } from "widgets.slint";
 
 // `delfin.exe --rename <path>`: a new name for a file or a folder.
 export component RenameDialog inherits Window {
@@ -19,7 +19,7 @@ export component RenameDialog inherits Window {
     background: Theme.window;
     default-font-size: 10pt;
     width: 420px;
-    height: 158px;
+    height: 190px;
 
     // Select bytes 0..`to` of the name (the name without its extension).
     public function select-name(to: int) {
@@ -36,7 +36,14 @@ export component RenameDialog inherits Window {
         }
 
         VerticalLayout {
+            TitleBar {
+                title: root.title;
+                can-minimise: false;
+                can-maximise: false;
+            }
+            VerticalLayout {
             padding: 16px;
+            padding-top: 6px;
             spacing: 8px;
             Text {
                 text: root.prompt;
@@ -66,6 +73,7 @@ export component RenameDialog inherits Window {
                     text: root.cancel-text;
                     clicked => { root.cancel(); }
                 }
+            }
             }
         }
     }

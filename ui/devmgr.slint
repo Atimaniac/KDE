@@ -2,7 +2,7 @@
 
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, CheckBox, TextField } from "widgets.slint";
+import { Button, CheckBox, TextField, TitleBar } from "widgets.slint";
 import { Info } from "props.slint";
 
 export struct DevRow {
@@ -147,11 +147,13 @@ export component DeviceManager inherits Window {
         }
 
         VerticalLayout {
+            TitleBar { title: root.title; }
+
             // Title, search, and what acts on the whole list.
             VerticalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
-                padding-top: 10px;
+                padding-top: 6px;
                 padding-bottom: 10px;
                 spacing: 8px;
                 HorizontalLayout {

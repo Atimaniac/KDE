@@ -2,7 +2,7 @@
 
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, Question } from "widgets.slint";
+import { Button, Question, TitleBar } from "widgets.slint";
 
 export struct BinRow {
     name: string,
@@ -92,11 +92,13 @@ export component RecycleBin inherits Window {
         }
 
         VerticalLayout {
+            TitleBar { title: root.title; }
+
             // Heading and the three actions.
             HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
-                padding-top: 10px;
+                padding-top: 6px;
                 padding-bottom: 10px;
                 spacing: 10px;
                 Path {

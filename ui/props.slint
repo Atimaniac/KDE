@@ -3,7 +3,7 @@
 
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Button, CheckBox, Choice, InfoLine, Labelled, Link, Section, Tabs, TextField } from "widgets.slint";
+import { Button, CheckBox, Choice, InfoLine, Labelled, Link, Section, Tabs, TextField, TitleBar } from "widgets.slint";
 
 export struct Info {
     label: string,
@@ -117,9 +117,15 @@ export component Properties inherits Window {
         }
 
         VerticalLayout {
+            TitleBar {
+                title: root.title;
+                can-maximise: false;
+            }
+
             // Icon, name, type; then the tabs.
             VerticalLayout {
                 padding: 16px;
+                padding-top: 6px;
                 padding-bottom: 8px;
                 spacing: 12px;
                 HorizontalLayout {

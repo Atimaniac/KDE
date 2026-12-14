@@ -1,0 +1,188 @@
+// A table for the lists of processes, services and the like: columns that
+// sort, rows with an icon, a heat colour behind numbers, sections that open.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export struct TableCol {
+    title: string,
+    width: length,      // 0: takes what is left
+    right: bool,        // numbers: right-aligned
+    total: string,      // a big figure above the title ("37%")
+    sort: int,          // 0 not sorted by this, 1 ascending, 2 descending
+}
+
+export struct TableRow {
+    cells: [string],
+    heat: [float],      // 0..1 behind each cell (0: nothing)
+    icon: image,
+    has-icon: bool,
+    section: bool,      // a heading between rows
+    indent: bool,       // under an opened row
+    arrow: int,         // 0 none, 1 closed, 2 open
+    leaf: bool,         // efficiency mode
+    selected: bool,
+    faded: bool,
+}
+
+export component Table inherits Rectangle {
+    in property <[TableCol]> columns;
+    in property <[TableRow]> rows;
+    in property <[string]> menu;        // the entries of a row's context menu
+    in property <bool> totals;          // the header shows the columns' totals
+    in property <length> row-height: 28px;
+    callback sort(int);
+    callback row-clicked(int);
+    callback row-opened(int);           // double click
+    callback arrow-clicked(int);
+    callback menu-picked(int, int);     // row, entry
+
+    VerticalLayout {
+        // Header.
+        Rectangle {
+            height: root.totals ? 46px : 28px;
+            HorizontalLayout {
+                padding-right: 14px;    // the scroll bar of the list below
+                for c[i] in root.columns: Rectangle {
+                    min-width: c.width;
+                    max-width: c.width == 0px ? 100000px : c.width;
+                    horizontal-stretch: c.width == 0px ? 1 : 0;
+                    background: head.has-hover ? Theme.hover : transparent;
+                    head := TouchArea { clicked => { root.sort(i); } }
+                    if root.totals && c.total != "": Text {
+                        x: 8px;
+                        y: 4px;
+                        width: parent.width - 16px;
+                        text: c.total;
+                        color: Theme.text;
+                        font-size: 12pt;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        x: 8px;
+                        y: parent.height - 22px;
+                        width: parent.width - 16px;
+                        height: 18px;
+                        text: c.title + (c.sort == 1 ? "  \u{25b2}" : c.sort == 2 ? "  \u{25bc}" : "");
+                        color: Theme.dim;
+                        font-size: 9pt;
+                        horizontal-alignment: c.right ? right : left;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+
+        ListView {
+            vertical-stretch: 1;
+            for r[i] in root.rows: Rectangle {
+                height: r.section ? 30px : root.row-height;
+                background: r.selected ? Theme.selected : !r.section && ta.has-hover ? Theme.hover : transparent;
+                ta := TouchArea {
+                    enabled: !r.section;
+                    double-clicked => { root.row-opened(i); }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            root.row-clicked(i);
+                        }
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && root.menu.length > 0 {
+                            root.row-clicked(i);
+                            popup.show({ x: self.mouse-x, y: self.mouse-y });
+                        }
+                    }
+                }
+                popup := ContextMenuArea {
+                    enabled: false;     // opened by the touch area above, after selecting
+                    Menu {
+                        for m[j] in root.menu: MenuItem {
+                            title: m;
+                            activated => { root.menu-picked(i, j); }
+                        }
+                    }
+                }
+                if r.section: Text {
+                    x: 6px;
+                    y: 6px;
+                    height: 24px;
+                    text: r.cells[0];
+                    color: Theme.text;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if !r.section: HorizontalLayout {
+                    for c[k] in root.columns: Rectangle {
+                        min-width: c.width;
+                        max-width: c.width == 0px ? 100000px : c.width;
+                        horizontal-stretch: c.width == 0px ? 1 : 0;
+                        clip: true;
+                        // Darker = busier, like Windows.
+                        if !r.selected && k < r.heat.length && r.heat[k] > 0: Rectangle {
+                            y: 0.5px;
+                            height: parent.height - 1px;
+                            background: Theme.accent.with-alpha(0.08 + 0.42 * Math.min(1, r.heat[k]));
+                        }
+                        // The first column: arrow, icon, name, leaf.
+                        if k == 0: Rectangle {
+                            property <length> start: r.indent ? 34px : 6px;
+                            if r.arrow != 0: Rectangle {
+                                x: parent.start;
+                                width: 16px;
+                                height: 16px;
+                                TouchArea { clicked => { root.arrow-clicked(i); } }
+                                Path {
+                                    width: 8px;
+                                    height: 8px;
+                                    viewbox-width: 8;
+                                    viewbox-height: 8;
+                                    stroke: Theme.dim;
+                                    stroke-width: 1.4px;
+                                    fill: transparent;
+                                    commands: r.arrow == 2 ? "M0 2 L4 6 L8 2" : "M2 0 L6 4 L2 8";
+                                }
+                            }
+                            Rectangle {
+                                x: parent.start + 18px;
+                                width: 18px;
+                                height: 18px;
+                                if r.has-icon: Image {
+                                    width: 18px;
+                                    height: 18px;
+                                    source: r.icon;
+                                    image-rendering: smooth;
+                                }
+                            }
+                            Text {
+                                x: parent.start + 44px;
+                                width: parent.width - self.x - (r.leaf ? 28px : 6px);
+                                text: k < r.cells.length ? r.cells[k] : "";
+                                color: r.selected ? Theme.bright : r.faded ? Theme.dim : Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if r.leaf: Path {
+                                x: parent.width - 22px;
+                                width: 12px;
+                                height: 11px;
+                                viewbox-width: 12;
+                                viewbox-height: 11;
+                                fill: #27ae60;
+                                commands: "M0 10.5 L2 2.5 L9 0 L12 0.5 L10 7.5 L3 10.5 Z";
+                            }
+                        }
+                        if k != 0: Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            text: k < r.cells.length ? r.cells[k] : "";
+                            color: r.selected ? Theme.bright : r.faded ? Theme.dim : Theme.text;
+                            horizontal-alignment: c.right ? right : left;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

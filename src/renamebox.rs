@@ -59,9 +59,9 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
         }
     });
 
-    crate::ui::centre(ui.window(), 420.0, 158.0);
+    crate::ui::centre(ui.window(), 420.0, 190.0);
     ui.show()?;
-    crate::ui::dark_title_bar(title);
+    crate::ui::own_title_bar(&ui, title);
     ui.invoke_select_name(stem as i32);
     // Ends when the window is hidden or closed: it is the only one.
     slint::run_event_loop()

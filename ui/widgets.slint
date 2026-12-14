@@ -347,3 +347,102 @@ export component Tabs inherits HorizontalLayout {
         }
     }
 }
+
+// What the buttons of a window's own title bar ask for: 0 close, 1 minimise,
+// 2 maximise or restore. The Rust side (`ui::own_title_bar`) carries it out.
+export global Chrome {
+    callback command(int);
+}
+
+// Delfin's own title bar: round buttons on the left, the title in the
+// middle. The window keeps its ordinary frame (resizing, shadow, snapping);
+// the Rust side makes the caption part of the client area and tells Windows
+// that everything right of the buttons drags the window.
+export component TitleBar inherits Rectangle {
+    in property <string> title;
+    in property <bool> can-minimise: true;
+    in property <bool> can-maximise: true;
+    // Where the buttons are: close, minimise, maximise (which moves left
+    // when there is no minimise).
+    property <length> min-x: 42px;
+    property <length> max-x: root.can-minimise ? 65px : 42px;
+    // The button under the pointer: 0 close, 1 minimise, 2 maximise, -1 none.
+    property <int> over: !area.has-hover ? -1
+        : area.mouse-x < 30.5px ? 0
+        : root.can-minimise && area.mouse-x < 53.5px ? 1
+        : root.can-maximise && area.mouse-x < root.max-x + 11.5px ? 2
+        : -1;
+    height: 32px;
+    background: Theme.window;
+
+    Rectangle {
+        x: 19px - self.width / 2;
+        width: root.over == 0 ? 15px : 13px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #e06c75;
+    }
+    if root.can-minimise: Rectangle {
+        x: root.min-x - self.width / 2;
+        width: root.over == 1 ? 15px : 13px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #e5c06b;
+    }
+    if root.can-maximise: Rectangle {
+        x: root.max-x - self.width / 2;
+        width: root.over == 2 ? 15px : 13px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #8fc17a;
+    }
+    // Signs show on all buttons while the pointer is near them.
+    if area.has-hover: Path {
+        x: 19px - 2.6px;
+        width: 5.2px;
+        height: 5.2px;
+        viewbox-width: 6;
+        viewbox-height: 6;
+        stroke: #00000096;
+        stroke-width: 1.3px;
+        commands: "M0 0 L6 6 M0 6 L6 0";
+    }
+    if area.has-hover && root.can-minimise: Rectangle {
+        x: root.min-x - 3.2px;
+        width: 6.4px;
+        height: 1.3px;
+        background: #00000096;
+    }
+    if area.has-hover && root.can-maximise: Rectangle {
+        x: root.max-x - 3.2px;
+        width: 6.4px;
+        height: 1.3px;
+        background: #00000096;
+    }
+    if area.has-hover && root.can-maximise: Rectangle {
+        x: root.max-x - 0.65px;
+        width: 1.3px;
+        height: 6.4px;
+        background: #00000096;
+    }
+    // One area over the three buttons: it knows which one by the pointer.
+    area := TouchArea {
+        x: 0;
+        width: 86px;
+        clicked => {
+            if root.over >= 0 {
+                Chrome.command(root.over);
+            }
+        }
+    }
+    Text {
+        x: 86px;
+        width: parent.width - 172px;
+        text: root.title;
+        color: Theme.text;
+        font-size: 9.5pt;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}

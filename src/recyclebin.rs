@@ -345,7 +345,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.window().set_size(slint::LogicalSize::new(860.0, 520.0));
     crate::ui::centre(ui.window(), 860.0, 520.0);
     ui.show()?;
-    crate::ui::dark_title_bar(title);
+    crate::ui::own_title_bar(&ui, title);
     let r = slint::run_event_loop();
     // (The window holds the callbacks, which hold the bin, which holds the window.)
     drop(poll);
