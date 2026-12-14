@@ -175,7 +175,7 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
     Ok(start)
 }
 
-/// What a right click on a tile offers.
+/// What a right click on a program offers.
 #[derive(Clone)]
 enum Act {
     Open,
@@ -184,38 +184,61 @@ enum Act {
     Props(PathBuf),
 }
 
-fn context_menu(x: &Rc<RefCell<Start>>, state: &Rc<RefCell<State>>, i: usize) {
-    let Some((e, owner)) = x.try_borrow().ok().and_then(|x| Some((x.entries.get(i)?.clone(), x.fly.hwnd))) else { return };
-    let pinned = pins::load().iter().any(|p| p.same_target(&e.target));
+/// What became of it.
+pub enum Chosen {
+    Nothing,
+    /// Start the program, as a click does.
+    Open,
+    Pinned,
+    /// Something else opens: the start menu is in the way.
+    Elsewhere,
+}
+
+/// The menu of a program in the start menus; waits for a choice and carries it
+/// out, except for starting the program. Nothing may stay borrowed.
+pub fn app_menu(owner: isize, name: &str, target: &Launch) -> Chosen {
+    let pinned = pins::load().iter().any(|p| p.same_target(target));
     let mut entries = vec![item(tr("Open"), "", Act::Open)];
     entries.push(item(if pinned { tr("Unpin from taskbar") } else { tr("Pin to taskbar") }, "", Act::Pin(!pinned)));
-    if let Launch::Path(p) = &e.target {
+    if let Launch::Path(p) = target {
         if p.is_file() {
             entries.push(item(tr("Open file location"), "", Act::Location(p.clone())));
             entries.push(item(tr("Properties"), "", Act::Props(p.clone())));
         }
     }
-    let Some(act) = popup::show(owner, entries) else { return };
-    match act {
-        Act::Open => x.borrow_mut().run(i),
-        Act::Pin(on) => {
+    match popup::show(owner, entries) {
+        None => Chosen::Nothing,
+        Some(Act::Open) => Chosen::Open,
+        Some(Act::Pin(on)) => {
             let mut all = pins::load();
-            all.retain(|p| !p.same_target(&e.target));
+            all.retain(|p| !p.same_target(target));
             if on {
-                all.push(pins::Pin::new(e.name.clone(), e.target.clone()));
+                all.push(pins::Pin::new(name.to_string(), target.clone()));
             }
             pins::save(&all);
+            Chosen::Pinned
+        }
+        Some(Act::Location(p)) => {
+            win::spawn_self(p.parent());
+            Chosen::Elsewhere
+        }
+        Some(Act::Props(p)) => {
+            crate::shellops::properties(&p);
+            Chosen::Elsewhere
+        }
+    }
+}
+
+fn context_menu(x: &Rc<RefCell<Start>>, state: &Rc<RefCell<State>>, i: usize) {
+    let Some((e, owner)) = x.try_borrow().ok().and_then(|x| Some((x.entries.get(i)?.clone(), x.fly.hwnd))) else { return };
+    match app_menu(owner, &e.name, &e.target) {
+        Chosen::Nothing => {}
+        Chosen::Open => x.borrow_mut().run(i),
+        Chosen::Pinned => {
             state.borrow_mut().pins_loaded = false;
             x.borrow_mut().fill_from_pins();
         }
-        Act::Location(p) => {
-            x.borrow_mut().close();
-            win::spawn_self(p.parent());
-        }
-        Act::Props(p) => {
-            x.borrow_mut().close();
-            crate::shellops::properties(&p);
-        }
+        Chosen::Elsewhere => x.borrow_mut().close(),
     }
 }
 

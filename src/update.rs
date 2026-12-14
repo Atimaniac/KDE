@@ -6,7 +6,6 @@
 //! the next start) and the download takes its place.
 
 use crate::i18n::{tr, trf};
-use eframe::egui;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -53,35 +52,32 @@ impl Updater {
         self.state.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    fn set(&self, s: State, ctx: &egui::Context) {
+    fn set(&self, s: State) {
         *self.state.lock().unwrap_or_else(|p| p.into_inner()) = s;
-        ctx.request_repaint();
     }
 
-    pub fn check(&self, ctx: &egui::Context) {
+    pub fn check(&self) {
         let me = self.clone();
-        let ctx = ctx.clone();
-        self.set(State::Checking, &ctx);
+        self.set(State::Checking);
         std::thread::spawn(move || {
             let s = match latest_release() {
                 Ok(r) if is_newer(&r.version, CURRENT) => State::Available(r),
                 Ok(_) => State::UpToDate,
                 Err(e) => State::Error(trf("Couldn't check for updates: {}", &[&e])),
             };
-            me.set(s, &ctx);
+            me.set(s);
         });
     }
 
-    pub fn install(&self, release: Release, ctx: &egui::Context) {
+    pub fn install(&self, release: Release) {
         let me = self.clone();
-        let ctx = ctx.clone();
-        self.set(State::Downloading, &ctx);
+        self.set(State::Downloading);
         std::thread::spawn(move || {
             let s = match download_and_replace(&release) {
                 Ok(()) => State::Installed,
                 Err(e) => State::Error(e),
             };
-            me.set(s, &ctx);
+            me.set(s);
         });
     }
 }

@@ -1,4 +1,4 @@
-//! The shell written in Slint (`delfin.exe --shell-slint`).
+//! The desktop shell (`delfin.exe --shell`).
 //!
 //! One panel along the bottom of every monitor (each lists the windows on its
 //! own monitor; the first one also has the pinned apps, the notification area
@@ -6,8 +6,7 @@
 //! Explorer isn't running, and reactions to the screen locking, sleep and
 //! wake, remote desktop and monitors coming and going.
 //!
-//! The Win32 code is shared with the egui shell (`shell::win`, `shell::tray`,
-//! `shell::pins`, …). Nothing redraws on a timer: the timers read the system
+//! The Win32 code is in `shell` (`shell::win`, `shell::tray`, `shell::pins`, …). Nothing redraws on a timer: the timers read the system
 //! and touch the models (which is what makes Slint draw) only on a change.
 
 mod extras;
@@ -360,12 +359,14 @@ fn apply_look(s: &mut State) {
 
 pub fn run() -> Result<(), slint::PlatformError> {
     if !win::single_instance("Local\\DelfinShell") {
+        crate::shell::shell_log("another shell is running: exit");
         return Ok(());
     }
-    crate::shell::shell_log("slint shell started");
+    crate::shell::shell_log("started");
     sysevents::start();
     explorer_catch::start();
     vdesk::spawn_hotkeys();
+    win::spawn_window_events();
     restore_leftover_shelved();
     watch_event(crate::theme::SHELL_EVENT, &LOOK_CHANGED);
     watch_event(crate::theme::QUIT_EVENT, &QUIT);
@@ -394,8 +395,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         desks_shown: false,
         work_areas_set: false,
         volume: quick::Volume::open(),
-        // It repaints an egui context when the networks change; we poll instead.
-        wifi: quick::Wifi::start(eframe::egui::Context::default()),
+        wifi: quick::Wifi::start(),
         seconds: 0,
         wired: quick::wired_name(),
         look: PanelCfg::default(),
@@ -420,8 +420,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     keys::start(state.clone(), menus.clone(), fly.clone(), extra.clone(), switch.clone());
 
     // Startup apps, once per sign-in (Explorer does this, and we may be the shell).
-    if !win::explorer_running() && win::first_shell_start_this_session() {
-        std::thread::spawn(startup::run_startup_items);
+    if crate::shell::install::shell_installed() && !win::explorer_running() && win::first_shell_start_this_session() {
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(2));
+            startup::run_startup_items();
+        });
     }
 
     // ---------------------------------------------------------------- polling
@@ -639,7 +642,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
         }
     }
-    crate::shell::shell_log(&format!("slint shell ended: {r:?}"));
+    crate::shell::shell_log(&format!("ended: {r:?}"));
     r
 }
 
@@ -780,6 +783,24 @@ fn wire_panel(
             let st = st.clone();
             // The menu waits for a choice: after this callback, with nothing borrowed.
             Timer::single_shot(Duration::from_millis(10), move || choose_tray(&st));
+        });
+    }
+    {
+        let (st, x, f, m) = (state.clone(), extra.clone(), fly.clone(), menus.clone());
+        ui.on_media_do(move |what| {
+            let (st, x, f, m) = (st.clone(), x.clone(), f.clone(), m.clone());
+            if what == 4 {
+                m.close();
+                f.borrow_mut().close_all();
+            }
+            x.borrow_mut().media_do(&st.borrow(), what);
+        });
+    }
+    {
+        let (st, x, f) = (state.clone(), extra.clone(), fly.clone());
+        ui.on_media_more(move || {
+            f.borrow_mut().close_all();
+            x.borrow_mut().toggle_quick(&st.borrow());
         });
     }
     {
@@ -1072,13 +1093,11 @@ fn run_desktop_commands(s: &mut State) {
 }
 
 /// The desktop under all windows: the wallpaper and the icons of the Desktop
-/// folders. It is the shell's own Win32 window (`shell::desktop`, shared with
-/// the egui shell) on a thread of its own; what the user picks there comes
+/// folders. It is the shell's own Win32 window (`shell::desktop`) on a thread of its own; what the user picks there comes
 /// back as actions, carried out on another thread (none of them needs the UI).
 fn start_desktop() {
     let (tx, rx) = std::sync::mpsc::channel::<desktop::DeskAction>();
-    // It repaints an egui context after sending an action; nothing draws this one.
-    desktop::start(tx, eframe::egui::Context::default(), true);
+    desktop::start(tx, Config::load().dark);
     std::thread::Builder::new()
         .name("delfin-desktop-actions".into())
         .spawn(move || {
@@ -1193,7 +1212,6 @@ fn toggle_window(h: isize, front: isize) {
     }
 }
 
-/// Same as the egui shell's `launch`.
 pub(crate) fn launch(l: &Launch) {
     let self_with = |arg: &str| {
         if let Ok(exe) = std::env::current_exe() {
@@ -1452,7 +1470,7 @@ fn start_tray_if_free() -> Option<tray::Shared> {
         return None;
     }
     win::hide_minimized_windows();
-    Some(tray::start_with(Box::new(|| TRAY_DIRTY.store(true, Ordering::Relaxed))))
+    Some(tray::start(Box::new(|| TRAY_DIRTY.store(true, Ordering::Relaxed))))
 }
 
 /// Explorer was running when we started and has since been closed: take over

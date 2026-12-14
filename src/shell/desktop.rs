@@ -1,15 +1,14 @@
 //! The desktop: the wallpaper and the icons of the Desktop folders.
 //!
-//! A plain Win32 window drawn with GDI on its own thread, not an egui/OpenGL
-//! viewport: a full-screen OpenGL surface and the wallpaper as a texture cost
-//! ~50 MB of graphics memory. Here the wallpaper is decoded once (on another
+//! A plain Win32 window drawn with GDI on its own thread, not a Slint one:
+//! it must lie at the very bottom, behind every window, and keeps no picture of
+//! the whole screen besides the one it shows. The wallpaper is decoded once (on another
 //! thread) into a screen-sized GDI bitmap, fitted like Windows does it (fill,
 //! fit, stretch, tile, centre, span), the icons come from the system image
 //! list, and the window is only drawn when something changed. (Windows' own
 //! PaintDesktop draws nothing without Explorer.) What the user picks goes
 //! to the shell as a [`DeskAction`].
 
-use eframe::egui;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -70,7 +69,6 @@ struct Drag {
 
 struct State {
     tx: Sender<DeskAction>,
-    ctx: egui::Context,
     items: Vec<Item>,
     /// The grid cell (column, row) of each item.
     cells: Vec<(i32, i32)>,
@@ -100,14 +98,14 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// Start the desktop window on its own thread.
-pub fn start(tx: Sender<DeskAction>, ctx: egui::Context, dark: bool) {
+pub fn start(tx: Sender<DeskAction>, dark: bool) {
     std::thread::Builder::new()
         .name("delfin-desktop".into())
-        .spawn(move || unsafe { run(tx, ctx, dark) })
+        .spawn(move || unsafe { run(tx, dark) })
         .ok();
 }
 
-unsafe fn run(tx: Sender<DeskAction>, ctx: egui::Context, dark: bool) {
+unsafe fn run(tx: Sender<DeskAction>, dark: bool) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     windows_sys::Win32::System::Com::CoInitializeEx(null(), 0x2);
     dark_menus(dark);
@@ -135,7 +133,6 @@ unsafe fn run(tx: Sender<DeskAction>, ctx: egui::Context, dark: bool) {
     STATE.with(|s| {
         *s.borrow_mut() = Some(State {
             tx,
-            ctx,
             items: Vec::new(),
             cells: Vec::new(),
             saved: load_positions(),
@@ -148,7 +145,7 @@ unsafe fn run(tx: Sender<DeskAction>, ctx: egui::Context, dark: bool) {
             tracking: false,
             font,
             scale,
-            accent: (a.r() as u32) | ((a.g() as u32) << 8) | ((a.b() as u32) << 16),
+            accent: a[0] as u32 | (a[1] as u32) << 8 | (a[2] as u32) << 16,
         })
     });
     reload(true);
@@ -543,7 +540,6 @@ fn send(a: DeskAction) {
     STATE.with(|s| {
         if let Some(st) = s.borrow().as_ref() {
             let _ = st.tx.send(a);
-            st.ctx.request_repaint();
         }
     });
 }
@@ -1044,11 +1040,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         // A device came or went (USB drives on the panel).
         0x0219 /* WM_DEVICECHANGE */ => {
             super::usb::CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
-            STATE.with(|s| {
-                if let Some(st) = s.borrow().as_ref() {
-                    st.ctx.request_repaint_after(std::time::Duration::from_millis(800));
-                }
-            });
             1
         }
         WM_CLOSE => 0, // the desktop is never closed by others

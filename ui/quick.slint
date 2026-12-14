@@ -26,6 +26,7 @@ component Press inherits Rectangle {
     in property <string> tip;
     in property <bool> armed;
     in property <length> size: 36px;
+    in property <color> ink: Theme.text;
     callback clicked();
     width: root.size;
     height: root.size;
@@ -37,7 +38,7 @@ component Press inherits Rectangle {
     Glyph {
         width: 18px;
         height: 18px;
-        ink: root.armed ? #ffffff : Theme.text;
+        ink: root.armed ? #ffffff : root.ink;
         commands: root.glyph;
     }
 }
@@ -75,6 +76,13 @@ export component QuickSettings inherits Window {
     in property <bool> has-art;
     in property <bool> playing;
     in property <float> played;             // 0..1
+    in property <string> time;
+    in property <string> time-left;
+    in property <bool> can-seek;
+    in property <bool> can-shuffle;
+    in property <bool> shuffle;
+    in property <bool> can-repeat;
+    in property <int> repeat;               // 0 off, 1 the list, 2 the track
     in property <string> battery;
     in property <[string]> power;
     in property <[string]> power-glyphs;
@@ -87,7 +95,8 @@ export component QuickSettings inherits Window {
     callback set-volume(int);
     callback mute();
     callback mixer();
-    callback media(int);                    // -1 previous, 0 play or pause, 1 next
+    callback media(int);                    // -1 previous, 0 play or pause, 1 next, 2 shuffle, 3 repeat, 4 go to the player
+    callback seek(int);                     // 0..1000
     callback edit();
     callback settings();
     callback power-clicked(int);
@@ -190,21 +199,31 @@ export component QuickSettings inherits Window {
                 }
             }
             if root.has-track: Rectangle {
-                height: 84px;
+                height: 118px;
                 border-radius: 8px;
                 border-width: 1px;
                 border-color: Theme.line;
                 background: Theme.tile;
+                go := TouchArea {
+                    x: 0;
+                    y: 0;
+                    width: parent.width - 120px;
+                    height: 80px;
+                    mouse-cursor: pointer;
+                    clicked => { root.media(4); }
+                }
                 if root.has-art: Image {
-                    x: 10px;
-                    width: 62px;
-                    height: 62px;
+                    x: 12px;
+                    y: 12px;
+                    width: 60px;
+                    height: 60px;
                     source: root.art;
                     image-fit: cover;
                     image-rendering: smooth;
                 }
                 if !root.has-art: Glyph {
-                    x: 26px;
+                    x: 27px;
+                    y: 27px;
                     width: 30px;
                     height: 30px;
                     ink: Theme.dim;
@@ -212,12 +231,14 @@ export component QuickSettings inherits Window {
                 }
                 VerticalLayout {
                     x: 84px;
-                    width: parent.width - 84px - 118px;
+                    y: 12px;
+                    width: parent.width - 84px - 122px;
+                    height: 60px;
                     alignment: center;
                     spacing: 2px;
                     Text {
                         text: root.track;
-                        color: Theme.text;
+                        color: go.has-hover ? Theme.accent : Theme.text;
                         font-weight: 600;
                         overflow: elide;
                     }
@@ -227,9 +248,41 @@ export component QuickSettings inherits Window {
                         font-size: 9pt;
                         overflow: elide;
                     }
-                    Rectangle {
-                        height: 11px;
+                }
+                HorizontalLayout {
+                    x: parent.width - 118px;
+                    y: 24px;
+                    width: 110px;
+                    height: 36px;
+                    Press { glyph: "M18 5 L8 12 L18 19 Z M6 5 V19"; clicked => { root.media(-1); } }
+                    Press { glyph: root.playing ? "M8 5 V19 M16 5 V19" : "M7 4 L19 12 L7 20 Z"; clicked => { root.media(0); } }
+                    Press { glyph: "M6 5 L16 12 L6 19 Z M18 5 V19"; clicked => { root.media(1); } }
+                }
+                HorizontalLayout {
+                    x: 8px;
+                    y: 80px;
+                    width: parent.width - 16px;
+                    height: 30px;
+                    spacing: 4px;
+                    if root.can-shuffle: Press {
+                        size: 30px;
+                        ink: root.shuffle ? Theme.accent : Theme.dim;
+                        glyph: "M3 7 H7 L16 17 H21 M18 14 L21 17 L18 20 M3 17 H7 L10 13.7 M13 10.3 L16 7 H21 M18 4 L21 7 L18 10";
+                        clicked => { root.media(2); }
+                    }
+                    if root.time != "": Text { width: 40px; text: root.time; color: Theme.dim; font-size: 8.5pt; horizontal-alignment: right; vertical-alignment: center; }
+                    if root.can-seek: Slide {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        high: 1000;
+                        value: root.played * 1000;
+                        released(v) => { root.seek(v); }
+                    }
+                    if !root.can-seek: Rectangle {
+                        horizontal-stretch: 1;
                         Rectangle {
+                            x: 8px;
+                            width: parent.width - 16px;
                             height: 3px;
                             border-radius: 1.5px;
                             background: Theme.dim.with-alpha(0.4);
@@ -241,14 +294,15 @@ export component QuickSettings inherits Window {
                             }
                         }
                     }
-                }
-                HorizontalLayout {
-                    x: parent.width - 116px;
-                    width: 110px;
-                    height: 36px;
-                    Press { glyph: "M18 5 L8 12 L18 19 Z M6 5 V19"; clicked => { root.media(-1); } }
-                    Press { glyph: root.playing ? "M8 5 V19 M16 5 V19" : "M7 4 L19 12 L7 20 Z"; clicked => { root.media(0); } }
-                    Press { glyph: "M6 5 L16 12 L6 19 Z M18 5 V19"; clicked => { root.media(1); } }
+                    if root.time != "": Text { width: 40px; text: root.time-left; color: Theme.dim; font-size: 8.5pt; vertical-alignment: center; }
+                    if root.can-repeat: Press {
+                        size: 30px;
+                        ink: root.repeat > 0 ? Theme.accent : Theme.dim;
+                        glyph: root.repeat == 2
+                            ? "M4 12 V9 A3 3 0 0 1 7 6 H19 M16 3 L19 6 L16 9 M20 12 V15 A3 3 0 0 1 17 18 H5 M8 15 L5 18 L8 21 M11 10.5 L12.5 9.5 V14.5"
+                            : "M4 12 V9 A3 3 0 0 1 7 6 H19 M16 3 L19 6 L16 9 M20 12 V15 A3 3 0 0 1 17 18 H5 M8 15 L5 18 L8 21";
+                        clicked => { root.media(3); }
+                    }
                 }
             }
             Rectangle { height: 1px; background: Theme.line; }

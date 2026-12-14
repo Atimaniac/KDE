@@ -157,6 +157,8 @@ where
             let t = Timer::default();
             t.start(TimerMode::Repeated, Duration::from_millis(50), || tick(false));
             h.timer = Some(t);
+            // (The first window of the program: winit has asked for raw input by now.)
+            frost::stop_raw_input();
         }
     });
 }

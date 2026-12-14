@@ -74,29 +74,6 @@ pub fn poll() -> Option<Layout> {
     current()
 }
 
-/// Watch the window in front and its layout (two checks a second, no
-/// drawing unless it changed).
-pub fn watch(ctx: eframe::egui::Context) {
-    std::thread::Builder::new()
-        .name("delfin-keyboard".into())
-        .spawn(move || loop {
-            unsafe {
-                let fg = GetForegroundWindow();
-                let mut pid = 0;
-                let tid = GetWindowThreadProcessId(fg, &mut pid);
-                if !fg.is_null() && pid != std::process::id() {
-                    TARGET.store(fg as isize, Ordering::Relaxed);
-                    let hkl = GetKeyboardLayout(tid) as isize;
-                    if hkl != 0 && CURRENT.swap(hkl, Ordering::Relaxed) != hkl {
-                        ctx.request_repaint();
-                    }
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        })
-        .ok();
-}
-
 /// Switch the app you were typing in to another layout, and give it the focus back.
 pub fn switch(hkl: isize) {
     let w = TARGET.load(Ordering::Relaxed);

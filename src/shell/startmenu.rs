@@ -1,7 +1,6 @@
 //! Application list for the launcher: Start Menu shortcuts + a few built-ins.
 
 use crate::fsops::natural_cmp;
-use crate::icons::Tool;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -15,10 +14,15 @@ pub struct AppEntry {
     pub name: String,
     pub folder: String,
     pub target: Launch,
-    /// Painted icon for built-ins (others use the real file icon).
-    pub icon: Option<Tool>,
     /// One-line description ("Web browser"); filled in the background, may stay empty.
     pub desc: String,
+}
+
+impl AppEntry {
+    /// One of ours and Windows' own (the others are files).
+    fn built_in(&self) -> bool {
+        matches!(self.target, Launch::Cmd(_))
+    }
 }
 
 fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<AppEntry>) {
@@ -59,7 +63,6 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<AppEntry>) {
             name: stem,
             folder: rel.to_string(),
             target: Launch::Path(path),
-            icon: None,
             desc: String::new(),
         });
     }
@@ -67,15 +70,15 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<AppEntry>) {
 
 pub fn scan() -> Vec<AppEntry> {
     let mut out = vec![
-        builtin("Delfin", "delfin", Tool::Home, crate::i18n::tr("File manager")),
-        builtin(crate::i18n::tr("Settings"), "ms-settings:", Tool::Gear, crate::i18n::tr("System, devices, network, apps, updates")),
-        builtin(crate::i18n::tr("Terminal"), "wt.exe", Tool::Terminal, crate::i18n::tr("Command line")),
-        builtin(crate::i18n::tr("Task Manager"), "taskmgr.exe", Tool::Details, crate::i18n::tr("Running programs")),
-        builtin(crate::i18n::tr("Device Manager"), "devmgmt.msc", Tool::Chip, crate::i18n::tr("Hardware and drivers")),
-        builtin(crate::i18n::tr("Control Panel"), "control.exe", Tool::Gear, crate::i18n::tr("Classic settings")),
-        builtin(crate::i18n::tr("Calculator"), "calc.exe", Tool::Icons, crate::i18n::tr("Calculator")),
-        builtin(crate::i18n::tr("Notepad"), "notepad.exe", Tool::Compact, crate::i18n::tr("Text editor")),
-        builtin(crate::i18n::tr("Windows Explorer"), "explorer.exe", Tool::Up, crate::i18n::tr("Folder window")),
+        builtin("Delfin", "delfin", crate::i18n::tr("File manager")),
+        builtin(crate::i18n::tr("Settings"), "ms-settings:", crate::i18n::tr("System, devices, network, apps, updates")),
+        builtin(crate::i18n::tr("Terminal"), "wt.exe", crate::i18n::tr("Command line")),
+        builtin(crate::i18n::tr("Task Manager"), "taskmgr.exe", crate::i18n::tr("Running programs")),
+        builtin(crate::i18n::tr("Device Manager"), "devmgmt.msc", crate::i18n::tr("Hardware and drivers")),
+        builtin(crate::i18n::tr("Control Panel"), "control.exe", crate::i18n::tr("Classic settings")),
+        builtin(crate::i18n::tr("Calculator"), "calc.exe", crate::i18n::tr("Calculator")),
+        builtin(crate::i18n::tr("Notepad"), "notepad.exe", crate::i18n::tr("Text editor")),
+        builtin(crate::i18n::tr("Windows Explorer"), "explorer.exe", crate::i18n::tr("Folder window")),
     ];
     let mut found = Vec::new();
     if let Some(roaming) = dirs::config_dir() {
@@ -103,7 +106,7 @@ pub fn scan() -> Vec<AppEntry> {
 /// Store apps (Photos, Terminal, Spotify from the Store, …) aren't shortcuts in
 /// the Start Menu folders. PowerShell's Get-StartApps lists them; it takes a
 /// second or two, so it runs in the background.
-pub fn scan_store_apps(ctx: eframe::egui::Context) -> std::sync::mpsc::Receiver<Vec<AppEntry>> {
+pub fn scan_store_apps() -> std::sync::mpsc::Receiver<Vec<AppEntry>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         use std::os::windows::process::CommandExt;
@@ -124,12 +127,10 @@ pub fn scan_store_apps(ctx: eframe::egui::Context) -> std::sync::mpsc::Receiver<
                 name: name.trim().to_string(),
                 folder: String::new(),
                 target: Launch::Path(PathBuf::from(format!("shell:AppsFolder\\{}", id.trim()))),
-                icon: None,
                 desc: String::new(),
             })
             .collect();
         let _ = tx.send(apps);
-        ctx.request_repaint();
     });
     rx
 }
@@ -142,16 +143,15 @@ pub fn merge_store_apps(apps: &mut Vec<AppEntry>, store: Vec<AppEntry>) {
         }
     }
     // Built-ins stay on top; everything else is sorted by name.
-    let builtins = apps.iter().take_while(|a| a.icon.is_some()).count();
+    let builtins = apps.iter().take_while(|a| a.built_in()).count();
     apps[builtins..].sort_by(|a, b| natural_cmp(&a.name, &b.name));
 }
 
-fn builtin(name: &str, cmd: &str, icon: Tool, desc: &str) -> AppEntry {
+fn builtin(name: &str, cmd: &str, desc: &str) -> AppEntry {
     AppEntry {
         name: name.into(),
         folder: crate::i18n::tr("System").into(),
         target: Launch::Cmd(cmd.into()),
-        icon: Some(icon),
         desc: desc.into(),
     }
 }
@@ -235,7 +235,7 @@ const KEYWORDS: &[(Category, &[&str])] = &[
 
 /// Best-guess category of an app, or `None` (it is still in All Applications).
 pub fn category_of(app: &AppEntry) -> Option<Category> {
-    if app.icon.is_some() {
+    if app.built_in() {
         return Some(Category::System); // built-ins
     }
     let target = match &app.target {
@@ -318,7 +318,6 @@ pub fn push_recent(list: &mut Vec<String>, name: &str) {
 /// Returns (shortcut path, description) pairs.
 pub fn describe(
     paths: Vec<PathBuf>,
-    ctx: eframe::egui::Context,
 ) -> std::sync::mpsc::Receiver<Vec<(PathBuf, String)>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -350,7 +349,6 @@ pub fn describe(
             }
         }
         let _ = tx.send(out);
-        ctx.request_repaint();
     });
     rx
 }

@@ -1,9 +1,8 @@
 //! Global shortcuts of the shell: the Windows key and its combinations,
 //! Alt+Tab, Ctrl+Shift+Esc, the volume and media keys.
 //!
-//! `shell::win` registers them and runs the keyboard hook (the same code the
-//! egui shell uses). Its thread hands each key to the UI thread, which acts
-//! on it here.
+//! `shell::win` registers them and runs the keyboard hook. Its thread hands
+//! each key to the UI thread, which acts on it here.
 
 use super::{extras, flyouts, switcher, Menus, Slot, State};
 use crate::i18n::tr;
@@ -35,11 +34,9 @@ pub fn start(
     extra: Rc<RefCell<extras::Extras>>,
     switch: Rc<RefCell<switcher::Switch>>,
 ) {
-    // The key thread repaints an egui context on a key; nothing draws this one.
-    let nobody = eframe::egui::Context::default();
     CTX.with(|c| *c.borrow_mut() = Some(Ctx { state, menus, fly, extra, switch, shown_desktop: Vec::new() }));
     let (tx, rx) = std::sync::mpsc::channel::<Hotkey>();
-    win::spawn_hotkeys(tx, nobody);
+    win::spawn_hotkeys(tx);
     std::thread::Builder::new()
         .name("delfin-keys".into())
         .spawn(move || {

@@ -5,7 +5,6 @@
 //!
 //! A background thread polls once a second and runs the commands.
 
-use eframe::egui;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -31,7 +30,6 @@ pub struct Track {
     pub source: String,
     pub title: String,
     pub artist: String,
-    pub album: String,
     pub playing: bool,
     /// Seconds, as of `stamp`.
     pub position: f64,
@@ -80,13 +78,30 @@ pub struct Media {
 }
 
 impl Media {
-    pub fn start(ctx: egui::Context) -> Self {
+    pub fn start() -> Self {
         let track = Arc::new(Mutex::new(None));
         let (tx, rx) = channel();
+        // `--snap` (pictures of the panel) always has something to show.
+        if std::env::args().any(|a| a == "--snap") {
+            *track.lock().unwrap_or_else(|p| p.into_inner()) = Some(Track {
+                app: "Delfin".into(),
+                title: "A track with quite a long title, longer than its place".into(),
+                artist: "Someone".into(),
+                playing: true,
+                position: 75.0,
+                duration: 247.0,
+                can_seek: true,
+                can_shuffle: true,
+                can_repeat: true,
+                repeat: Repeat::List,
+                ..Default::default()
+            });
+            return Self { track, tx };
+        }
         let t = track.clone();
         std::thread::Builder::new()
             .name("delfin-media".into())
-            .spawn(move || worker(ctx, t, rx))
+            .spawn(move || worker(t, rx))
             .ok();
         Self { track, tx }
     }
@@ -163,7 +178,6 @@ fn snapshot(session: &Session, prev: Option<&Track>, gen: &mut u64) -> Option<Tr
         return None;
     }
     let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
-    let album = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
     let info = session.GetPlaybackInfo().ok()?;
     let status = info.PlaybackStatus().ok()?.0; // 4 = playing, 5 = paused
     let controls = info.Controls().ok();
@@ -205,7 +219,6 @@ fn snapshot(session: &Session, prev: Option<&Track>, gen: &mut u64) -> Option<Tr
         app: session.SourceAppUserModelId().map(|s| app_name(&s.to_string())).unwrap_or_default(),
         title,
         artist,
-        album,
         playing,
         position,
         duration,
@@ -240,7 +253,7 @@ fn run(session: &Session, cmd: Cmd) {
     let _ = ok;
 }
 
-fn worker(ctx: egui::Context, out: Arc<Mutex<Option<Track>>>, rx: Receiver<Cmd>) {
+fn worker(out: Arc<Mutex<Option<Track>>>, rx: Receiver<Cmd>) {
     unsafe {
         windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0); // multithreaded
     }
@@ -277,26 +290,10 @@ fn worker(ctx: egui::Context, out: Arc<Mutex<Option<Track>>>, rx: Receiver<Cmd>)
             }
             _ => missing_since = None,
         }
-        let changed = match (&prev, &now) {
-            (None, None) => false,
-            (Some(a), Some(b)) => {
-                a.title != b.title
-                    || a.artist != b.artist
-                    || a.playing != b.playing
-                    || a.shuffle != b.shuffle
-                    || a.repeat != b.repeat
-                    || a.art_gen != b.art_gen
-                    || (a.position_now() - b.position).abs() > 2.0
-            }
-            _ => true,
-        };
         // Playing: check every second (position, next track). Paused or
         // nothing playing: every 3 s is enough. A command wakes it at once.
         let wait = if now.as_ref().is_some_and(|t| t.playing) { 1000 } else { 3000 };
         *out.lock().unwrap_or_else(|p| p.into_inner()) = now;
-        if changed {
-            ctx.request_repaint();
-        }
         if let Ok(c) = rx.recv_timeout(Duration::from_millis(wait)) {
             if let Some(s) = &session {
                 run(s, c);

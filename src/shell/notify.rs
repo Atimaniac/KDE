@@ -6,7 +6,6 @@
 //! on a background thread; the shell pops new ones up and keeps them in its
 //! notification centre.
 
-use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -26,6 +25,8 @@ pub struct Toast {
     pub icon: Option<Icon>,
     /// What clicking it does and its buttons (from Windows' notification database).
     pub details: super::toast_activate::Details,
+    /// It came from a program's icon in the notification area, which is told what became of it.
+    pub balloon: Option<super::tray::Balloon>,
 }
 
 enum Cmd {
@@ -49,13 +50,13 @@ pub struct Notifier {
 }
 
 impl Notifier {
-    pub fn start(ctx: egui::Context) -> Self {
+    pub fn start() -> Self {
         let state = Arc::new(Mutex::new(State::default()));
         let (tx, rx) = channel();
         let s = state.clone();
         std::thread::Builder::new()
             .name("delfin-notifications".into())
-            .spawn(move || worker(ctx, s, rx))
+            .spawn(move || worker(s, rx))
             .ok();
         Self { state, tx }
     }
@@ -88,7 +89,7 @@ impl Notifier {
     }
 }
 
-fn worker(ctx: egui::Context, state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
+fn worker(state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
     use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
     unsafe { windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0) };
     let Ok(listener) = UserNotificationListener::Current() else { return };
@@ -124,8 +125,6 @@ fn worker(ctx: egui::Context, state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
                 let mut fresh = fresh;
                 fresh.sort_by_key(|t| t.time);
                 st.fresh.extend(fresh);
-                drop(st);
-                ctx.request_repaint();
             }
         }
         // Every two seconds, or at once after a removal.

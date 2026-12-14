@@ -343,7 +343,7 @@ unsafe fn create_preview() -> HWND {
     let wc = WNDCLASSW {
         lpfnWndProc: Some(DefWindowProcW),
         hInstance: GetModuleHandleW(null()),
-        hbrBackground: CreateSolidBrush((a.r() as u32) | ((a.g() as u32) << 8) | ((a.b() as u32) << 16)),
+        hbrBackground: CreateSolidBrush(a[0] as u32 | (a[1] as u32) << 8 | (a[2] as u32) << 16),
         lpszClassName: class.as_ptr(),
         ..std::mem::zeroed()
     };

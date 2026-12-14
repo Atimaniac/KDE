@@ -2,7 +2,6 @@
 //!
 //! Window handles are stored as `isize` so they can live in plain Rust structs.
 
-use eframe::egui;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
@@ -178,22 +177,6 @@ pub fn is_window(h: isize) -> bool {
     unsafe { IsWindow(h as HWND) != 0 }
 }
 
-/// Height in pixels of Explorer's taskbar if Explorer is running, else 0.
-pub fn explorer_taskbar_px(own_pid: u32) -> i32 {
-    let Some(h) = find_class("Shell_TrayWnd") else { return 0 };
-    if pid_of(h) == own_pid {
-        return 0; // that's our own tray window
-    }
-    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(h as HWND, &mut r) };
-    let (_, screen_h) = screen_px();
-    if r.bottom >= screen_h && r.top > screen_h / 2 {
-        r.bottom - r.top
-    } else {
-        0
-    }
-}
-
 pub fn find_class(class: &str) -> Option<isize> {
     let w = wide(class);
     let h = unsafe { FindWindowW(w.as_ptr(), null()) };
@@ -206,84 +189,6 @@ pub fn find_window(title: &str) -> Option<isize> {
     (!h.is_null()).then_some(h as isize)
 }
 
-/// Show one of our pop-up windows (launcher, flyouts, tooltips) that egui
-/// created hidden. Marking it a tool window *before* it first appears keeps
-/// Windows from flashing a taskbar button for it. Returns false while the
-/// window doesn't exist yet.
-pub fn reveal_popup(title: &str, activate: bool) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW;
-    let Some(h) = find_window(title) else { return false };
-    let hw = h as HWND;
-    unsafe {
-        if IsWindowVisible(hw) != 0 {
-            return true;
-        }
-        let ex = GetWindowLongPtrW(hw, -20 /* GWL_EXSTYLE */);
-        let ex = (ex | 0x80 /* WS_EX_TOOLWINDOW */) & !0x4_0000 /* WS_EX_APPWINDOW */;
-        SetWindowLongPtrW(hw, -20, ex);
-        // These two grow out of the panel: no rounded bottom edge.
-        if !matches!(title, "Delfin Quick Settings" | "Delfin Tray" | "Delfin Calendar" | "Delfin Notifications") {
-            round_corners(h);
-        }
-        // Opening effect (Settings › Personalization): starts invisible.
-        if super::anim::animated(title) {
-            super::anim::prepare_open(hw);
-        }
-        ShowWindow(hw, if activate { 5 /* SW_SHOW */ } else { 4 /* SW_SHOWNOACTIVATE */ });
-        if activate {
-            SetForegroundWindow(hw);
-        }
-    }
-    true
-}
-
-/// Show a hidden pop-up fully see-through, to be faded in with `set_alpha`.
-/// Its window, once there is one.
-pub fn reveal_faded(title: &str) -> Option<isize> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW;
-    let h = find_window(title)?;
-    let hw = h as HWND;
-    unsafe {
-        if IsWindowVisible(hw) == 0 {
-            let ex = GetWindowLongPtrW(hw, -20 /* GWL_EXSTYLE */);
-            // WS_EX_TOOLWINDOW | WS_EX_LAYERED, not WS_EX_APPWINDOW
-            SetWindowLongPtrW(hw, -20, (ex | 0x80 | 0x8_0000) & !0x4_0000);
-            set_alpha(h, 0);
-            ShowWindow(hw, 5 /* SW_SHOW */);
-            SetForegroundWindow(hw);
-        }
-    }
-    Some(h)
-}
-
-/// Opacity of a layered window.
-pub fn set_alpha(h: isize, alpha: u8) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SetLayeredWindowAttributes;
-    unsafe { SetLayeredWindowAttributes(h as HWND, 0, alpha, 2 /* LWA_ALPHA */) };
-}
-
-/// Let clicks fall through a (fading) window, or take them again.
-pub fn click_through(h: isize, on: bool) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW;
-    unsafe {
-        let ex = GetWindowLongPtrW(h as HWND, -20);
-        let new = if on { ex | 0x20 /* WS_EX_TRANSPARENT */ } else { ex & !0x20 };
-        if new != ex {
-            SetWindowLongPtrW(h as HWND, -20, new);
-        }
-    }
-}
-
-/// Give the keyboard back to a window (if it is still there and not minimized).
-pub fn focus_back(h: isize) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::IsIconic;
-    unsafe {
-        if h != 0 && IsWindow(h as HWND) != 0 && IsIconic(h as HWND) == 0 {
-            SetForegroundWindow(h as HWND);
-        }
-    }
-}
-
 pub fn set_shell_window(h: isize) {
     unsafe {
         SetShellWindow(h as HWND);
@@ -291,33 +196,6 @@ pub fn set_shell_window(h: isize) {
 }
 
 // ----------------------------------------------------------------- screen
-
-/// Primary monitor size in physical pixels.
-/// Does this window cover the whole primary screen without a title bar
-/// (a game, a full-screen video, a slideshow)? The desktop doesn't count.
-pub fn is_fullscreen(h: isize) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowRect};
-    if h == 0 {
-        return false;
-    }
-    let hw = h as HWND;
-    unsafe {
-        let mut cls = [0u16; 64];
-        let n = GetClassNameW(hw, cls.as_mut_ptr(), cls.len() as i32);
-        let cls = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
-        if matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
-            return false;
-        }
-        let style = GetWindowLongPtrW(hw, -16 /* GWL_STYLE */) as u32;
-        if style & 0x00C0_0000 == 0x00C0_0000 {
-            return false; // WS_CAPTION: an ordinary maximised window
-        }
-        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        GetWindowRect(hw, &mut r);
-        let (w, h) = screen_px();
-        r.left <= 0 && r.top <= 0 && r.right >= w && r.bottom >= h
-    }
-}
 
 /// Let a full-screen window cover the panel: drop "always on top" and go just
 /// below it.
@@ -380,26 +258,6 @@ pub fn screen_px() -> (i32, i32) {
             GetSystemMetrics(0 /* SM_CXSCREEN */),
             GetSystemMetrics(1 /* SM_CYSCREEN */),
         )
-    }
-}
-
-/// Tell Windows that the bottom `reserved_px` belong to our panel, so maximized
-/// windows don't cover it.
-pub fn set_work_area(reserved_px: i32) {
-    let (w, h) = screen_px();
-    let mut r = RECT {
-        left: 0,
-        top: 0,
-        right: w,
-        bottom: h - reserved_px,
-    };
-    unsafe {
-        SystemParametersInfoW(
-            0x002F, /* SPI_SETWORKAREA */
-            0,
-            &mut r as *mut RECT as *mut c_void,
-            0x02, /* SPIF_SENDCHANGE */
-        );
     }
 }
 
@@ -943,7 +801,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
 }
 
 /// Global shortcuts. They are free once explorer.exe isn't running.
-pub fn spawn_hotkeys(tx: Sender<Hotkey>, ctx: egui::Context) {
+pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
     std::thread::spawn(move || unsafe {
         const MOD_ALT: u32 = 0x1;
         const MOD_WIN: u32 = 0x8;
@@ -982,11 +840,10 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>, ctx: egui::Context) {
         let (fwd_tx, fwd_rx) = std::sync::mpsc::channel::<Hotkey>();
         let _ = HOOK_OUT.set(std::sync::Mutex::new(fwd_tx));
         {
-            let (tx, ctx) = (tx.clone(), ctx.clone());
+            let tx = tx.clone();
             std::thread::spawn(move || {
                 while let Ok(k) = fwd_rx.recv() {
                     let _ = tx.send(k);
-                    ctx.request_repaint();
                 }
             });
         }
@@ -1032,7 +889,6 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>, ctx: egui::Context) {
                     _ => continue,
                 };
                 let _ = tx.send(k);
-                ctx.request_repaint();
             }
         }
     });
@@ -1040,40 +896,20 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>, ctx: egui::Context) {
 
 // ----------------------------------------------------------------- window events
 
-static EVENTS_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
-/// A window changed since the panel last listed them.
-pub static WINDOWS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-/// The windows the panel shows (buttons and tray-shelved), for the events above.
-pub static PANEL_WINDOWS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
-
-/// Wake the panel when a window appears, goes away, changes its title, is
-/// minimized or restored, or the foreground window changes. The panel only
-/// redraws then (and for the clock), instead of polling every half second.
-///
-/// The shell hook (what Explorer's taskbar uses) reports top-level windows
-/// only. Accessibility events would also do, but every program sends them for
-/// each caret move, cursor move, scroll bar and changing text, and each of
-/// those would be carried over to Delfin; only a few low-volume ones are kept.
-pub fn spawn_window_events(ctx: egui::Context) {
-    let _ = EVENTS_CTX.set(ctx);
+/// Windows tells when a window starts and stops being dragged or resized:
+/// snapping to the edges of the screen (see `snap`).
+pub fn spawn_window_events() {
     std::thread::Builder::new()
         .name("delfin-winevents".into())
         .spawn(|| unsafe {
             use windows_sys::Win32::UI::Accessibility::SetWinEventHook;
             const OUTOFCONTEXT: u32 = 0;
             const SKIPOWNPROCESS: u32 = 2;
-            // (first, last) event ranges we care about.
-            for (a, b) in [
-                (0x0003u32, 0x0003u32), // EVENT_SYSTEM_FOREGROUND
-                (0x0016, 0x0017),       // EVENT_SYSTEM_MINIMIZESTART / END
-                (0x000A, 0x000B),       // EVENT_SYSTEM_MOVESIZESTART / END (snapping)
-            ] {
-                SetWinEventHook(a, b, null_mut(), Some(win_event), 0, 0, OUTOFCONTEXT | SKIPOWNPROCESS);
-            }
-            shell_hook_window();
+            // EVENT_SYSTEM_MOVESIZESTART / END
+            SetWinEventHook(0x000A, 0x000B, null_mut(), Some(win_event), 0, 0, OUTOFCONTEXT | SKIPOWNPROCESS);
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-                // Dispatched: the shell hook, the snapping timer and preview window live on this thread.
+                // Dispatched: the snapping timer and preview window live on this thread.
                 windows_sys::Win32::UI::WindowsAndMessaging::TranslateMessage(&msg);
                 windows_sys::Win32::UI::WindowsAndMessaging::DispatchMessageW(&msg);
             }
@@ -1081,87 +917,17 @@ pub fn spawn_window_events(ctx: egui::Context) {
         .ok();
 }
 
-static SHELLHOOK_MSG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Window titles are on the panel (not with the dock-like one): title changes matter.
-pub static TITLES_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-/// A hidden window that gets the shell's news about top-level windows.
-unsafe fn shell_hook_window() {
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, WNDCLASSW};
-    let class = wide("DelfinShellHook");
-    let wc = WNDCLASSW { lpfnWndProc: Some(shell_hook_proc), hInstance: GetModuleHandleW(null()), lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
-    RegisterClassW(&wc);
-    // A top-level window (message-only ones don't get the shell's messages), never shown.
-    let h = CreateWindowExW(0x80 /* WS_EX_TOOLWINDOW */, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), GetModuleHandleW(null()), null());
-    if h.is_null() {
-        return;
-    }
-    SHELLHOOK_MSG.store(RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()), std::sync::atomic::Ordering::Relaxed);
-    RegisterShellHookWindow(h);
-}
-
-unsafe extern "system" fn shell_hook_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    use std::sync::atomic::Ordering;
-    let hook = SHELLHOOK_MSG.load(Ordering::Relaxed);
-    if hook != 0 && msg == hook {
-        let delay = match wp as u32 & 0x7fff {
-            // HSHELL_REDRAW: a title or icon changed (also "flashing").
-            6 if !TITLES_SHOWN.load(Ordering::Relaxed) && wp as u32 & 0x8000 == 0 => None,
-            6 => Some(250),
-            // created, destroyed, activated, minimize / restore (GETMINRECT),
-            // full-screen apps (RUDEAPPACTIVATED, 0x8004 → 4 here), monitor changes
-            1 | 2 | 4 | 5 | 16 | 53 | 54 => Some(60),
-            _ => None,
-        };
-        WINDOWS_DIRTY.store(true, Ordering::Relaxed);
-        if let (Some(d), Some(ctx)) = (delay, EVENTS_CTX.get()) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(d));
-        }
-        let _ = lp;
-        return 0;
-    }
-    windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, msg, wp, lp)
-}
-
 unsafe extern "system" fn win_event(
     _hook: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK,
     event: u32,
     hwnd: HWND,
     id_object: i32,
-    id_child: i32,
+    _id_child: i32,
     _thread: u32,
     _time: u32,
 ) {
-    // A window is being dragged or resized: snapping to screen edges.
-    if (event == 0x000A || event == 0x000B) && id_object == 0 {
+    if id_object == 0 {
         super::snap::move_size(event, hwnd);
-        return;
-    }
-    // Only whole windows, not carets, scroll bars or list items.
-    if hwnd.is_null() || id_object != 0 || id_child != 0 {
-        return;
-    }
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetAncestor;
-    let relevant = match event {
-        // Moving or resizing: only the foreground window matters (full screen).
-        0x800B => GetForegroundWindow() == hwnd,
-        0x0003 | 0x0016 | 0x0017 => true,
-        // Destroyed or hidden: the window may already be gone, so ask whether
-        // it was on the panel.
-        0x8001 | 0x8003 => PANEL_WINDOWS.lock().is_ok_and(|w| w.contains(&(hwnd as isize))),
-        // Created, shown or renamed: top-level windows only.
-        _ => GetAncestor(hwnd, 2 /* GA_ROOT */) == hwnd,
-    };
-    if !relevant {
-        return;
-    }
-    WINDOWS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
-    if let Some(ctx) = EVENTS_CTX.get() {
-        // Bursts (a title that ticks, a window being dragged) collapse into
-        // a few redraws a second.
-        let delay = if matches!(event, 0x800B | 0x800C) { 250 } else { 60 };
-        ctx.request_repaint_after(std::time::Duration::from_millis(delay));
     }
 }
 
@@ -1346,61 +1112,6 @@ pub fn package_key_of_aumid(aumid: &str) -> Option<String> {
 }
 
 // ----------------------------------------------------------------- Aero glass
-
-/// This process's top-level windows (the panel, its pop-ups; not the desktop).
-pub fn own_windows() -> Vec<isize> {
-    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
-        let out = &mut *(lp as *mut (u32, Vec<isize>));
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, &mut pid);
-        if pid == out.0 {
-            let mut class = [0u16; 32];
-            let n = windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW(h, class.as_mut_ptr(), class.len() as i32);
-            if String::from_utf16_lossy(&class[..n.max(0) as usize]) != "DelfinDesktop" {
-                out.1.push(h as isize);
-            }
-        }
-        1
-    }
-    let mut st = (std::process::id(), Vec::new());
-    unsafe { EnumWindows(Some(each), &mut st as *mut _ as LPARAM) };
-    st.1
-}
-
-/// Blur what is behind a window (Aero glass), or stop doing so. The window's
-/// own see-through colours then show a blurred desktop and windows behind it.
-pub fn set_blur(h: isize, on: bool) {
-    // ACCENT_ENABLE_BLURBEHIND = 3, ACCENT_DISABLED = 0.
-    set_accent(h, if on { 3 } else { 0 }, 0);
-}
-
-fn set_accent(h: isize, state: u32, color: u32) {
-    #[repr(C)]
-    struct AccentPolicy {
-        state: u32,
-        flags: u32,
-        color: u32,
-        animation: u32,
-    }
-    #[repr(C)]
-    struct CompositionData {
-        attribute: u32,
-        data: *mut c_void,
-        size: usize,
-    }
-    type SetWca = unsafe extern "system" fn(HWND, *mut CompositionData) -> BOOL;
-    static FUNC: std::sync::OnceLock<Option<SetWca>> = std::sync::OnceLock::new();
-    let f = FUNC.get_or_init(|| unsafe {
-        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-        let user32 = GetModuleHandleW(wide("user32.dll").as_ptr());
-        GetProcAddress(user32, c"SetWindowCompositionAttribute".as_ptr() as *const u8).map(|p| std::mem::transmute::<_, SetWca>(p))
-    });
-    let Some(f) = f else { return };
-    // WCA_ACCENT_POLICY = 19.
-    let mut policy = AccentPolicy { state, flags: 0, color, animation: 0 };
-    let mut data = CompositionData { attribute: 19, data: &mut policy as *mut _ as *mut c_void, size: std::mem::size_of::<AccentPolicy>() };
-    unsafe { f(h as HWND, &mut data) };
-}
 
 #[cfg(test)]
 mod tests {

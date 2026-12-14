@@ -3,7 +3,6 @@
 
 #[cfg(windows)]
 mod archive;
-mod chrome;
 mod config;
 #[cfg(windows)]
 mod devmgr;
@@ -15,10 +14,10 @@ mod filetypes;
 mod fsops;
 mod i18n;
 mod fileicons;
+#[cfg(windows)]
 mod frost;
 #[cfg(windows)]
 mod glass;
-mod icons;
 #[cfg(windows)]
 mod props;
 mod platform;
@@ -79,7 +78,7 @@ fn start_path(args: &[String]) -> Option<PathBuf> {
     None
 }
 
-fn main() -> Result<(), eframe::Error> {
+fn main() -> Result<(), slint::PlatformError> {
     // Delete the exe an earlier update replaced (it was still running then).
     #[cfg(windows)]
     update::cleanup_old();
@@ -168,25 +167,14 @@ fn main() -> Result<(), eframe::Error> {
         }
     }
 
-    // New panel written in Slint (work in progress, runs next to Explorer's
-    // shell or on its own): `delfin.exe --shell-slint`.
+    // Desktop shell mode (panel + launcher + desktop), replaces explorer.exe.
+    // (`--shell-slint` is what it was called while the old one still existed.)
     #[cfg(windows)]
-    if has("--shell-slint") {
+    if has("--shell") || has("--shell-slint") {
         if let Err(e) = slint_shell::run() {
-            platform::message("Delfin", &e.to_string());
+            shell::shell_log(&format!("failed: {e}"));
         }
         return Ok(());
-    }
-
-    // Desktop shell mode (panel + launcher + desktop), replaces explorer.exe.
-    if has("--shell") {
-        #[cfg(windows)]
-        return shell::run();
-        #[cfg(not(windows))]
-        {
-            platform::message("Delfin", "Shell mode is only available on Windows.");
-            return Ok(());
-        }
     }
     if has("--install-shell") {
         match platform::install_shell() {

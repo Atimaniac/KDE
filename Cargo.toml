@@ -5,15 +5,13 @@ edition = "2021"
 description = "A KDE Dolphin-style file manager for Windows, written in Rust"
 
 [dependencies]
-eframe = "0.29"
 open = "5"
 trash = "5"
 dirs = "5"
 chrono = "0.4"
 
 [target.'cfg(windows)'.dependencies]
-# New UI (the shell is moving from egui to Slint). Software renderer: no GPU
-# context for a panel that mostly sits still.
+# The windows. Software renderer: no GPU context for a panel that mostly sits still.
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-systemfonts", "accessibility"] }
 winreg = "0.52"
 windows = { version = "0.62", features = [

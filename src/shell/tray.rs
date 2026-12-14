@@ -6,7 +6,6 @@
 //! the same way Explorer does, and send mouse clicks back to the program.
 
 use super::win::{icon_rgba, pid_of, wide};
-use eframe::egui;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -358,15 +357,9 @@ unsafe fn set_taskman_window(hwnd: HWND) {
     }
 }
 
-/// Create the hidden `Shell_TrayWnd` window on its own thread.
-pub fn start(ctx: egui::Context) -> Shared {
-    // Apps that animate their icon send many updates: draw a few times a second at most.
-    start_with(Box::new(move || ctx.request_repaint_after(Duration::from_millis(100))))
-}
-
-/// Same as `start`, for a UI that isn't egui: `wake` runs on the tray thread
-/// after every change.
-pub fn start_with(wake: Box<dyn Fn() + Send + Sync>) -> Shared {
+/// Create the hidden `Shell_TrayWnd` window on its own thread. `wake` runs
+/// there after every change.
+pub fn start(wake: Box<dyn Fn() + Send + Sync>) -> Shared {
     let shared: Shared = Arc::new(Mutex::new(TrayState::default()));
     let _ = STATE.set(shared.clone());
     let _ = WAKER.set(wake);
@@ -445,6 +438,16 @@ fn makelong(lo: i32, hi: i32) -> u32 {
 }
 
 /// Post one callback message to the program, in the format it asked for.
+/// Tell a program that its balloon was clicked, or that it went away.
+pub fn balloon_done(b: &Balloon, clicked: bool) {
+    if clicked {
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(super::win::pid_of(b.hwnd));
+        }
+    }
+    post(b.hwnd, b.uid, b.callback, b.version, if clicked { NIN_BALLOONUSERCLICK } else { NIN_BALLOONTIMEOUT }, (0, 0));
+}
+
 pub fn post(hwnd: isize, uid: u32, callback: u32, version: u32, m: u32, anchor: (i32, i32)) {
     if callback == 0 {
         return;

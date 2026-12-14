@@ -511,9 +511,7 @@ impl Settings {
     /// Volume, brightness and Wi-Fi, started on first use.
     fn qp(&mut self) -> &mut Quick {
         self.quick.get_or_insert_with(|| {
-            // (They repaint an egui context on a change; here a timer looks.)
-            let nobody = eframe::egui::Context::default();
-            Quick { wifi: quick::Wifi::start(nobody.clone()), bright: quick::Brightness::start(nobody), vol: quick::Volume::open() }
+            Quick { wifi: quick::Wifi::start(), bright: quick::Brightness::start(), vol: quick::Volume::open() }
         })
     }
 
@@ -2064,11 +2062,10 @@ impl Settings {
         };
         let free = !matches!(state, State::Checking | State::Downloading);
         b.button(ico::UPDATE, tr("Delfin updates"), &msg, label, free, main, |s| {
-            let nobody = eframe::egui::Context::default();
             match s.updater.get() {
-                State::Available(r) => s.updater.install(r, &nobody),
+                State::Available(r) => s.updater.install(r),
                 State::Installed => restart_shell(),
-                _ => s.updater.check(&nobody),
+                _ => s.updater.check(),
             }
         });
         if let State::Available(r) = &state {

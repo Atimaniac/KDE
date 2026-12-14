@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::extras::{self, POWER};
+use super::start::Chosen;
 use super::{AppItem, Launcher, LauncherText};
 
 /// Launcher size in logical pixels.
@@ -59,9 +60,6 @@ pub struct Menu {
 
 impl Menu {
     pub fn new() -> Self {
-        // The scanners repaint an egui context when done; here we poll instead,
-        // so a context that nothing draws is enough.
-        let nobody = eframe::egui::Context::default();
         let apps = startmenu::scan();
         let paths = apps
             .iter()
@@ -71,8 +69,8 @@ impl Menu {
             })
             .collect();
         let m = Menu {
-            descriptions: Some(startmenu::describe(paths, nobody.clone())),
-            store: Some(startmenu::scan_store_apps(nobody)),
+            descriptions: Some(startmenu::describe(paths)),
+            store: Some(startmenu::scan_store_apps()),
             apps,
             shown: Vec::new(),
             category: 0,
@@ -339,6 +337,23 @@ pub fn setup_launcher(menu: Rc<RefCell<Menu>>) -> Result<Launcher, slint::Platfo
         startmenu::push_recent(&mut m.recent, &app.name);
         close_launcher(&l, &mut m);
         launch(&app.target);
+    });
+
+    let weak = l.as_weak();
+    let m = menu.clone();
+    l.on_app_menu(move |i| {
+        // The menu waits for a choice: nothing may stay borrowed.
+        let (weak, m) = (weak.clone(), m.clone());
+        slint::Timer::single_shot(Duration::from_millis(10), move || {
+            let Some(l) = weak.upgrade() else { return };
+            let found = m.try_borrow().ok().and_then(|m| Some((m.apps[*m.shown.get(i.max(0) as usize)?].clone(), m.hwnd)));
+            let Some((app, owner)) = found else { return };
+            match super::start::app_menu(owner, &app.name, &app.target) {
+                Chosen::Open => l.invoke_app_activated(i),
+                Chosen::Elsewhere => close_launcher(&l, &mut m.borrow_mut()),
+                _ => {}
+            }
+        });
     });
 
     let weak = l.as_weak();

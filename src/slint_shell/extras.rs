@@ -96,7 +96,22 @@ enum Over {
     Text(String),
 }
 
+/// How much of a track was played, 0 to 1.
+fn played(t: &media::Track) -> f32 {
+    if t.duration > 0.0 { (t.position_now() / t.duration) as f32 } else { 0.0 }
+}
+
+/// The windows a program can be found by.
+fn candidates(s: &State) -> Vec<source::Candidate> {
+    win::task_windows(s.own_pid)
+        .into_iter()
+        .map(|w| source::Candidate { exe: s.win_exe.get(&w.hwnd).cloned().unwrap_or_default(), hwnd: w.hwnd, title: w.title })
+        .collect()
+}
+
 pub struct Extras {
+    /// The cover shown on the panel.
+    panel_art: Option<u64>,
     quick: QuickSettings,
     quick_fly: Fly,
     /// The height it was last given.
@@ -162,8 +177,6 @@ fn strings(v: &[&'static str]) -> ModelRc<SharedString> {
 }
 
 pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<Rc<RefCell<Extras>>, slint::PlatformError> {
-    // (These repaint an egui context on a change; here a timer looks.)
-    let nobody = eframe::egui::Context::default();
     let quick_ui = QuickSettings::new()?;
     let centre = NotificationCentre::new()?;
     let (toast, osd, tip, preview) = (ToastPopup::new()?, VolumeDisplay::new()?, Tooltip::new()?, Preview::new()?);
@@ -189,17 +202,18 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
         quick: quick_ui,
         quick_fly: Fly::new("Delfin Quick Settings (Slint)"),
         quick_h: Default::default(),
-        bright: quick::Brightness::start(nobody.clone()),
+        panel_art: None,
+        bright: quick::Brightness::start(),
         editing: false,
         hidden_tiles: PanelCfg::load().hidden_tiles,
         tiles,
         armed: None,
-        media: media::Media::start(nobody.clone()),
+        media: media::Media::start(),
         art: None,
         centre,
         centre_fly: Fly::new("Delfin Notifications (Slint)"),
         cards,
-        notifier: notify::Notifier::start(nobody),
+        notifier: notify::Notifier::start(),
         dnd: false,
         logos: HashMap::new(),
         toast_ghost: Ghost::new("Delfin Toast (Slint)", toast.window(), || toast.show()),
@@ -233,6 +247,7 @@ fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Fl
             let (weak, st) = (Rc::downgrade(x), state.clone());
             e.$ui.$name(move |$($arg),*| {
                 let Some(x) = weak.upgrade() else { return };
+                #[allow(unused_mut)]
                 let (Ok(mut $x), Ok(mut $s)) = (x.try_borrow_mut(), st.try_borrow_mut()) else { return };
                 let _ = &mut $s;
                 $body;
@@ -261,11 +276,15 @@ fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Fl
         super::show_status(&s);
         x.refresh_quick(&s)
     });
-    on!(quick.on_media, |x, s, what| x.media.send(match what {
-        -1 => media::Cmd::Prev,
-        1 => media::Cmd::Next,
-        _ => media::Cmd::TogglePlay,
-    }));
+    on!(quick.on_media, |x, s, what| {
+        if what == 4 {
+            x.close_quick();
+        }
+        x.media_do(&s, what)
+    });
+    on!(quick.on_seek, |x, s, at| if let Some(t) = x.media.current() {
+        x.media.send(media::Cmd::Seek(t.duration * at as f64 / 1000.0));
+    });
     on!(quick.on_edit, |x, s| {
         x.editing = !x.editing;
         x.refresh_quick(&s);
@@ -334,6 +353,9 @@ fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Fl
         x.open_notification(&s, &t, None);
     });
     on!(toast.on_dismissed, |x, s| if let Some((t, _)) = x.toast_now.take() {
+        if let Some(b) = &t.balloon {
+            tray::balloon_done(b, false);
+        }
         if t.id != 0 {
             x.notifier.remove(t.id);
         }
@@ -499,12 +521,96 @@ impl Extras {
             ui.set_track(t.title.as_str().into());
             ui.set_artist(if t.artist.is_empty() { t.app.as_str() } else { t.artist.as_str() }.into());
             ui.set_playing(t.playing);
-            ui.set_played(if t.duration > 0.0 { (t.position_now() / t.duration) as f32 } else { 0.0 });
+            ui.set_played(played(&t));
+            let known = t.duration > 0.0;
+            ui.set_time(if known { media::fmt_time(t.position_now()) } else { String::new() }.into());
+            ui.set_time_left(if known { format!("-{}", media::fmt_time(t.duration - t.position_now())) } else { String::new() }.into());
+            ui.set_can_seek(known && t.can_seek);
+            ui.set_can_shuffle(t.can_shuffle);
+            ui.set_shuffle(t.shuffle);
+            ui.set_can_repeat(t.can_repeat);
+            ui.set_repeat(match t.repeat {
+                media::Repeat::Off => 0,
+                media::Repeat::List => 1,
+                media::Repeat::Track => 2,
+            });
             if self.art.as_ref().is_none_or(|a| a.0 != t.art_gen) {
                 self.art = t.art.as_ref().and_then(|a| image_from_rgba(a.0, a.1, &a.2)).map(|i| (t.art_gen, i));
                 ui.set_art(self.art.as_ref().map(|a| a.1.clone()).unwrap_or_default());
             }
             ui.set_has_art(self.art.is_some());
+        }
+    }
+
+    // ------------------------------------------------------------- what is playing
+
+    /// The player on the panel.
+    fn show_media(&mut self, s: &State) {
+        let Some(ui) = s.panels.first().map(|p| &p.ui) else { return };
+        let Some(t) = self.media.current().filter(|t| !t.title.is_empty()) else {
+            if ui.get_media() {
+                ui.set_media(false);
+            }
+            return;
+        };
+        ui.set_media_title(t.title.as_str().into());
+        ui.set_media_artist(if t.artist.is_empty() { t.app.as_str() } else { t.artist.as_str() }.into());
+        ui.set_media_playing(t.playing);
+        // In steps of half a percent: each change draws.
+        let part = (played(&t) * 200.0).round() / 200.0;
+        ui.set_media_played(part);
+        ui.set_media_time(if t.duration > 0.0 { format!("-{}", media::fmt_time(t.duration - t.position_now())) } else { String::new() }.into());
+        ui.set_media_tip(trf("Go to {}\nRight-click: player controls", &[&if t.app.is_empty() { tr("the player") } else { t.app.as_str() }]).into());
+        if self.panel_art != Some(t.art_gen) {
+            self.panel_art = Some(t.art_gen);
+            let art = t.art.as_ref().and_then(|a| image_from_rgba(a.0, a.1, &a.2));
+            ui.set_media_has_art(art.is_some());
+            ui.set_media_art(art.unwrap_or_default());
+        }
+        ui.set_media(true);
+    }
+
+    /// The buttons of the player (here and on the panel).
+    pub fn media_do(&mut self, s: &State, what: i32) {
+        let now = self.media.current();
+        self.media.send(match what {
+            -1 => media::Cmd::Prev,
+            1 => media::Cmd::Next,
+            2 => media::Cmd::Shuffle(!now.is_some_and(|t| t.shuffle)),
+            3 => media::Cmd::Repeat(match now.map(|t| t.repeat).unwrap_or_default() {
+                media::Repeat::Off => media::Repeat::List,
+                media::Repeat::List => media::Repeat::Track,
+                media::Repeat::Track => media::Repeat::Off,
+            }),
+            4 => return self.go_to_player(s),
+            _ => media::Cmd::TogglePlay,
+        });
+    }
+
+    /// Bring up the window that plays, and in a browser the tab that plays.
+    fn go_to_player(&mut self, s: &State) {
+        let Some(track) = self.media.current() else { return };
+        let wins = source::player_windows(&track.source, &track.title, candidates(s));
+        let Some(first) = wins.first() else {
+            // A Store app playing in the background: start (show) it.
+            if track.source.contains('!') {
+                win::activate_packaged(&track.source);
+            }
+            return;
+        };
+        // The window right away (the click gives the panel the right to).
+        win::switch_to(first.hwnd);
+        let title = track.title.to_lowercase();
+        let showing = !title.is_empty() && first.title.to_lowercase().contains(&title);
+        let browsers: Vec<isize> = wins.iter().filter(|w| source::is_browser(&source::stem(&w.exe))).map(|w| w.hwnd).collect();
+        if !browsers.is_empty() && !showing {
+            // The tab on another thread: the browser can take a moment to answer.
+            let shown = first.hwnd;
+            std::thread::spawn(move || {
+                if let Some(h) = source::select_tab(&browsers, &track.title, &track.artist).filter(|&h| h != shown) {
+                    win::switch_to(h);
+                }
+            });
         }
     }
 
@@ -579,6 +685,9 @@ impl Extras {
             self.notifier.remove(t.id);
         }
         self.show_bell(s);
+        if let Some(b) = &t.balloon {
+            return tray::balloon_done(b, true);
+        }
         if let Some(a) = button.and_then(|i| t.details.actions.get(i)) {
             if toast_activate::activate(&t.aumid, &a.args, a.kind) {
                 return;
@@ -588,11 +697,7 @@ impl Extras {
             return;
         }
         // Its app to the front, then.
-        let candidates = win::task_windows(s.own_pid)
-            .into_iter()
-            .map(|w| source::Candidate { exe: s.win_exe.get(&w.hwnd).cloned().unwrap_or_default(), hwnd: w.hwnd, title: w.title })
-            .collect();
-        if let Some(w) = source::player_windows(&t.aumid, "", candidates).first() {
+        if let Some(w) = source::player_windows(&t.aumid, "", candidates(s)).first() {
             win::switch_to(w.hwnd);
         } else if t.aumid.contains('!') {
             win::activate_packaged(&t.aumid);
@@ -610,7 +715,7 @@ impl Extras {
             let exe = win::window_exe(b.hwnd);
             let app = exe.as_ref().and_then(|e| crate::taskmgr::sys::file_description(e)).or_else(|| exe.and_then(|e| Some(e.file_stem()?.to_string_lossy().into_owned()))).unwrap_or_default();
             if !self.dnd {
-                self.queue.push_back(notify::Toast { app, title: b.title, body: b.text, time: chrono::Utc::now().timestamp(), ..Default::default() });
+                self.queue.push_back(notify::Toast { app, title: b.title.clone(), body: b.text.clone(), time: chrono::Utc::now().timestamp(), balloon: Some(b), ..Default::default() });
             }
         }
         self.show_bell(s);
@@ -623,7 +728,9 @@ impl Extras {
             self.queue.extend(fresh);
         }
         if self.toast_now.as_ref().is_some_and(|(_, since)| since.elapsed() > TOAST_TIME) {
-            self.toast_now = None;
+            if let Some((notify::Toast { balloon: Some(b), .. }, _)) = self.toast_now.take() {
+                tray::balloon_done(&b, false);
+            }
         }
         if self.toast_now.is_none() {
             match (self.queue.pop_front(), Anchor::of(s, 0)) {
@@ -817,6 +924,7 @@ impl Extras {
     pub fn slow_tick(&mut self, s: &State) {
         self.tick_usb(s);
         self.show_bell(s);
+        self.show_media(s);
         if self.quick_fly.open {
             self.refresh_quick(s);
         }
