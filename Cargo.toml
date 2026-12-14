@@ -12,6 +12,9 @@ dirs = "5"
 chrono = "0.4"
 
 [target.'cfg(windows)'.dependencies]
+# New UI (the shell is moving from egui to Slint). Software renderer: no GPU
+# context for a panel that mostly sits still.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-systemfonts", "accessibility"] }
 winreg = "0.52"
 windows = { version = "0.62", features = ["Media_Control", "Storage_Streams", "Foundation", "Foundation_Collections", "Devices_Radios", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "UI_Notifications", "UI_Notifications_Management", "ApplicationModel"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp"] }
@@ -59,3 +62,4 @@ strip = true
 
 [build-dependencies]
 winresource = "0.1"
+slint-build = "1.19"

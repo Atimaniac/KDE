@@ -1,0 +1,464 @@
+// Delfin panel (KDE Plasma style, Breeze Dark), Slint version.
+// The Rust side (src/slint_shell.rs) fills the models and handles the callbacks.
+
+import { ListView } from "std-widgets.slint";
+
+export struct TaskItem {
+    id: int,            // window handle, or -(pin index + 1) for a pin without windows
+    title: string,
+    icon: image,
+    has-icon: bool,
+    letter: string,     // shown when there is no icon
+    active: bool,       // the window in front
+    running: bool,      // has at least one window
+    count: int,         // windows grouped under a pin
+}
+
+export struct TrayItem {
+    id: int,
+    tip: string,
+    icon: image,
+}
+
+export global Breeze {
+    out property <color> bg: #232629f2;
+    out property <color> text: #fcfcfc;
+    out property <color> dim: #a1a9b1;
+    out property <color> accent: #3daee9;
+    out property <color> hover: #3daee926;
+    out property <color> pressed: #3daee94d;
+    out property <color> line: #ffffff14;
+}
+
+component PanelButton inherits Rectangle {
+    in property <bool> highlighted;
+    in property <string> tooltip;
+    callback left();
+    callback middle();
+    callback right();
+    callback double();
+    out property <bool> hovered: ta.has-hover;
+
+    border-radius: 4px;
+    background: ta.pressed ? Breeze.pressed : (ta.has-hover || root.highlighted) ? Breeze.hover : transparent;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.tooltip;
+
+    ta := TouchArea {
+        clicked => { root.left(); }
+        double-clicked => { root.double(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                root.middle();
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                root.right();
+            }
+        }
+    }
+    @children
+}
+
+export component Panel inherits Window {
+    title: "Delfin Panel (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Breeze.bg;
+    default-font-size: 10pt;
+
+    in property <[TaskItem]> tasks;
+    in property <[TrayItem]> tray;
+    in property <string> clock-time;
+    in property <string> clock-date;
+    in property <string> kbd;
+    in property <string> kbd-name;
+
+    callback launcher();
+    callback task-left(int);
+    callback task-middle(int);
+    callback task-right(int);
+    callback tray-click(int, int);   // id, kind: 0 left, 1 right, 2 double, 3 middle
+    callback kbd-left();
+    callback clock-left();
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Breeze.line;
+    }
+
+    HorizontalLayout {
+        padding: 3px;
+        padding-left: 4px;
+        padding-right: 6px;
+        spacing: 2px;
+
+        // Application launcher.
+        PanelButton {
+            width: self.height;
+            tooltip: "Application Launcher";
+            left => { root.launcher(); }
+            Path {
+                width: 60%;
+                height: 60%;
+                stroke: Breeze.accent;
+                stroke-width: 2px;
+                fill: transparent;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M12 2 L21 7 L21 17 L12 22 L3 17 L3 7 Z M12 7 L16.5 9.5 L16.5 14.5 L12 17 L7.5 14.5 L7.5 9.5 Z";
+            }
+        }
+
+        Rectangle { width: 6px; }
+
+        // Pinned apps and open windows.
+        for t in root.tasks: PanelButton {
+            width: 44px;
+            highlighted: t.active;
+            tooltip: t.title;
+            left => { root.task-left(t.id); }
+            middle => { root.task-middle(t.id); }
+            right => { root.task-right(t.id); }
+
+            if t.has-icon: Image {
+                width: 24px;
+                height: 24px;
+                source: t.icon;
+                image-rendering: smooth;
+                opacity: t.running ? 1.0 : 0.85;
+            }
+            if !t.has-icon: Text {
+                text: t.letter;
+                color: Breeze.text;
+                font-size: 14pt;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            // Running indicator: a line at the bottom, longer for the window in front.
+            if t.running: Rectangle {
+                y: parent.height - 3px;
+                height: 2px;
+                width: t.active ? parent.width - 8px : 12px;
+                x: (parent.width - self.width) / 2;
+                border-radius: 1px;
+                background: t.active ? Breeze.accent : Breeze.dim;
+                animate width { duration: 150ms; easing: ease-out; }
+            }
+            if t.count > 1: Rectangle {
+                x: parent.width - 14px;
+                y: 3px;
+                width: 11px;
+                height: 11px;
+                border-radius: 5.5px;
+                background: Breeze.accent;
+                Text {
+                    text: t.count;
+                    font-size: 7pt;
+                    color: #000000;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Fills the middle.
+        Rectangle { horizontal-stretch: 1; }
+
+        // Notification area.
+        for i in root.tray: PanelButton {
+            width: 26px;
+            tooltip: i.tip;
+            left => { root.tray-click(i.id, 0); }
+            right => { root.tray-click(i.id, 1); }
+            double => { root.tray-click(i.id, 2); }
+            middle => { root.tray-click(i.id, 3); }
+            Image {
+                width: 16px;
+                height: 16px;
+                source: i.icon;
+                image-rendering: smooth;
+            }
+        }
+
+        // Keyboard layout.
+        if root.kbd != "": PanelButton {
+            width: 34px;
+            tooltip: root.kbd-name;
+            left => { root.kbd-left(); }
+            Text {
+                text: root.kbd;
+                color: Breeze.text;
+                font-size: 9pt;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Clock.
+        PanelButton {
+            width: 76px;
+            tooltip: root.clock-date;
+            left => { root.clock-left(); }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: root.clock-time;
+                    color: Breeze.text;
+                    font-size: 10.5pt;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.clock-date;
+                    color: Breeze.dim;
+                    font-size: 8pt;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ launcher
+
+export struct AppItem {
+    name: string,
+    desc: string,
+    icon: image,
+    has-icon: bool,
+    letter: string,
+}
+
+export struct LauncherText {
+    search-hint: string,
+    nothing: string,
+    run-hint: string,
+}
+
+component SideButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> armed;
+    in property <color> armed-color: #da4453;
+    callback clicked();
+    height: 30px;
+    border-radius: 4px;
+    background: root.armed ? root.armed-color.with-alpha(0.35)
+        : root.selected ? Breeze.pressed
+        : ta.has-hover ? Breeze.hover : transparent;
+    animate background { duration: 100ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Text {
+        x: 10px;
+        width: parent.width - 14px;
+        text: root.text;
+        color: Breeze.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component Launcher inherits Window {
+    title: "Delfin Launcher (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Breeze.bg;
+    default-font-size: 10pt;
+    preferred-width: 720px;
+    preferred-height: 520px;
+
+    in property <[AppItem]> apps;
+    in property <[string]> categories;
+    in property <int> category;
+    in property <[string]> places;
+    in property <[string]> power;
+    in property <int> power-armed: -1;
+    in property <LauncherText> texts;
+    in-out property <int> selected: 0;
+    in-out property <string> query;
+
+    callback query-edited(string);
+    callback category-picked(int);
+    callback app-activated(int);
+    callback run-typed(string);
+    callback place-activated(int);
+    callback power-activated(int);
+    callback close-requested();
+
+    public function focus-search() {
+        search.focus();
+        search.select-all();
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Breeze.line;
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                root.selected = Math.min(root.selected + 1, root.apps.length - 1);
+                list.content-y = Math.min(0px, Math.max(list.content-y, -(root.selected * 46px) + list.visible-height - 46px));
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.selected = Math.max(root.selected - 1, 0);
+                list.content-y = Math.max(list.content-y, -(root.selected * 46px));
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            // Search box.
+            Rectangle {
+                height: 36px;
+                border-radius: 4px;
+                background: #ffffff0f;
+                border-width: 1px;
+                border-color: search.has-focus ? Breeze.accent : Breeze.line;
+                search := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    color: Breeze.text;
+                    selection-background-color: Breeze.accent.with-alpha(0.5);
+                    text <=> root.query;
+                    edited => {
+                        root.selected = 0;
+                        list.content-y = 0;
+                        root.query-edited(self.text);
+                    }
+                    accepted => {
+                        if root.apps.length > 0 {
+                            root.app-activated(root.selected);
+                        } else {
+                            root.run-typed(self.text);
+                        }
+                    }
+                }
+                if root.query == "": Text {
+                    x: 12px;
+                    text: root.texts.search-hint;
+                    color: Breeze.dim;
+                    vertical-alignment: center;
+                    height: parent.height;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                // Categories.
+                VerticalLayout {
+                    width: 160px;
+                    spacing: 2px;
+                    alignment: start;
+                    for c[i] in root.categories: SideButton {
+                        text: c;
+                        selected: root.query == "" && root.category == i;
+                        clicked => {
+                            root.query = "";
+                            root.selected = 0;
+                            list.content-y = 0;
+                            root.category-picked(i);
+                        }
+                    }
+                }
+
+                // Apps.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    list := ListView {
+                        for a[i] in root.apps: Rectangle {
+                            height: 46px;
+                            border-radius: 4px;
+                            background: i == root.selected ? Breeze.pressed : row.has-hover ? Breeze.hover : transparent;
+                            row := TouchArea {
+                                clicked => { root.app-activated(i); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 32px;
+                                    if a.has-icon: Image {
+                                        width: 32px;
+                                        height: 32px;
+                                        source: a.icon;
+                                        image-rendering: smooth;
+                                    }
+                                    if !a.has-icon: Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 6px;
+                                        background: Breeze.accent.with-alpha(0.25);
+                                        Text {
+                                            text: a.letter;
+                                            color: Breeze.text;
+                                            font-weight: 600;
+                                            font-size: 13pt;
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: a.name;
+                                        color: Breeze.text;
+                                        overflow: elide;
+                                    }
+                                    if a.desc != "": Text {
+                                        text: a.desc;
+                                        color: Breeze.dim;
+                                        font-size: 8.5pt;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.apps.length == 0: Text {
+                        text: root.query == "" ? root.texts.nothing : root.texts.run-hint;
+                        color: Breeze.dim;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        width: parent.width - 40px;
+                    }
+                }
+
+                // Places and power.
+                VerticalLayout {
+                    width: 170px;
+                    spacing: 2px;
+                    for p[i] in root.places: SideButton {
+                        text: p;
+                        clicked => { root.place-activated(i); }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Rectangle { height: 1px; background: Breeze.line; }
+                    for p[i] in root.power: SideButton {
+                        text: p;
+                        armed: root.power-armed == i;
+                        clicked => { root.power-activated(i); }
+                    }
+                }
+            }
+        }
+    }
+}

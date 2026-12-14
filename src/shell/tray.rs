@@ -110,7 +110,8 @@ pub struct TrayState {
 pub type Shared = Arc<Mutex<TrayState>>;
 
 static STATE: OnceLock<Shared> = OnceLock::new();
-static CTX: OnceLock<egui::Context> = OnceLock::new();
+/// Called (from the tray thread) whenever the icons change.
+static WAKER: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 fn wstr(buf: &[u16]) -> String {
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -235,9 +236,8 @@ unsafe fn handle_notify(cds: &CopyData) -> bool {
         }
     }
     drop(guard);
-    if let Some(c) = CTX.get() {
-        // Apps that animate their icon send many updates: draw a few times a second at most.
-        c.request_repaint_after(std::time::Duration::from_millis(100));
+    if let Some(wake) = WAKER.get() {
+        wake();
     }
     ok
 }
@@ -360,9 +360,16 @@ unsafe fn set_taskman_window(hwnd: HWND) {
 
 /// Create the hidden `Shell_TrayWnd` window on its own thread.
 pub fn start(ctx: egui::Context) -> Shared {
+    // Apps that animate their icon send many updates: draw a few times a second at most.
+    start_with(Box::new(move || ctx.request_repaint_after(Duration::from_millis(100))))
+}
+
+/// Same as `start`, for a UI that isn't egui: `wake` runs on the tray thread
+/// after every change.
+pub fn start_with(wake: Box<dyn Fn() + Send + Sync>) -> Shared {
     let shared: Shared = Arc::new(Mutex::new(TrayState::default()));
     let _ = STATE.set(shared.clone());
-    let _ = CTX.set(ctx);
+    let _ = WAKER.set(wake);
 
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || unsafe {

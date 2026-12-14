@@ -57,6 +57,23 @@ pub fn current() -> Option<Layout> {
     (h != 0).then(|| describe(h))
 }
 
+/// One check of the window in front (for a UI that polls instead of `watch`).
+pub fn poll() -> Option<Layout> {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut pid = 0;
+        let tid = GetWindowThreadProcessId(fg, &mut pid);
+        if !fg.is_null() && pid != std::process::id() {
+            TARGET.store(fg as isize, Ordering::Relaxed);
+            let hkl = GetKeyboardLayout(tid) as isize;
+            if hkl != 0 {
+                CURRENT.store(hkl, Ordering::Relaxed);
+            }
+        }
+    }
+    current()
+}
+
 /// Watch the window in front and its layout (two checks a second, no
 /// drawing unless it changed).
 pub fn watch(ctx: eframe::egui::Context) {

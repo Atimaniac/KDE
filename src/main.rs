@@ -31,6 +31,8 @@ mod setup;
 mod settings;
 #[cfg(windows)]
 mod shell;
+#[cfg(windows)]
+mod slint_shell;
 mod theme;
 #[cfg(windows)]
 mod taskmgr;
@@ -100,6 +102,16 @@ fn main() -> Result<(), eframe::Error> {
         if has("--setup") || (setup::started_as_setup() && !has("--shell")) {
             return setup::run_install();
         }
+    }
+
+    // New panel written in Slint (work in progress, runs next to Explorer's
+    // shell or on its own): `delfin.exe --shell-slint`.
+    #[cfg(windows)]
+    if has("--shell-slint") {
+        if let Err(e) = slint_shell::run() {
+            platform::message("Delfin", &e.to_string());
+        }
+        return Ok(());
     }
 
     // Desktop shell mode (panel + launcher + desktop), replaces explorer.exe.
