@@ -18,7 +18,7 @@ export component Button inherits Rectangle {
     background: !root.enabled ? transparent
         : root.primary || root.danger ? (ta.pressed ? root.fill.darker(0.15) : ta.has-hover ? root.fill.brighter(0.12) : root.fill)
         : ta.pressed ? Theme.pressed
-        : ta.has-hover ? Theme.hover : #ffffff0a;
+        : ta.has-hover ? Theme.hover : Theme.faint;
     opacity: root.enabled ? 1.0 : 0.5;
     animate background { duration: 100ms; }
     accessible-role: button;
@@ -373,7 +373,6 @@ export component TitleBar inherits Rectangle {
         : root.can-maximise && area.mouse-x < root.max-x + 11.5px ? 2
         : -1;
     height: 32px;
-    background: Theme.window;
 
     Rectangle {
         x: 19px - self.width / 2;

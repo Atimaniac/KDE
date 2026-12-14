@@ -1,16 +1,62 @@
-// The colours of everything Delfin draws with Slint: KDE's Arc Dark colour scheme.
+// The colours of everything Delfin draws with Slint: KDE's Arc Dark colour
+// scheme (or its light counterpart), or frosted glass when that is on.
+
+import { Palette } from "std-widgets.slint";
+
 export global Theme {
-    out property <color> bg: #2f343ff7;         // panel
-    out property <color> surface: #353945f7;    // launcher, menus, calendar
-    out property <color> window: #353945;       // ordinary windows (not see-through)
-    out property <color> field: #404552;        // search box, lists
-    out property <color> text: #d3dae3;
+    // From the settings (see src/glass.rs).
+    in-out property <bool> dark: true;
+    in-out property <bool> glass;               // the blurred wallpaper shows through
+    in-out property <float> strength: 0.45;     // how much colour covers it: 0..1
+    in-out property <image> picture;            // the blurred wallpaper…
+    in-out property <length> screen-x;          // …and where the screen is, seen from the window
+    in-out property <length> screen-y;
+    in-out property <length> screen-width;
+    in-out property <length> screen-height;
+
+    // The colour over the glass.
+    out property <color> veil: root.dark ? #14141c.with-alpha(0.38 + 0.50 * root.strength) : #f4f4fa.with-alpha(0.50 + 0.42 * root.strength);
+
+    out property <color> bg: root.dark ? #2f343ff7 : #e7e8ebf7;         // panel
+    out property <color> surface: root.dark ? #353945f7 : #f5f6f7f7;    // launcher, menus, calendar
+    out property <color> window: root.dark ? #353945 : #f5f6f7;         // ordinary windows, boxes and lists that drop down (never see-through)
+    out property <color> tile: root.glass ? (root.dark ? #ffffff12 : #ffffff6b) : root.window;      // a card on a `field`
+    out property <color> field: root.glass ? (root.dark ? #0000003d : #ffffff70) : root.dark ? #404552 : #ffffff;       // search box, lists
+    out property <color> text: root.dark ? #d3dae3 : #2b303b;
     out property <color> bright: #ffffff;       // text on the accent
-    out property <color> dim: #8b93a1;
+    out property <color> on-selected: root.dark ? #ffffff : #10151f;    // text on `selected`
+    out property <color> dim: root.dark ? (root.glass ? #a9b0bd : #8b93a1) : #626b79;
     out property <color> accent: #5294e2;
     out property <color> selected: #5294e2b3;   // the selected row of a list
-    out property <color> hover: #ffffff14;
+    out property <color> hover: root.dark ? #ffffff14 : #00000012;
+    out property <color> faint: root.dark ? #ffffff0a : #0000000a;      // buttons, every other row
     out property <color> pressed: #5294e259;
-    out property <color> line: #ffffff17;
-    out property <color> danger: #f08a94;       // errors, things that delete
+    out property <color> line: root.dark ? #ffffff17 : #00000021;
+    out property <color> danger: root.dark ? #f08a94 : #c8303f;         // errors, things that delete
+
+    public function use(dark: bool) {
+        root.dark = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+}
+
+// The first thing in every window: the glass, or nothing.
+export component Backdrop inherits Rectangle {
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    if Theme.glass: Rectangle {
+        clip: true;
+        Image {
+            x: Theme.screen-x;
+            y: Theme.screen-y;
+            width: Theme.screen-width;
+            height: Theme.screen-height;
+            source: Theme.picture;
+            image-fit: fill;
+            image-rendering: smooth;
+        }
+        Rectangle { background: Theme.veil; }
+    }
 }

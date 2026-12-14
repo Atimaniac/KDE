@@ -60,6 +60,7 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
     });
 
     crate::ui::centre(ui.window(), 420.0, 190.0);
+    crate::glass::dress(&ui);
     ui.show()?;
     crate::ui::own_title_bar(&ui, title);
     ui.invoke_select_name(stem as i32);

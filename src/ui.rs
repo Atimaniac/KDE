@@ -125,6 +125,11 @@ unsafe extern "system" fn bar_proc(
     use windows_sys::Win32::UI::Shell::DefSubclassProc;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     match msg {
+        WM_WINDOWPOSCHANGED => {
+            let r = DefSubclassProc(h, msg, wp, lp);
+            crate::glass::window_moved();
+            r
+        }
         WM_NCCALCSIZE if wp != 0 => {
             let p = &mut *(lp as *mut NCCALCSIZE_PARAMS);
             let top = p.rgrc[0].top;

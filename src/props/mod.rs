@@ -469,6 +469,7 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
 
     ui.window().set_size(slint::LogicalSize::new(500.0, 620.0));
     crate::ui::centre(ui.window(), 500.0, 620.0);
+    crate::glass::dress(&ui);
     ui.show()?;
     crate::ui::own_title_bar(&ui, &title);
     slint::run_event_loop()

@@ -1,8 +1,7 @@
 // `delfin.exe --taskmgr`: processes, performance, start-up apps, details,
 // services.
 
-import { Palette } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { Backdrop, Theme } from "theme.slint";
 import { Button, CheckBox, TextField, TitleBar } from "widgets.slint";
 import { Table, TableCol, TableRow } from "table.slint";
 import { Info } from "props.slint";
@@ -96,7 +95,7 @@ component SideItem inherits Rectangle {
     Text {
         x: 12px;
         text: root.text;
-        color: root.selected ? Theme.bright : Theme.text;
+        color: root.selected ? Theme.on-selected : Theme.text;
         font-size: 10.5pt;
         vertical-alignment: center;
     }
@@ -227,7 +226,7 @@ export component TaskManager inherits Window {
         keys.focus();
     }
 
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    Backdrop { }
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -347,7 +346,7 @@ export component TaskManager inherits Window {
                                 border-radius: 6px;
                                 border-width: 1px;
                                 border-color: Theme.line;
-                                background: card.has-hover ? Theme.hover : Theme.window;
+                                background: card.has-hover ? Theme.hover : Theme.tile;
                                 clip: true;
                                 card := TouchArea { clicked => { root.card-clicked(i); } }
                                 Graph {
@@ -446,7 +445,7 @@ export component TaskManager inherits Window {
                                         border-radius: 6px;
                                         border-width: 1px;
                                         border-color: Theme.line;
-                                        background: t.selected ? Theme.selected : tile.has-hover ? Theme.hover : Theme.window;
+                                        background: t.selected ? Theme.selected : tile.has-hover ? Theme.hover : Theme.tile;
                                         clip: true;
                                         tile := TouchArea { clicked => { root.tile-clicked(i); } }
                                         Rectangle {
@@ -462,7 +461,7 @@ export component TaskManager inherits Window {
                                             y: 13px;
                                             width: parent.width - 90px;
                                             text: t.title;
-                                            color: t.selected ? Theme.bright : Theme.text;
+                                            color: t.selected ? Theme.on-selected : Theme.text;
                                             overflow: elide;
                                         }
                                         Text {
@@ -546,7 +545,7 @@ export component TaskManager inherits Window {
                                     for c in root.cores: Rectangle {
                                         horizontal-stretch: 1;
                                         border-radius: 2px;
-                                        background: Theme.window;
+                                        background: Theme.tile;
                                         clip: true;
                                         Rectangle {
                                             y: parent.height * (1 - Math.clamp(c, 0, 1));

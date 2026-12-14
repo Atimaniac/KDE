@@ -30,7 +30,7 @@ mod imp {
 
     /// What the picture was made from; another wallpaper or fit makes a new one.
     #[derive(Clone, PartialEq, Default)]
-    struct Source {
+    pub struct Source {
         path: String,
         changed: Option<SystemTime>,
         style: String,
@@ -102,7 +102,7 @@ mod imp {
         with(|s| s.strength)
     }
 
-    fn config_time() -> Option<SystemTime> {
+    pub fn config_time() -> Option<SystemTime> {
         let f = dirs::config_dir()?.join("delfin").join("config.ini");
         std::fs::metadata(f).and_then(|m| m.modified()).ok()
     }
@@ -205,7 +205,7 @@ mod imp {
         winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(sub).ok()?.get_value(name).ok()
     }
 
-    fn source() -> Source {
+    pub fn source() -> Source {
         use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
         let mut buf = [0u16; 1024];
         unsafe { SystemParametersInfoW(0x0073 /* SPI_GETDESKWALLPAPER */, buf.len() as u32, buf.as_mut_ptr() as *mut c_void, 0) };
@@ -224,7 +224,7 @@ mod imp {
     }
 
     /// The wallpaper as it fills the screen, 256 pixels wide, blurred.
-    fn make(s: &Source) -> image::RgbImage {
+    pub fn make(s: &Source) -> image::RgbImage {
         let (w, h) = (W, s.aspect.clamp(16, 1024));
         let img = (!s.path.is_empty())
             .then(|| image::ImageReader::open(PathBuf::from(&s.path)).ok()?.with_guessed_format().ok()?.decode().ok())
@@ -353,7 +353,7 @@ mod imp {
         }
     }
 
-    fn monitor(x: i32, y: i32) -> RECT {
+    pub fn monitor(x: i32, y: i32) -> RECT {
         unsafe {
             let m = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
             let mut i: MONITORINFO = std::mem::zeroed();

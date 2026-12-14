@@ -1,7 +1,7 @@
 // `delfin.exe --recyclebin`: what was deleted, from where and when.
 
-import { ListView, Palette } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { ListView } from "std-widgets.slint";
+import { Backdrop, Theme } from "theme.slint";
 import { Button, Question, TitleBar } from "widgets.slint";
 
 export struct BinRow {
@@ -70,7 +70,7 @@ export component RecycleBin inherits Window {
     min-height: 320px;
     forward-focus: keys;
 
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    Backdrop { }
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -206,7 +206,7 @@ export component RecycleBin inherits Window {
                                 HorizontalLayout {
                                     padding-left: 4px;
                                     spacing: 8px;
-                                    Cell { share: 0.34; text: r.name; color: r.selected ? Theme.bright : Theme.text; }
+                                    Cell { share: 0.34; text: r.name; color: r.selected ? Theme.on-selected : Theme.text; }
                                     Cell { share: 0.36; text: r.from; color: r.selected ? Theme.text : Theme.dim; }
                                     Cell { share: 0.18; text: r.when; color: r.selected ? Theme.text : Theme.dim; }
                                     Cell { share: 0.12; text: r.size; color: r.selected ? Theme.text : Theme.dim; }

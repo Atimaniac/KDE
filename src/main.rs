@@ -16,6 +16,8 @@ mod fsops;
 mod i18n;
 mod fileicons;
 mod frost;
+#[cfg(windows)]
+mod glass;
 mod icons;
 #[cfg(windows)]
 mod props;

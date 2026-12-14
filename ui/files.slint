@@ -3,8 +3,8 @@
 // The Rust side (src/files) decides what is where in a folder view: it gets the
 // view's size, the wheel and the mouse, and gives back the items on screen.
 
-import { Palette, Slider } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { Slider } from "std-widgets.slint";
+import { Backdrop, Theme } from "theme.slint";
 import { Button, TextField, TitleBar } from "widgets.slint";
 import { Info } from "props.slint";
 
@@ -299,7 +299,7 @@ component FolderView inherits Rectangle {
             border-radius: 4px;
             border-width: f.selected || (f.hovered && root.data.view != 2) ? 1px : 0px;
             border-color: f.selected ? Theme.accent : Theme.accent.with-alpha(0.5);
-            background: f.selected ? Theme.selected.with-alpha(0.45) : f.hovered ? Theme.hover : f.stripe ? #ffffff08 : transparent;
+            background: f.selected ? Theme.selected.with-alpha(0.45) : f.hovered ? Theme.hover : f.stripe ? Theme.faint : transparent;
 
             FileIcon {
                 data: f.icon;
@@ -314,7 +314,7 @@ component FolderView inherits Rectangle {
                 width: parent.width - 8px;
                 height: 36px;
                 text: f.name;
-                color: f.selected ? Theme.bright : Theme.text;
+                color: f.selected ? Theme.on-selected : Theme.text;
                 font-size: 9.5pt;
                 horizontal-alignment: center;
                 vertical-alignment: top;
@@ -325,7 +325,7 @@ component FolderView inherits Rectangle {
                 x: root.data.icon-size + 10px;
                 width: parent.width - self.x - 4px;
                 text: f.name;
-                color: f.selected ? Theme.bright : Theme.text;
+                color: f.selected ? Theme.on-selected : Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -333,7 +333,7 @@ component FolderView inherits Rectangle {
                 x: 30px;
                 width: root.data.name-width - 36px;
                 text: f.name;
-                color: f.selected ? Theme.bright : Theme.text;
+                color: f.selected ? Theme.on-selected : Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -403,7 +403,7 @@ component FolderView inherits Rectangle {
                 width: bar.has-hover || bar.pressed ? 7px : 4px;
                 height: parent.thumb-height;
                 border-radius: self.width / 2;
-                background: bar.pressed ? Theme.accent : #ffffff50;
+                background: bar.pressed ? Theme.accent : Theme.dim.with-alpha(0.55);
             }
             bar := TouchArea {
                 pointer-event(e) => {
@@ -530,7 +530,7 @@ export component FileManager inherits Window {
         box-input.select(0, to);
     }
 
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    Backdrop { }
 
     keys := FocusScope {
         capture-key-pressed(e) => {
@@ -737,7 +737,7 @@ export component FileManager inherits Window {
                 for t[i] in root.tabs: Rectangle {
                     width: Math.min(220px, tab-text.preferred-width + 44px);
                     border-radius: 4px;
-                    background: i == root.tab ? Theme.selected.with-alpha(0.45) : tab-area.has-hover ? Theme.hover : #ffffff08;
+                    background: i == root.tab ? Theme.selected.with-alpha(0.45) : tab-area.has-hover ? Theme.hover : Theme.faint;
                     tab-area := TouchArea {
                         clicked => { root.tab-picked(i); }
                         pointer-event(e) => {

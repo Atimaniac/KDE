@@ -1,7 +1,7 @@
 // `delfin.exe --devmgr`: every device by type, with its status, driver and IDs.
 
-import { ListView, Palette } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { ListView } from "std-widgets.slint";
+import { Backdrop, Theme } from "theme.slint";
 import { Button, CheckBox, TextField, TitleBar } from "widgets.slint";
 import { Info } from "props.slint";
 
@@ -123,7 +123,7 @@ export component DeviceManager inherits Window {
     min-height: 440px;
     forward-focus: keys;
 
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    Backdrop { }
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -312,7 +312,7 @@ export component DeviceManager inherits Window {
                                 alignment: start;
                                 Text {
                                     text: r.name;
-                                    color: r.selected ? Theme.bright : r.faded ? Theme.dim : Theme.text;
+                                    color: r.selected ? Theme.on-selected : r.faded ? Theme.dim : Theme.text;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }

@@ -162,7 +162,7 @@ export component Table inherits Rectangle {
                                 x: root.icons ? parent.start + 44px : 8px;
                                 width: parent.width - self.x - (r.leaf ? 28px : 6px);
                                 text: k < r.cells.length ? r.cells[k] : "";
-                                color: r.selected ? Theme.bright : r.faded ? Theme.dim : Theme.text;
+                                color: r.selected ? Theme.on-selected : r.faded ? Theme.dim : Theme.text;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -180,7 +180,7 @@ export component Table inherits Rectangle {
                             x: 8px;
                             width: parent.width - 16px;
                             text: k < r.cells.length ? r.cells[k] : "";
-                            color: r.selected ? Theme.bright : r.faded ? Theme.dim : Theme.text;
+                            color: r.selected ? Theme.on-selected : r.faded ? Theme.dim : Theme.text;
                             horizontal-alignment: c.right ? right : left;
                             vertical-alignment: center;
                             overflow: elide;

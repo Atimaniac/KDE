@@ -1,6 +1,6 @@
 // Small windows that ask one thing.
 
-import { Theme } from "theme.slint";
+import { Backdrop, Theme } from "theme.slint";
 import { Button, TextField, TitleBar } from "widgets.slint";
 
 // `delfin.exe --rename <path>`: a new name for a file or a folder.
@@ -25,6 +25,8 @@ export component RenameDialog inherits Window {
     public function select-name(to: int) {
         field.select(0, to);
     }
+
+    Backdrop { }
 
     FocusScope {
         key-pressed(e) => {

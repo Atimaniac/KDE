@@ -1,8 +1,7 @@
 // `delfin.exe --props <path>`: General, Shortcut, Compatibility and Details
 // of a file, like Windows' property sheet.
 
-import { Palette } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { Backdrop, Theme } from "theme.slint";
 import { Button, CheckBox, Choice, InfoLine, Labelled, Link, Section, Tabs, TextField, TitleBar } from "widgets.slint";
 
 export struct Info {
@@ -105,7 +104,7 @@ export component Properties inherits Window {
     min-width: 420px;
     min-height: 480px;
 
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    Backdrop { }
 
     FocusScope {
         key-pressed(e) => {
