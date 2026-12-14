@@ -80,8 +80,12 @@ virtual desktops and the Windows key. Without Explorer the panel takes them over
 - **Archives** (right-click in the file manager or on the desktop): *Extract Here*, *Extract to "name\"*,
   *Open in 7-Zip* and *Add to "name.zip"* / *"name.7z"*. Uses 7-Zip when it is installed (its progress
   window, password and overwrite questions), otherwise the `tar` that comes with Windows.
-- **Shortcuts**: `Win+E` file manager, `Win+D` show desktop, `Win+R` / `Alt+F1` launcher, `Alt+Tab` window
-  switcher, `Ctrl+Shift+Esc` task manager.
+- **Shortcuts**: `Win+E` file manager, `Win+D` show desktop, `Win+R` / `Win+S` / `Alt+F1` launcher, `Alt+Tab` window
+  switcher, `Win+Tab` all windows, `Win+V` clipboard history (texts and pictures, in memory only, when Windows'
+  setting for it is on), `Win+.` emoji, `Win+P` which screens show the picture, `Win+Shift+S` screenshot of a region,
+  `Win+PrtScn` of everything, `Win+M` / `Win+Shift+M` minimize all / restore, `Win+Home` minimize the others,
+  `Win+Shift+arrows` to another monitor, `Win+Space` keyboard language, `Win++` magnifier, `Win+Ctrl+O` on-screen
+  keyboard, `Ctrl+Shift+Esc` task manager.
 - Folders opened anywhere in Windows open in Delfin.
 
 ### Try it without installing
