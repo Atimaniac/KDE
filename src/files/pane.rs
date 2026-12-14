@@ -164,8 +164,13 @@ impl Pane {
         self.load_seq += 1;
         let (seq, dir, tx) = (self.load_seq, self.cwd.clone(), self.load_tx.clone());
         std::thread::spawn(move || {
-            let entries = fsops::list_dir(&dir).map_err(|e| e.to_string());
-            let space = crate::platform::space(&dir);
+            // An archive, or a folder in one.
+            let inside = if dir.is_dir() { None } else { crate::inside::split(&dir) };
+            let space = crate::platform::space(inside.as_ref().and_then(|i| i.0.parent()).unwrap_or(&dir));
+            let entries = match inside {
+                Some((archive, inner)) => crate::inside::list(&archive, &inner),
+                None => fsops::list_dir(&dir).map_err(|e| e.to_string()),
+            };
             let _ = tx.send(Loaded { seq, entries, space });
         });
         let deadline = Instant::now() + LOAD_WAIT;

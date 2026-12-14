@@ -3,11 +3,15 @@
 
 #[cfg(windows)]
 mod archive;
+#[cfg(windows)]
+mod calc;
 mod config;
 #[cfg(windows)]
 mod devmgr;
 #[cfg(windows)]
 mod display;
+#[cfg(windows)]
+mod edit;
 #[cfg(windows)]
 mod files;
 mod filetypes;
@@ -19,7 +23,11 @@ mod frost;
 #[cfg(windows)]
 mod glass;
 #[cfg(windows)]
+mod inside;
+#[cfg(windows)]
 mod props;
+#[cfg(windows)]
+mod pick;
 mod platform;
 #[cfg(windows)]
 mod popup;
@@ -47,6 +55,10 @@ mod slint_shell;
 #[cfg(windows)]
 mod ui;
 mod theme;
+#[cfg(windows)]
+mod view;
+#[cfg(windows)]
+mod viewers;
 #[cfg(windows)]
 mod taskmgr;
 #[cfg(windows)]
@@ -122,6 +134,26 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         if has("--screenshot") {
             std::process::exit(screenshot::run(has("--full")));
+        }
+        if let Some(i) = args.iter().position(|a| a == "--edit") {
+            if let Err(e) = edit::run(args.get(i + 1).map(std::path::PathBuf::from)) {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
+        }
+        if let Some(i) = args.iter().position(|a| a == "--view") {
+            if let Some(p) = args.get(i + 1) {
+                if let Err(e) = view::run(std::path::PathBuf::from(p)) {
+                    platform::message("Delfin", &e.to_string());
+                }
+                return Ok(());
+            }
+        }
+        if has("--calc") {
+            if let Err(e) = calc::run() {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
         if has("--recyclebin") {
             if let Err(e) = recyclebin::run() {

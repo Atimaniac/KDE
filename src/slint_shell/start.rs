@@ -45,6 +45,8 @@ pub fn glyph(cmd: &str) -> &'static str {
         "taskmgr.exe" => "M3 13 H7 L9.5 6 L14 18 L16.5 11 H21",
         "devmgmt.msc" => ico::CHIP,
         "wt.exe" => TERMINAL,
+        "delfin --calc" => "M5 3 H19 V21 H5 Z M8 6.5 H16 V9.5 H8 Z M8.4 13 V13.6 M12 13 V13.6 M15.6 13 V13.6 M8.4 17 V17.6 M12 17 V17.6 M15.6 17 V17.6",
+        "delfin --edit" => "M6 3 H14 L19 8 V21 H6 Z M14 3 V8 H19 M9 12 H16 M9 15 H16 M9 18 H13",
         "shell:recyclebinfolder" => ico::TRASH,
         _ => "",
     }

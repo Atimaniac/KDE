@@ -153,6 +153,8 @@ fn install(o: Options) -> Result<(), String> {
         }
     }
     register_uninstall(&exe)?;
+    // (Being on Windows' list of programs is nice to have.)
+    let _ = crate::viewers::register(&exe);
     if o.taskmgr && !crate::taskmgr::replaced() {
         // Windows shows its administrator prompt; saying no just skips this.
         let _ = crate::taskmgr::replace(true);
@@ -244,6 +246,7 @@ fn uninstall(remove_settings: bool) -> Result<(), String> {
     for l in [start_menu_link(), desktop_link()].into_iter().flatten() {
         let _ = std::fs::remove_file(l);
     }
+    crate::viewers::unregister();
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(r"Software\Delfin");
 

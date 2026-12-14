@@ -21,12 +21,16 @@ windows = { version = "0.62", features = [
     "Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Variant", "Win32_System_Com_StructuredStorage",
     "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Notifications", "Win32_Storage_EnhancedStorage", "Win32_Graphics_Gdi", "Win32_Web_InternetExplorer",
+    # Pictures Delfin doesn't read itself (HEIC, AVIF, camera files)
+    "Win32_Graphics_Imaging",
 ] }
 # Reads the toast database (launch arguments and buttons of notifications).
 rusqlite = { version = "0.32", features = ["bundled"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp", "gif", "ico", "tiff"] }
 # `#[implement]` expands to paths in `::windows_core`.
 windows-core = "0.62"
+# Looking into zip files without unpacking them.
+zip = { version = "2", default-features = false, features = ["deflate"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -69,6 +73,10 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+# Reading pictures and drawing are far too slow to try out otherwise.
+[profile.dev.package."*"]
+opt-level = 2
 
 [build-dependencies]
 winresource = "0.1"

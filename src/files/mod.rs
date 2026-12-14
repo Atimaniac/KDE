@@ -73,7 +73,7 @@ enum Action {
     OpenIn7Zip(PathBuf),
     OpenWith(PathBuf),
     RunAsAdmin(PathBuf),
-    /// Open a text file in Notepad.
+    /// Open a file in Delfin's text editor.
     EditText(PathBuf),
     NewWindow(PathBuf),
     /// Paste the clipboard's files into this folder.
@@ -372,12 +372,10 @@ impl Files {
             s = format!("{}{}", h.display(), rest);
         }
         let p = PathBuf::from(&s);
-        if p.is_dir() {
+        if p.is_dir() || crate::inside::is_folder(&p) {
             self.navigate(p);
         } else if p.is_file() {
-            if let Err(e) = platform::open(&p) {
-                self.err(e);
-            }
+            self.open(p, false);
         } else {
             self.err(trf("Location not found: {}", &[&s]));
         }
@@ -385,15 +383,100 @@ impl Files {
 
     fn open(&mut self, p: PathBuf, is_dir: bool) {
         if is_dir {
-            self.navigate(p);
-        } else if let Err(e) = platform::open(&p) {
-            self.err(e);
+            return self.navigate(p);
         }
+        if crate::archive::is_archive(&p) && crate::viewers::browse_archives() {
+            return self.navigate(p);
+        }
+        if !p.exists() && crate::inside::is_inside(&p) {
+            // In an archive: a copy of it is opened.
+            self.spawn(move || {
+                let got = crate::inside::take_out(&[p])?;
+                let Some(f) = got.first() else { return Ok(String::new()) };
+                if !crate::viewers::open(f) {
+                    platform::open(f)?;
+                }
+                Ok(tr("Opened a copy: changes to it don't go into the archive").to_string())
+            });
+            return;
+        }
+        if !crate::viewers::open(&p) {
+            if let Err(e) = platform::open(&p) {
+                self.err(e);
+            }
+        }
+    }
+
+    /// Is an archive shown?
+    fn in_archive(&self) -> bool {
+        let cwd = &self.pane().cwd;
+        !cwd.is_dir() && crate::inside::is_inside(cwd)
     }
 
     // ------------------------------------------------------------- actions
 
     fn apply(&mut self, a: Action) {
+        if self.in_archive() {
+            match &a {
+                Action::Copy => {
+                    let paths = self.pane().selected_paths();
+                    if !paths.is_empty() {
+                        self.clip = None;
+                        self.spawn(move || {
+                            let got = crate::inside::take_out(&paths)?;
+                            shellops::set_files(&got, false);
+                            Ok(format!("{}: {}", tr("Copied"), got.len()))
+                        });
+                    }
+                    return;
+                }
+                Action::Extract(all) => {
+                    let cwd = self.pane().cwd.clone();
+                    let paths = if *all { Vec::new() } else { self.pane().selected_paths() };
+                    let Some((archive, _)) = crate::inside::split(&cwd) else { return };
+                    let dir = archive.parent().map(Path::to_path_buf).unwrap_or_default();
+                    let dest = crate::archive::unique(&dir, &crate::archive::base_name(&archive), "");
+                    self.spawn(move || {
+                        if paths.is_empty() {
+                            crate::archive::extract(&archive, &dest)?;
+                        } else {
+                            crate::inside::take_out_to(&paths, &dest)?;
+                        }
+                        Ok(trf("Extracted {}", &[&dest.display()]))
+                    });
+                    return;
+                }
+                Action::Terminal(_) => {
+                    if let Some(d) = crate::inside::split(&self.pane().cwd).and_then(|i| i.0.parent().map(Path::to_path_buf)) {
+                        let _ = platform::open_terminal(&d);
+                    }
+                    return;
+                }
+                Action::Cut
+                | Action::Paste
+                | Action::PasteInto(_)
+                | Action::Rename
+                | Action::Trash
+                | Action::Delete
+                | Action::NewFolder
+                | Action::NewTextFile
+                | Action::Duplicate
+                | Action::Shortcut(_)
+                | Action::Wallpaper(_)
+                | Action::Compress(_)
+                | Action::Pin(..)
+                | Action::RunAsAdmin(_)
+                | Action::OpenWith(_)
+                | Action::EditText(_)
+                | Action::Props(_)
+                | Action::Modal(_)
+                    if !matches!(a, Action::Modal(Modal::ItemMenu | Modal::BackgroundMenu)) =>
+                {
+                    return self.err(tr("An archive can't be changed here. Extract it first."));
+                }
+                _ => {}
+            }
+        }
         match a {
             Action::OpenSelected => {
                 // The first folder here, the others in new tabs behind it.
@@ -493,7 +576,7 @@ impl Files {
             Action::OpenWith(p) => shellops::open_with(&p),
             Action::RunAsAdmin(p) => shellops::run_as_admin(&p),
             Action::EditText(p) => {
-                if let Err(e) = std::process::Command::new("notepad.exe").arg(&p).spawn() {
+                if let Err(e) = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--edit").arg(&p).spawn()) {
                     self.err(trf("Cannot open {}: {}", &[&p.display(), &e]));
                 }
             }
@@ -968,6 +1051,18 @@ impl Files {
         let sel = p.selection();
         let Some((path, is_dir)) = sel.first().cloned() else { return Vec::new() };
         let one = sel.len() == 1;
+        if self.in_archive() {
+            let mut v = vec![item(tr("Open"), "Enter", Action::OpenSelected)];
+            if is_dir && one {
+                v.push(item(tr("Open in New Tab"), tr("Middle click"), Action::NewTab(path.clone())));
+            }
+            v.push(Entry::Line);
+            v.push(item(tr("Copy"), "Ctrl+C", Action::Copy));
+            v.push(item(tr("Extract the selected"), "", Action::Extract(false)));
+            v.push(Entry::Line);
+            v.push(item(tr("Copy Name"), "", Action::CopyName));
+            return v;
+        }
         let ext = if is_dir { String::new() } else { path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() };
         let mut v = vec![item(tr("Open"), "Enter", Action::OpenSelected)];
         if is_dir && one {
@@ -981,7 +1076,7 @@ impl Files {
                 v.push(item(tr("Run as administrator"), "", Action::RunAsAdmin(path.clone())));
             }
             if shellops::is_text(&ext) {
-                v.push(item(tr("Edit in Notepad"), "", Action::EditText(path.clone())));
+                v.push(item(tr("Edit as text"), "", Action::EditText(path.clone())));
             }
             if shellops::can_be_wallpaper(&ext) {
                 v.push(item(tr("Set as Wallpaper"), "", Action::Wallpaper(path.clone())));
@@ -1061,6 +1156,17 @@ impl Files {
             e => e,
         };
         let views = VIEWS.iter().map(|&(m, name)| check(tr(name), "", self.cfg.view == m, Action::View(m))).collect();
+        if self.in_archive() {
+            return vec![
+                item(tr("Extract everything"), "", Action::Extract(true)),
+                Entry::Line,
+                Entry::Sub(tr("View Mode").into(), views),
+                Entry::Sub(tr("Sort By").into(), self.sort_entries()),
+                Entry::Line,
+                item(tr("Select All"), "Ctrl+A", Action::SelectAll),
+                item(tr("Refresh"), "F5", Action::Refresh),
+            ];
+        }
         vec![
             Entry::Sub(tr("Create New").into(), vec![item(tr("Folder…"), "Ctrl+Shift+N", Action::NewFolder), item(tr("Text Document"), "", Action::NewTextFile)]),
             paste,
@@ -1470,10 +1576,14 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     platform::init();
     let cfg = Config::load();
     // A file (from "Show in folder"): open its folder with it selected.
-    let select = start.clone().filter(|p| p.exists() && !p.is_dir());
+    // An archive opens, unless it is only to be shown in its folder.
+    let showing = std::env::args().any(|a| a.to_lowercase().starts_with("/select"));
+    let opened = |p: &Path| !showing && !p.is_dir() && cfg.own_viewers && crate::inside::is_folder(p);
+    let select = start.clone().filter(|p| p.exists() && !p.is_dir() && !opened(p));
+    std::thread::spawn(crate::inside::clean_up);
     let dir = start
-        .and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) })
-        .filter(|p| p.is_dir())
+        .and_then(|p| if p.is_dir() || opened(&p) { Some(p) } else { p.parent().map(Path::to_path_buf) })
+        .filter(|p| p.is_dir() || opened(p))
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("C:\\"));
     let mut first = Pane::new(dir, &cfg);

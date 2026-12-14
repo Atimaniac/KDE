@@ -60,7 +60,7 @@ pub fn list<T: Clone + 'static>(v: Vec<T>) -> slint::ModelRc<T> {
 
 /// This program's window with that title. (Another program may have one of the
 /// same name: Windows' own Task Manager.)
-fn own_window(title: &str) -> Option<isize> {
+pub fn own_window(title: &str) -> Option<isize> {
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowExW;
     let t = crate::shell::win::wide(title);
     let mut h = std::ptr::null_mut();

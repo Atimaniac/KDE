@@ -76,8 +76,8 @@ pub fn scan() -> Vec<AppEntry> {
         builtin(crate::i18n::tr("Task Manager"), "taskmgr.exe", crate::i18n::tr("Running programs")),
         builtin(crate::i18n::tr("Device Manager"), "devmgmt.msc", crate::i18n::tr("Hardware and drivers")),
         builtin(crate::i18n::tr("Control Panel"), "control.exe", crate::i18n::tr("Classic settings")),
-        builtin(crate::i18n::tr("Calculator"), "calc.exe", crate::i18n::tr("Calculator")),
-        builtin(crate::i18n::tr("Notepad"), "notepad.exe", crate::i18n::tr("Text editor")),
+        builtin(crate::i18n::tr("Calculator"), "delfin --calc", crate::i18n::tr("Calculator")),
+        builtin(crate::i18n::tr("Notepad"), "delfin --edit", crate::i18n::tr("Text editor")),
         builtin(crate::i18n::tr("Windows Explorer"), "explorer.exe", crate::i18n::tr("Folder window")),
     ];
     let mut found = Vec::new();

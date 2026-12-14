@@ -1,0 +1,244 @@
+// `delfin.exe --view <picture>`: one picture, and the others of its folder.
+
+import { Backdrop, Theme } from "theme.slint";
+import { TitleBar } from "widgets.slint";
+
+component Tool inherits Rectangle {
+    in property <string> glyph;
+    in property <string> tip;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    opacity: root.enabled ? 1 : 0.35;
+    background: root.on ? Theme.selected : ta.pressed ? Theme.pressed : ta.has-hover && root.enabled ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.tip;
+    out property <bool> hovered: ta.has-hover;
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    Path {
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.text;
+        stroke-width: 1.6px;
+        fill: transparent;
+        commands: root.glyph;
+    }
+}
+
+export struct ViewerText {
+    prev: string,
+    next: string,
+    out: string,
+    in: string,
+    fit: string,
+    full-size: string,
+    left: string,
+    right: string,
+    wallpaper: string,
+    trash: string,
+    open-with: string,
+    full-screen: string,
+}
+
+export component Viewer inherits Window {
+    in property <ViewerText> texts;
+    in property <string> file-name;
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <length> pic-width;         // at 100 %: one of its pixels is one of the screen's
+    in property <length> pic-height;
+    in property <string> facts;             // "3 / 25 · 1920 × 1080 · 1.2 MB"
+    in property <string> note;              // loading, an error, what was done
+    in property <bool> many;                // more pictures in the folder
+    in property <bool> can-wallpaper;
+    in-out property <bool> full;            // full screen
+    in-out property <bool> fit: true;
+    in-out property <float> zoom: 1;
+    property <float> fit-zoom: root.pic-width <= 0 || root.pic-height <= 0 ? 1 : min(1, min(area.width / root.pic-width, area.height / root.pic-height));
+    out property <float> scale: root.fit ? root.fit-zoom : root.zoom;
+    property <length> off-x;
+    property <length> off-y;
+    property <length> max-x: max(0px, (root.pic-width * root.scale - area.width) / 2);
+    property <length> max-y: max(0px, (root.pic-height * root.scale - area.height) / 2);
+
+    callback step(int);                     // -1 the one before, 1 the next
+    callback first(bool);                   // or the last
+    callback rotate(int);                   // quarters, clockwise
+    callback wallpaper();
+    callback trash();
+    callback open-with();
+    callback copy();
+    callback toggle-full();
+    callback close-requested();
+    callback scale-changed(float);
+
+    title: root.file-name;
+    icon: @image-url("../assets/delfin.png");
+    background: root.full ? #000000 : Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 1000px;
+    preferred-height: 700px;
+    min-width: 480px;
+    min-height: 320px;
+    forward-focus: keys;
+
+    changed scale => { root.scale-changed(root.scale); }
+
+    // A new picture: all of it.
+    public function reset() {
+        root.fit = true;
+        root.off-x = 0;
+        root.off-y = 0;
+    }
+    // The point of the picture at `x`, `y` (of the area) stays there.
+    function zoom-at(factor: float, x: length, y: length) {
+        root.zoom-to(Math.clamp(root.scale * factor, 0.02, 32), x, y);
+    }
+    function zoom-to(to: float, x: length, y: length) {
+        root.grab-x = x - area.width / 2;
+        root.grab-y = y - area.height / 2;
+        root.ratio = to / max(0.0001, root.scale);
+        root.off-x = root.grab-x - (root.grab-x - Math.clamp(root.off-x, -root.max-x, root.max-x)) * root.ratio;
+        root.off-y = root.grab-y - (root.grab-y - Math.clamp(root.off-y, -root.max-y, root.max-y)) * root.ratio;
+        root.zoom = to;
+        root.fit = false;
+        root.off-x = Math.clamp(root.off-x, -root.max-x, root.max-x);
+        root.off-y = Math.clamp(root.off-y, -root.max-y, root.max-y);
+    }
+    property <length> grab-x;
+    property <length> grab-y;
+    property <float> ratio;
+
+    if !root.full: Backdrop { }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if root.full { root.toggle-full(); } else { root.close-requested(); }
+                return accept;
+            }
+            if e.text == Key.LeftArrow || e.text == Key.PageUp || e.text == Key.Backspace { root.step(-1); return accept; }
+            if e.text == Key.RightArrow || e.text == Key.PageDown || e.text == Key.Space { root.step(1); return accept; }
+            if e.text == Key.Home { root.first(true); return accept; }
+            if e.text == Key.End { root.first(false); return accept; }
+            if e.text == Key.Delete { root.trash(); return accept; }
+            if e.text == Key.F11 || e.text == "f" { root.toggle-full(); return accept; }
+            if e.text == "+" || e.text == "=" { root.zoom-at(1.25, area.width / 2, area.height / 2); return accept; }
+            if e.text == "-" { root.zoom-at(0.8, area.width / 2, area.height / 2); return accept; }
+            if e.text == "0" { root.reset(); return accept; }
+            if e.text == "1" { root.zoom-to(1, area.width / 2, area.height / 2); return accept; }
+            if e.text == "r" { root.rotate(1); return accept; }
+            if e.text == "R" { root.rotate(-1); return accept; }
+            if e.modifiers.control && e.text == "c" { root.copy(); return accept; }
+            reject
+        }
+
+        // (Placed by hand: how much of the window the picture gets decides its
+        // scale, which a layout would work out from the scale again.)
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            if !root.full: TitleBar { x: 0; y: 0; width: parent.width; title: root.file-name; }
+            area := Rectangle {
+                x: 0;
+                y: root.full ? 0px : 32px;
+                width: root.width;
+                height: root.full ? root.height : root.height - 76px;
+                clip: true;
+                background: root.full ? #000000 : Theme.field;
+                if root.has-picture: Image {
+                    x: (parent.width - self.width) / 2 + Math.clamp(root.off-x, -root.max-x, root.max-x);
+                    y: (parent.height - self.height) / 2 + Math.clamp(root.off-y, -root.max-y, root.max-y);
+                    width: root.pic-width * root.scale;
+                    height: root.pic-height * root.scale;
+                    source: root.picture;
+                    image-fit: fill;
+                    image-rendering: root.scale >= 3 ? ImageRendering.pixelated : ImageRendering.smooth;
+                }
+                if !root.has-picture: Text {
+                    width: parent.width - 60px;
+                    text: root.note;
+                    color: Theme.dim;
+                    font-size: 12pt;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                drag := TouchArea {
+                    property <length> from-x;
+                    property <length> from-y;
+                    mouse-cursor: root.max-x > 0px || root.max-y > 0px ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            keys.focus();
+                            self.from-x = Math.clamp(root.off-x, -root.max-x, root.max-x);
+                            self.from-y = Math.clamp(root.off-y, -root.max-y, root.max-y);
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.back { root.step(-1); }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.forward { root.step(1); }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.off-x = Math.clamp(self.from-x + self.mouse-x - self.pressed-x, -root.max-x, root.max-x);
+                            root.off-y = Math.clamp(self.from-y + self.mouse-y - self.pressed-y, -root.max-y, root.max-y);
+                        }
+                    }
+                    double-clicked => {
+                        if root.fit && root.fit-zoom < 1 { root.zoom-to(1, self.mouse-x, self.mouse-y); } else { root.reset(); }
+                    }
+                    scroll-event(e) => {
+                        if e.delta-y > 0 { root.zoom-at(1.15, self.mouse-x, self.mouse-y); }
+                        if e.delta-y < 0 { root.zoom-at(0.87, self.mouse-x, self.mouse-y); }
+                        accept
+                    }
+                }
+            }
+            if !root.full: HorizontalLayout {
+                x: 0;
+                y: parent.height - 44px;
+                width: parent.width;
+                height: 44px;
+                padding-left: 8px;
+                padding-right: 12px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 2px;
+                a := Tool { tip: root.texts.prev; enabled: root.many; glyph: "M15 5 L8 12 L15 19"; clicked => { root.step(-1); } }
+                b := Tool { tip: root.texts.next; enabled: root.many; glyph: "M9 5 L16 12 L9 19"; clicked => { root.step(1); } }
+                Rectangle { width: 10px; }
+                c := Tool { tip: root.texts.out; enabled: root.has-picture; glyph: "M5 12 H19"; clicked => { root.zoom-at(0.8, area.width / 2, area.height / 2); } }
+                d := Tool { tip: root.texts.in; enabled: root.has-picture; glyph: "M5 12 H19 M12 5 V19"; clicked => { root.zoom-at(1.25, area.width / 2, area.height / 2); } }
+                e := Tool { tip: root.texts.fit; enabled: root.has-picture; on: root.fit; glyph: "M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15"; clicked => { root.reset(); } }
+                f := Tool { tip: root.texts.full-size; enabled: root.has-picture; on: !root.fit && root.zoom == 1; glyph: "M5 7 L7.5 5 V19 M17 7 L19.5 5 V19 M12.2 8.8 V10.2 M12.2 13.8 V15.2"; clicked => { root.zoom-to(1, area.width / 2, area.height / 2); } }
+                Rectangle { width: 10px; }
+                g := Tool { tip: root.texts.left; enabled: root.has-picture; glyph: "M4 5 V10 H9 M4.6 9.6 A8 8 0 1 1 4 13"; clicked => { root.rotate(-1); } }
+                h := Tool { tip: root.texts.right; enabled: root.has-picture; glyph: "M20 5 V10 H15 M19.4 9.6 A8 8 0 1 0 20 13"; clicked => { root.rotate(1); } }
+                Rectangle { width: 10px; }
+                i := Tool { tip: root.texts.wallpaper; enabled: root.can-wallpaper; glyph: "M3 5 H21 V16 H3 Z M8 20 H16 M12 16 V20 M6 13 L10 9 L13 12 L15 10 L18 13"; clicked => { root.wallpaper(); } }
+                j := Tool { tip: root.texts.trash; enabled: root.has-picture; glyph: "M4 7 H20 M9 7 V4 H15 V7 M6 7 L7 21 H17 L18 7 M10 11 V17 M14 11 V17"; clicked => { root.trash(); } }
+                k := Tool { tip: root.texts.open-with; enabled: root.file-name != ""; glyph: "M14 4 H20 V10 M20 4 L11 13 M18 14 V20 H4 V6 H10"; clicked => { root.open-with(); } }
+                l := Tool { tip: root.texts.full-screen; glyph: "M3 8 V3 H8 M16 3 H21 V8 M21 16 V21 H16 M8 21 H3 V16 M9 9 H15 V15 H9 Z"; clicked => { root.toggle-full(); } }
+                // What the button under the pointer does; otherwise about the picture.
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    color: Theme.dim;
+                    font-size: 9pt;
+                    text: a.hovered ? a.tip : b.hovered ? b.tip : c.hovered ? c.tip : d.hovered ? d.tip : e.hovered ? e.tip : f.hovered ? f.tip
+                        : g.hovered ? g.tip : h.hovered ? h.tip : i.hovered ? i.tip : j.hovered ? j.tip : k.hovered ? k.tip : l.hovered ? l.tip
+                        : root.note != "" && root.has-picture ? root.note
+                        : root.facts == "" ? "" : root.facts + " · " + round(root.scale * 100) + "%";
+                }
+            }
+        }
+    }
+}

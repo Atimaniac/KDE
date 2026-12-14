@@ -373,6 +373,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     vdesk::spawn_hotkeys();
     win::spawn_window_events();
     restore_leftover_shelved();
+    std::thread::spawn(crate::viewers::ensure);
     watch_event(crate::theme::SHELL_EVENT, &LOOK_CHANGED);
     watch_event(crate::theme::QUIT_EVENT, &QUIT);
 
@@ -1132,7 +1133,13 @@ fn start_desktop() {
                 use desktop::DeskAction as A;
                 match action {
                     A::Open(p, true) => win::spawn_self(Some(&p)),
-                    A::Open(p, false) => win::shell_open(&p),
+                    A::Open(p, false) => {
+                        if crate::viewers::browse_archives() && crate::archive::is_archive(&p) {
+                            win::spawn_self(Some(&p));
+                        } else if !crate::viewers::open(&p) {
+                            win::shell_open(&p);
+                        }
+                    }
                     A::ShowInDelfin(p) => {
                         if let Some(parent) = p.parent() {
                             win::spawn_self(Some(parent));
@@ -1244,6 +1251,8 @@ pub(crate) fn launch(l: &Launch) {
     };
     match l {
         Launch::Cmd(c) if c == "delfin" => win::spawn_self(None),
+        Launch::Cmd(c) if c == "delfin --calc" => self_with("--calc"),
+        Launch::Cmd(c) if c == "delfin --edit" => self_with("--edit"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("devmgmt.msc") => self_with("--devmgr"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("shell:RecycleBinFolder") => self_with("--recyclebin"),
         Launch::Cmd(c) if c.starts_with("ms-settings:") => win::shell_open(c),

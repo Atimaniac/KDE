@@ -1,0 +1,336 @@
+// `delfin.exe --edit <file>`: plain text.
+
+import { ListView } from "std-widgets.slint";
+import { Backdrop, Theme } from "theme.slint";
+import { Button, TextField, TitleBar } from "widgets.slint";
+
+component Tool inherits Rectangle {
+    in property <string> glyph;
+    in property <string> tip;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback clicked();
+    out property <bool> hovered: ta.has-hover;
+    width: 32px;
+    height: 30px;
+    border-radius: 6px;
+    opacity: root.enabled ? 1 : 0.35;
+    background: root.on ? Theme.selected : ta.pressed ? Theme.pressed : ta.has-hover && root.enabled ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.tip;
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    Path {
+        width: 17px;
+        height: 17px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.text;
+        stroke-width: 1.6px;
+        fill: transparent;
+        commands: root.glyph;
+    }
+}
+
+export struct EditorText {
+    new: string,
+    open: string,
+    save: string,
+    find: string,
+    wrap: string,
+    menu: string,
+    find-hint: string,
+    replace-hint: string,
+    replace: string,
+    replace-all: string,
+    ask-heading: string,
+    ask-text: string,
+    ask-save: string,
+    ask-discard: string,
+    ask-cancel: string,
+}
+
+export component Editor inherits Window {
+    in property <EditorText> texts;
+    in property <string> file-title;        // "notes.txt", "notes.txt •" when changed
+    in-out property <string> text <=> input.text;
+    in-out property <bool> wrap: true;
+    in-out property <length> size: 14px;
+    in property <string> place;             // "Ln 3, Col 14"
+    in property <string> facts;             // "UTF-8 · Windows (CRLF)"
+    in property <string> note;
+    // A file too large to edit: its lines, only to read.
+    in property <bool> only-read;
+    in property <[string]> lines;
+    in-out property <int> line;             // the one found
+    // Finding.
+    in-out property <bool> finding;
+    in-out property <string> needle <=> find-field.text;
+    in-out property <string> with <=> replace-field.text;
+    in property <string> found;             // "3 of 12"
+    in property <bool> asking;              // unsaved changes: save them?
+
+    out property <int> caret: input.cursor-position-byte-offset;
+    out property <int> anchor: input.anchor-position-byte-offset;
+
+    callback new();
+    callback open();
+    callback save(bool);                    // true: under another name
+    callback menu();
+    callback edited();
+    callback moved();
+    callback find-next(bool);               // false: backwards
+    callback find-changed();
+    callback replace-one();
+    callback replace-all();
+    callback zoom(int);
+    callback goto-line();
+    callback step(bool);                    // true: undo, false: redo (Delfin's own: replacing and Tab count too)
+    callback tab(bool);                     // true: outdent
+    callback wrap-changed();
+    callback answered(int);                 // 0 save, 1 discard, 2 cancel
+
+    public function focus-text() { if root.only-read { scope.focus(); } else { input.focus(); } }
+    public function select(from: int, to: int) {
+        input.set-selection-offsets(from, to);
+    }
+    public function open-find() {
+        root.finding = true;
+        find-field.focus-field();
+    }
+    public function open-goto() {
+        root.finding = true;
+        root.needle = ":";
+        find-field.select(1, 1);
+    }
+    public function to-top() {
+        page.content-y = 0;
+    }
+    public function cut() { input.cut(); }
+    public function copy() { input.copy(); }
+    public function paste() { input.paste(); }
+    public function select-all() { input.select-all(); }
+    public function show-line(i: int) {
+        root.line = i;
+        big.content-y = -Math.clamp(i * root.row-height - big.visible-height / 2, 0px, max(0px, big.content-height - big.visible-height));
+    }
+    property <length> row-height: root.size * 1.45;
+
+    title: root.file-title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 820px;
+    preferred-height: 600px;
+    min-width: 420px;
+    min-height: 260px;
+
+    Backdrop { }
+
+    scope := FocusScope {
+        capture-key-pressed(e) => {
+            if root.asking {
+                if e.text == Key.Escape { root.answered(2); }
+                if e.text == Key.Return { root.answered(0); }
+                return accept;
+            }
+            if e.modifiers.control && !e.modifiers.alt {
+                if e.text == "s" { root.save(false); return accept; }
+                if e.text == "S" { root.save(true); return accept; }
+                if e.text == "o" { root.open(); return accept; }
+                if e.text == "n" { root.new(); return accept; }
+                if e.text == "f" || e.text == "h" { root.open-find(); return accept; }
+                if e.text == "g" { root.goto-line(); return accept; }
+                if e.text == "+" || e.text == "=" { root.zoom(1); return accept; }
+                if e.text == "-" { root.zoom(-1); return accept; }
+                if e.text == "0" { root.zoom(0); return accept; }
+                if input.has-focus {
+                    if e.text == "z" { root.step(true); return accept; }
+                    if e.text == "y" || e.text == "Z" { root.step(false); return accept; }
+                }
+            }
+            if input.has-focus && !root.only-read && e.text == Key.Tab { root.tab(false); return accept; }
+            if input.has-focus && !root.only-read && e.text == Key.Backtab { root.tab(true); return accept; }
+            if e.text == Key.F3 { root.find-next(!e.modifiers.shift); return accept; }
+            if e.text == Key.Escape && root.finding {
+                root.finding = false;
+                root.focus-text();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            TitleBar { title: root.file-title; }
+            HorizontalLayout {
+                height: 38px;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 2px;
+                padding-bottom: 6px;
+                spacing: 2px;
+                a := Tool { tip: root.texts.new; glyph: "M6 3 H14 L19 8 V21 H6 Z M14 3 V8 H19 M12.5 11 V17 M9.5 14 H15.5"; clicked => { root.new(); } }
+                b := Tool { tip: root.texts.open; glyph: "M3 19 V5 H9 L11 7.5 H20 V10 M3 19 L6 10 H22 L19 19 Z"; clicked => { root.open(); } }
+                c := Tool { tip: root.texts.save; enabled: !root.only-read; glyph: "M4 4 H17 L20 7 V20 H4 Z M8 4 V9 H15 V4 M7 20 V13 H17 V20"; clicked => { root.save(false); } }
+                Rectangle { width: 8px; }
+                d := Tool { tip: root.texts.find; on: root.finding; glyph: "M10.5 4 A6.5 6.5 0 1 0 10.5 17 A6.5 6.5 0 1 0 10.5 4 M15.2 15.2 L21 21"; clicked => { if root.finding { root.finding = false; root.focus-text(); } else { root.open-find(); } } }
+                e := Tool { tip: root.texts.wrap; on: root.wrap; enabled: !root.only-read; glyph: "M3 6 H21 M3 12 H17 A3.5 3.5 0 0 1 17 19 H12 M14.5 16.5 L12 19 L14.5 21.5 M3 18 H8"; clicked => { root.wrap = !root.wrap; page.content-x = 0; root.wrap-changed(); } }
+                f := Tool { tip: root.texts.menu; glyph: "M4 7 H20 M4 12 H20 M4 17 H20"; clicked => { root.menu(); } }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    color: Theme.dim;
+                    font-size: 9pt;
+                    overflow: elide;
+                    text: a.hovered ? a.tip : b.hovered ? b.tip : c.hovered ? c.tip : d.hovered ? d.tip : e.hovered ? e.tip : f.hovered ? f.tip : root.note;
+                }
+            }
+            finder := Rectangle {
+                height: root.finding ? 40px : 0px;
+                visible: root.finding;
+                clip: true;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-bottom: 8px;
+                    spacing: 6px;
+                    find-field := TextField {
+                        horizontal-stretch: 2;
+                        placeholder: root.texts.find-hint;
+                        edited => { root.find-changed(); }
+                        accepted => { root.find-next(true); }
+                    }
+                    Text { width: 64px; text: root.found; color: Theme.dim; font-size: 9pt; vertical-alignment: center; horizontal-alignment: center; }
+                    Tool { glyph: "M5 15 L12 8 L19 15"; clicked => { root.find-next(false); } }
+                    Tool { glyph: "M5 9 L12 16 L19 9"; clicked => { root.find-next(true); } }
+                    replace-field := TextField {
+                        horizontal-stretch: 2;
+                        visible: !root.only-read;
+                        placeholder: root.texts.replace-hint;
+                        accepted => { root.replace-one(); }
+                    }
+                    if !root.only-read: Button { text: root.texts.replace; clicked => { root.replace-one(); } }
+                    if !root.only-read: Button { text: root.texts.replace-all; clicked => { root.replace-all(); } }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.field;
+                clip: true;
+                page := Flickable {
+                    visible: !root.only-read;
+                    width: parent.width;
+                    height: parent.height;
+                    interactive: false;
+                    content-width: root.wrap ? self.width : max(self.width, input.preferred-width + 40px);
+                    content-height: max(self.height, input.preferred-height + 24px);
+                    input := TextInput {
+                        x: 14px;
+                        y: 10px;
+                        width: page.content-width - 28px;
+                        height: page.content-height - 20px;
+                        single-line: false;
+                        wrap: root.wrap ? TextWrap.word-wrap : TextWrap.no-wrap;
+                        font-family: "Consolas";
+                        font-size: root.size;
+                        color: Theme.text;
+                        selection-background-color: Theme.accent.with-alpha(0.55);
+                        selection-foreground-color: Theme.bright;
+                        page-height: page.height;
+                        edited => { root.edited(); }
+                        cursor-position-changed(p) => {
+                            if p.y + self.y + page.content-y < 8px { page.content-y = min(0px, 8px - p.y - self.y); }
+                            if p.y + self.y + page.content-y + root.row-height + 8px > page.height { page.content-y = page.height - p.y - self.y - root.row-height - 8px; }
+                            if !root.wrap {
+                                if p.x + self.x + page.content-x < 12px { page.content-x = min(0px, 12px - p.x - self.x); }
+                                if p.x + self.x + page.content-x + 24px > page.width { page.content-x = page.width - p.x - self.x - 24px; }
+                            }
+                            root.moved();
+                        }
+                    }
+                }
+                if !root.only-read && page.content-height > page.height: Rectangle {
+                    x: parent.width - 12px;
+                    width: 12px;
+                    property <length> long: max(30px, self.height * (page.height / page.content-height));
+                    bar := TouchArea {
+                        moved => {
+                            if self.pressed {
+                                page.content-y = -Math.clamp((self.mouse-y - parent.long / 2) / (parent.height - parent.long), 0, 1) * (page.content-height - page.height);
+                            }
+                        }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down {
+                                page.content-y = -Math.clamp((self.mouse-y - parent.long / 2) / (parent.height - parent.long), 0, 1) * (page.content-height - page.height);
+                            }
+                        }
+                    }
+                    Rectangle {
+                        x: 3px;
+                        y: -page.content-y / (page.content-height - page.height) * (parent.height - parent.long);
+                        width: 6px;
+                        height: parent.long;
+                        border-radius: 3px;
+                        background: Theme.dim.with-alpha(bar.has-hover || bar.pressed ? 0.8 : 0.45);
+                    }
+                }
+                big := ListView {
+                    visible: root.only-read;
+                    width: parent.width;
+                    height: parent.height;
+                    for t[i] in root.lines: Rectangle {
+                        height: root.row-height;
+                        background: i == root.line ? Theme.selected : transparent;
+                        Text {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            height: parent.height;
+                            text: t;
+                            color: Theme.text;
+                            font-family: "Consolas";
+                            font-size: root.size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 26px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 20px;
+                Text { horizontal-stretch: 1; text: root.place; color: Theme.dim; font-size: 9pt; vertical-alignment: center; }
+                Text { text: round(root.size / 14px * 100) + "%"; color: Theme.dim; font-size: 9pt; vertical-alignment: center; }
+                Text { text: root.facts; color: Theme.dim; font-size: 9pt; vertical-alignment: center; }
+            }
+        }
+
+        if root.asking: Rectangle {
+            background: #00000099;
+            TouchArea { }
+            Rectangle {
+                width: min(parent.width - 40px, 440px);
+                height: box.preferred-height;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.window;
+                box := VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    Text { text: root.texts.ask-heading; color: Theme.text; font-size: 12pt; font-weight: 600; }
+                    Text { text: root.texts.ask-text; color: Theme.text; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button { text: root.texts.ask-save; primary: true; clicked => { root.answered(0); } }
+                        Button { text: root.texts.ask-discard; clicked => { root.answered(1); } }
+                        Button { text: root.texts.ask-cancel; clicked => { root.answered(2); } }
+                    }
+                }
+            }
+        }
+    }
+}

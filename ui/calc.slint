@@ -1,0 +1,143 @@
+// `delfin.exe --calc`: the calculator. What was worked out stays above, like
+// on a paper strip.
+
+import { ListView } from "std-widgets.slint";
+import { Backdrop, Theme } from "theme.slint";
+import { TitleBar } from "widgets.slint";
+
+export struct CalcLine {
+    sum: string,
+    result: string,
+}
+
+export struct CalcKey {
+    text: string,
+    kind: int,          // 0 digit, 1 sign, 2 function, 3 the one that works it out
+}
+
+export component Calculator inherits Window {
+    in property <string> window-title;
+    in property <[CalcLine]> lines;
+    in property <[CalcKey]> keys;           // five in a row
+    in-out property <string> sum <=> input.text;
+    in property <string> result;            // of what is typed so far
+    in property <bool> is-error;
+    in property <string> nothing;           // no history yet
+
+    callback pressed(int);
+    callback edited();
+    callback done();                        // Enter
+    callback clear();                       // Esc
+    callback take(int);                     // a line of the strip: its result goes on
+    callback copy(int);
+
+    public function focus-input() { input.focus(); }
+    public function caret-to-end() { input.set-selection-offsets(root.end, root.end); }
+    in property <int> end;
+    public function type(s: string) {
+        // At the caret, instead of what is selected.
+        root.insert(s, input.anchor-position-byte-offset, input.cursor-position-byte-offset);
+        input.focus();
+    }
+    callback insert(string, int, int);
+    public function caret(at: int) { input.set-selection-offsets(at, at); }
+    public function to-bottom() { strip.content-y = min(0px, strip.visible-height - strip.content-height); }
+
+    title: root.window-title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 360px;
+    preferred-height: 600px;
+    min-width: 320px;
+    min-height: 460px;
+
+    Backdrop { }
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape { root.clear(); return accept; }
+            if e.text == Key.Return || e.text == "=" { root.done(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            TitleBar { title: root.window-title; }
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 60px;
+                if root.lines.length == 0: Text { text: root.nothing; color: Theme.dim; }
+                strip := ListView {
+                    width: parent.width;
+                    height: parent.height;
+                    for l[i] in root.lines: Rectangle {
+                        height: 46px;
+                        background: ta.has-hover ? Theme.hover : transparent;
+                        ta := TouchArea {
+                            clicked => { root.take(i); }
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.copy(i); }
+                            }
+                        }
+                        Text { x: 16px; y: 5px; width: parent.width - 32px; text: l.sum; color: Theme.dim; font-size: 9pt; horizontal-alignment: right; overflow: elide; }
+                        Text { x: 16px; y: 21px; width: parent.width - 32px; text: l.result; color: Theme.text; font-size: 12pt; horizontal-alignment: right; overflow: elide; }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            Rectangle {
+                height: 84px;
+                clip: true;
+                input := TextInput {
+                    x: 16px;
+                    y: 8px;
+                    width: parent.width - 32px;
+                    height: 34px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    single-line: true;
+                    font-size: 15pt;
+                    color: Theme.text;
+                    selection-background-color: Theme.accent.with-alpha(0.55);
+                    selection-foreground-color: Theme.bright;
+                    edited => { root.edited(); }
+                }
+                Text {
+                    x: 16px;
+                    y: 42px;
+                    width: parent.width - 32px;
+                    height: 36px;
+                    text: root.result;
+                    color: root.is-error ? Theme.danger : Theme.accent;
+                    font-size: root.is-error ? 10pt : 18pt;
+                    font-weight: root.is-error ? 400 : 600;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            pad := Rectangle {
+                property <length> gap: 5px;
+                property <int> rows: ceil(root.keys.length / 5);
+                property <length> key-height: 42px;
+                height: self.rows * (self.key-height + self.gap) + 7px;
+                for k[i] in root.keys: Rectangle {
+                    property <length> w: (pad.width - 20px - 4 * pad.gap) / 5;
+                    x: 10px + mod(i, 5) * (self.w + pad.gap);
+                    y: floor(i / 5) * (pad.key-height + pad.gap);
+                    width: self.w;
+                    height: pad.key-height;
+                    border-radius: 6px;
+                    background: k.kind == 3 ? (key.pressed ? Theme.accent.darker(0.15) : key.has-hover ? Theme.accent.brighter(0.12) : Theme.accent)
+                        : key.pressed ? Theme.pressed : key.has-hover ? Theme.hover : k.kind == 0 ? Theme.field : Theme.faint;
+                    accessible-role: button;
+                    accessible-label: k.text;
+                    key := TouchArea { clicked => { root.pressed(i); } }
+                    Text {
+                        text: k.text;
+                        color: k.kind == 3 ? Theme.bright : k.kind == 2 ? Theme.dim : Theme.text;
+                        font-size: k.kind == 2 ? 10.5pt : 13pt;
+                    }
+                }
+            }
+        }
+    }
+}
