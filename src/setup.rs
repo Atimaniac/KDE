@@ -186,16 +186,14 @@ fn explorer_running() -> bool {
 /// Close a running Delfin shell (the panel window), if any.
 fn close_running_shell() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
-    // The Slint panel, and the one of versions before 0.9.
-    let mut any = false;
-    for title in ["Delfin Panel (Slint)", "Delfin Panel"] {
-        let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
-        unsafe {
-            let h = FindWindowW(std::ptr::null(), title.as_ptr());
-            if !h.is_null() {
-                PostMessageW(h, WM_CLOSE, 0, 0);
-                any = true;
-            }
+    // The panel of versions before 0.9 is closed like any window.
+    let mut any = crate::theme::quit_shell();
+    let title: Vec<u16> = "Delfin Panel".encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let h = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !h.is_null() {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+            any = true;
         }
     }
     any
@@ -211,6 +209,17 @@ fn switch_now() {
     // Give the old shell / Explorer a moment to go away (only one shell runs).
     let wait = if old_shell { 3 } else { 2 };
     run_hidden(&format!("ping -n {wait} 127.0.0.1 >nul & start \"\" \"{}\" --shell", exe.display()));
+}
+
+/// Explorer is the shell again, now and at the next sign-in.
+pub fn back_to_explorer() -> Result<(), String> {
+    crate::platform::uninstall_shell()?;
+    let had_shell = close_running_shell();
+    if had_shell || !explorer_running() {
+        // Once the shell is gone, so that Explorer becomes it.
+        run_hidden("ping -n 3 127.0.0.1 >nul & start \"\" explorer.exe");
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ uninstall

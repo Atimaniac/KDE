@@ -1,6 +1,6 @@
 //! The application launcher (Slint): search, categories, places, power.
 
-use super::{image_from_rgba, launch, PANEL_H};
+use super::{image_from_rgba, launch, panel_h};
 use crate::i18n::tr;
 use crate::shell::startmenu::{self, AppEntry, Category, Launch};
 use crate::shell::win;
@@ -12,11 +12,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::extras::{self, POWER};
 use super::{AppItem, Launcher, LauncherText};
 
 /// Launcher size in logical pixels.
 const LAUNCHER_W: f32 = 720.0;
 const LAUNCHER_H: f32 = 520.0;
+const TITLE: &str = "Delfin Launcher (Slint)";
 
 /// Places on the right of the launcher.
 #[derive(Clone, Copy)]
@@ -30,7 +32,6 @@ enum Place {
 }
 
 const PLACES: [Place; 6] = [Place::Home, Place::Documents, Place::Downloads, Place::Pictures, Place::Settings, Place::TaskManager];
-const POWER: [&str; 4] = ["Lock", "Log Out", "Restart", "Shut Down"];
 
 /// The launcher's data (UI thread only).
 pub struct Menu {
@@ -42,6 +43,8 @@ pub struct Menu {
     recent: Vec<String>,
     /// Icons by app name (names are unique after merging).
     icons: HashMap<String, Image>,
+    /// Of pins that aren't in the list.
+    extra_icons: RefCell<HashMap<PathBuf, Option<Image>>>,
     /// Filled by the icon thread: (app name, w, h, RGBA).
     icon_inbox: Arc<Mutex<Vec<(String, usize, usize, Vec<u8>)>>>,
     store: Option<std::sync::mpsc::Receiver<Vec<AppEntry>>>,
@@ -76,6 +79,7 @@ impl Menu {
             query: String::new(),
             recent: startmenu::load_recent(),
             icons: HashMap::new(),
+            extra_icons: RefCell::new(HashMap::new()),
             icon_inbox: Arc::new(Mutex::new(Vec::new())),
             hwnd: 0,
             shown_at: std::time::Instant::now(),
@@ -85,6 +89,30 @@ impl Menu {
         };
         m.load_icons(m.apps.clone());
         m
+    }
+
+    pub fn recent(&self) -> &[String] {
+        &self.recent
+    }
+
+    /// An app was started from the other start menu.
+    pub fn used(&mut self, name: &str) {
+        startmenu::push_recent(&mut self.recent, name);
+    }
+
+    /// The icon of an app, or of a pin that starts the same thing.
+    pub fn icon_of(&self, name: &str, target: &Launch) -> Option<Image> {
+        let same = |a: &AppEntry| match (&a.target, target) {
+            (Launch::Path(a), Launch::Path(b)) => a == b,
+            (Launch::Cmd(a), Launch::Cmd(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        };
+        let by_name = self.icons.get(name).or_else(|| self.apps.iter().find(|a| same(a)).and_then(|a| self.icons.get(&a.name)));
+        by_name.cloned().or_else(|| {
+            let Launch::Path(p) = target else { return None };
+            let mut extra = self.extra_icons.borrow_mut();
+            extra.entry(p.clone()).or_insert_with(|| win::file_icon_rgba(p, true).and_then(|(w, h, px)| image_from_rgba(w, h, &px))).clone()
+        })
     }
 
     /// Everything the launcher lists (to find a Store app by its package).
@@ -177,6 +205,11 @@ impl Menu {
                     desc: a.desc.clone().into(),
                     has_icon: icon.is_some(),
                     icon: icon.unwrap_or_default(),
+                    glyph: match &a.target {
+                        Launch::Cmd(c) => super::start::glyph(c),
+                        _ => "",
+                    }
+                    .into(),
                     letter: a.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
                 }
             })
@@ -194,7 +227,7 @@ fn show_menu_list(l: &Launcher, m: &mut Menu) {
 /// corner is `corner` (screen pixels), at that monitor's `scale`.
 pub fn open_launcher(l: &Launcher, m: &mut Menu, corner: (i32, i32), scale: f32) {
     let window = l.window();
-    let panel = (PANEL_H * scale).round() as i32;
+    let panel = (panel_h() * scale).round() as i32;
     window.set_size(slint::LogicalSize::new(LAUNCHER_W, LAUNCHER_H));
     let height = (LAUNCHER_H * scale).round() as i32;
     window.set_position(slint::PhysicalPosition::new(corner.0, corner.1 - panel - height));
@@ -208,16 +241,12 @@ pub fn open_launcher(l: &Launcher, m: &mut Menu, corner: (i32, i32), scale: f32)
     let _ = l.show();
     m.open = true;
     m.shown_at = std::time::Instant::now();
-    if m.hwnd == 0 {
-        m.hwnd = win::find_window("Delfin Launcher (Slint)").filter(|&h| win::pid_of(h) == std::process::id()).unwrap_or(0);
-        if m.hwnd != 0 {
-            unsafe {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW};
-                let ex = GetWindowLongPtrW(m.hwnd as _, -20);
-                SetWindowLongPtrW(m.hwnd as _, -20, ex | 0x0000_0080); // WS_EX_TOOLWINDOW
-            }
-        }
+    m.hwnd = win::find_window(TITLE).filter(|&h| win::pid_of(h) == std::process::id()).unwrap_or(0);
+    if m.hwnd != 0 {
+        super::tool_window(m.hwnd, false);
+        crate::shell::anim::prepare_open(m.hwnd as _);
     }
+    crate::glass::window_moved();
     if m.hwnd != 0 {
         win::switch_to(m.hwnd);
     }
@@ -228,6 +257,7 @@ pub fn open_launcher(l: &Launcher, m: &mut Menu, corner: (i32, i32), scale: f32)
 pub fn close_launcher(l: &Launcher, m: &mut Menu) {
     if m.open {
         m.open = false;
+        crate::shell::anim::play_close(TITLE);
         let _ = l.hide();
     }
 }
@@ -266,6 +296,7 @@ fn place_label(p: Place) -> &'static str {
 
 pub fn setup_launcher(menu: Rc<RefCell<Menu>>) -> Result<Launcher, slint::PlatformError> {
     let l = Launcher::new()?;
+    crate::glass::dress(&l);
     let strings = |v: Vec<&str>| ModelRc::new(VecModel::from(v.into_iter().map(SharedString::from).collect::<Vec<_>>()));
     l.set_categories(strings(Category::LIST.iter().map(|c| c.label()).collect()));
     l.set_places(strings(PLACES.iter().map(|&p| place_label(p)).collect()));
@@ -346,12 +377,7 @@ pub fn setup_launcher(menu: Rc<RefCell<Menu>>) -> Result<Launcher, slint::Platfo
             return;
         }
         close_launcher(&l, &mut m);
-        match i {
-            0 => win::run_hidden("rundll32.exe user32.dll,LockWorkStation"),
-            1 => win::run_hidden("shutdown /l"),
-            2 => win::run_hidden("shutdown /r /t 0"),
-            _ => win::run_hidden("shutdown /s /t 0"),
-        }
+        extras::power(i);
     });
 
     // Closed by the system (Alt+F4): Slint hides the window, we note it.
@@ -375,8 +401,10 @@ pub fn setup_launcher(menu: Rc<RefCell<Menu>>) -> Result<Launcher, slint::Platfo
 
 /// Close the launcher when another window comes to the front (Explorer's
 /// start menu does the same), disarm power buttons, pick up background work.
-pub fn tick_launcher(l: &Launcher, m: &mut Menu) {
-    if m.poll() && m.open {
+/// True when there are new apps or icons.
+pub fn tick_launcher(l: &Launcher, m: &mut Menu) -> bool {
+    let news = m.poll();
+    if news && m.open {
         let selected = l.get_selected();
         show_menu_list(l, m);
         l.set_selected(selected);
@@ -401,4 +429,5 @@ pub fn tick_launcher(l: &Launcher, m: &mut Menu) {
             close_launcher(l, m);
         }
     }
+    news
 }

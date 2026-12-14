@@ -10,12 +10,16 @@
 //! `shell::pins`, …). Nothing redraws on a timer: the timers read the system
 //! and touch the models (which is what makes Slint draw) only on a change.
 
+mod extras;
 mod flyouts;
 mod keys;
 mod launcher;
+mod start;
 mod switcher;
 mod vdesk;
 
+use crate::config::Config;
+use crate::shell::panelcfg::PanelCfg;
 use crate::shell::startmenu::Launch;
 use crate::shell::{desktop, explorer_catch, kbd, pins, quick, startup, sysevents, tray, win};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
@@ -29,10 +33,45 @@ use std::time::{Duration, Instant};
 // The generated components (`ui/*.slint`).
 pub(crate) use crate::ui::*;
 
+/// The dock-like panel (large icons, no titles) is on.
+static SLIM: AtomicBool = AtomicBool::new(false);
+
 /// Panel height in logical pixels (the .slint file lays out for this).
 /// Not lower: Windows makes no window shorter than 39 pixels (SM_CYMINTRACK),
 /// and a panel it stretched no longer sits on the screen's edge.
-pub(crate) const PANEL_H: f32 = 40.0;
+pub(crate) fn panel_h() -> f32 {
+    if SLIM.load(Ordering::Relaxed) {
+        52.0
+    } else {
+        40.0
+    }
+}
+
+/// Settings were changed (see `theme::notify_shell`).
+static LOOK_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Someone asked the shell to end (see `theme::quit_shell`).
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+/// Wait on a thread of its own for a named event, and raise a flag.
+fn watch_event(name: &'static str, flag: &'static AtomicBool) {
+    std::thread::spawn(move || unsafe {
+        use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+        let ev = CreateEventW(std::ptr::null(), 0, 0, win::wide(name).as_ptr());
+        while !ev.is_null() && WaitForSingleObject(ev, INFINITE) == 0 {
+            flag.store(true, Ordering::Relaxed);
+        }
+    });
+}
+
+/// No button on the panel; with `still`, never takes the focus either.
+pub(crate) fn tool_window(h: isize, still: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW};
+    unsafe {
+        let ex = GetWindowLongPtrW(h as _, -20 /* GWL_EXSTYLE */);
+        // WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE
+        SetWindowLongPtrW(h as _, -20, ex | 0x0000_0080 | if still { 0x0800_0000 } else { 0 });
+    }
+}
 const TITLE: &str = "Delfin Panel (Slint)";
 
 /// The tray thread sets this; the UI thread picks it up on its next tick.
@@ -187,20 +226,149 @@ struct State {
     seconds: u32,
     /// The wired adapter that is up, read every few seconds.
     wired: Option<String>,
+    look: PanelCfg,
+    /// Minimised windows hide in the notification area (a setting), and those that did.
+    minimize_to_tray: bool,
+    shelved: Vec<isize>,
+    big_icons: BigIcons,
+    /// All icons of the notification area are shown, not only the chosen ones.
+    tray_open: bool,
+    balloons: Vec<tray::Balloon>,
     /// The desktop (wallpaper and icons) is up: started once Explorer's isn't there.
     desktop_started: bool,
+}
+
+/// Large icons of programs, for the dock: read on a thread of their own (a
+/// 256-pixel icon takes a few milliseconds).
+struct BigIcons {
+    map: HashMap<PathBuf, Option<Image>>,
+    ask: std::sync::mpsc::Sender<PathBuf>,
+    done: std::sync::mpsc::Receiver<(PathBuf, Option<(usize, usize, Vec<u8>)>)>,
+    asked: HashSet<PathBuf>,
+}
+
+impl BigIcons {
+    fn new() -> Self {
+        let (ask, wanted) = std::sync::mpsc::channel::<PathBuf>();
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            unsafe {
+                windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0x2);
+            }
+            while let Ok(p) = wanted.recv() {
+                let icon = win::dock_icon_rgba(&p).and_then(|(w, h, px)| {
+                    // The panel shows 40 pixels (80 on a large scale).
+                    let img = image::RgbaImage::from_raw(w as u32, h as u32, px)?;
+                    let img = if w > 96 { image::imageops::resize(&img, 96, 96, image::imageops::FilterType::Triangle) } else { img };
+                    Some((img.width() as usize, img.height() as usize, img.into_raw()))
+                });
+                if tx.send((p, icon)).is_err() {
+                    break;
+                }
+            }
+        });
+        BigIcons { map: HashMap::new(), ask, done, asked: HashSet::new() }
+    }
+
+    /// True when some arrived.
+    fn poll(&mut self) -> bool {
+        let mut any = false;
+        while let Ok((p, px)) = self.done.try_recv() {
+            self.map.insert(p, px.and_then(|(w, h, px)| image_from_rgba(w, h, &px)));
+            any = true;
+        }
+        any
+    }
+
+    fn get(&mut self, p: &std::path::Path) -> Option<Image> {
+        if let Some(i) = self.map.get(p) {
+            return i.clone();
+        }
+        if self.asked.insert(p.to_path_buf()) {
+            let _ = self.ask.send(p.to_path_buf());
+        }
+        None
+    }
+}
+
+/// The start menus: the launcher window and the full screen.
+#[derive(Clone)]
+struct Menus {
+    menu: Rc<RefCell<launcher::Menu>>,
+    launcher: slint::Weak<Launcher>,
+    start: Rc<RefCell<start::Start>>,
+}
+
+impl Menus {
+    fn close(&self) {
+        if let Some(l) = self.launcher.upgrade() {
+            launcher::close_launcher(&l, &mut self.menu.borrow_mut());
+        }
+        self.start.borrow_mut().close();
+    }
+}
+
+// ---------------------------------------------------------------- windows hidden in the tray
+
+/// Remember them on disk, so they can be shown again if the shell is
+/// restarted (a hidden window would otherwise stay invisible).
+fn shelved_file() -> PathBuf {
+    std::env::temp_dir().join("delfin-shelved.txt")
+}
+
+fn save_shelved(list: &[isize]) {
+    let text: Vec<String> = list.iter().map(|h| h.to_string()).collect();
+    let _ = std::fs::write(shelved_file(), text.join("\n"));
+}
+
+fn restore_leftover_shelved() {
+    if let Ok(text) = std::fs::read_to_string(shelved_file()) {
+        for h in text.lines().filter_map(|l| l.trim().parse::<isize>().ok()) {
+            if win::is_window(h) {
+                win::unhide(h);
+            }
+        }
+    }
+    let _ = std::fs::remove_file(shelved_file());
+}
+
+/// The look from the settings: at the start and whenever they change.
+fn apply_look(s: &mut State) {
+    let c = Config::load();
+    s.look = PanelCfg::load();
+    s.minimize_to_tray = c.minimize_to_tray;
+    if !s.minimize_to_tray {
+        for h in std::mem::take(&mut s.shelved) {
+            win::unhide(h);
+        }
+        save_shelved(&s.shelved);
+    }
+    SLIM.store(s.look.slim, Ordering::Relaxed);
+    crate::shell::anim::configure(c.win_fx, c.win_fx_speed);
+    for p in s.panels.iter_mut() {
+        p.ui.set_slim(s.look.slim);
+        p.ui.set_centre(s.look.centre);
+        p.hwnd = 0; // place again: another height
+        p.last_rows.clear(); // other icons
+        p.slots.clear();
+    }
+    TRAY_DIRTY.store(true, Ordering::Relaxed);
+    s.last_tray.clear();
 }
 
 // ---------------------------------------------------------------- run
 
 pub fn run() -> Result<(), slint::PlatformError> {
-    if !win::single_instance("Local\\DelfinShellSlint") {
+    if !win::single_instance("Local\\DelfinShell") {
         return Ok(());
     }
     crate::shell::shell_log("slint shell started");
     sysevents::start();
     explorer_catch::start();
     vdesk::spawn_hotkeys();
+    restore_leftover_shelved();
+    watch_event(crate::theme::SHELL_EVENT, &LOOK_CHANGED);
+    watch_event(crate::theme::QUIT_EVENT, &QUIT);
 
     // The tray host must exist before startup apps run, or they decide there is
     // no taskbar. Next to Explorer (test mode) its tray stays in charge.
@@ -230,17 +398,26 @@ pub fn run() -> Result<(), slint::PlatformError> {
         wifi: quick::Wifi::start(eframe::egui::Context::default()),
         seconds: 0,
         wired: quick::wired_name(),
+        look: PanelCfg::default(),
+        minimize_to_tray: false,
+        shelved: Vec::new(),
+        big_icons: BigIcons::new(),
+        tray_open: false,
+        balloons: Vec::new(),
         desktop_started: false,
     }));
+    apply_look(&mut state.borrow_mut());
 
     let menu = Rc::new(RefCell::new(launcher::Menu::new()));
     let launcher = launcher::setup_launcher(menu.clone())?;
 
     let fly = flyouts::setup(&state)?;
     let switch = switcher::setup()?;
+    let menus = Menus { start: start::setup(&state, &menu)?, menu: menu.clone(), launcher: launcher.as_weak() };
+    let extra = extras::setup(&state, &fly)?;
 
-    build_panels(&state, &menu, &launcher, &fly)?;
-    keys::start(state.clone(), menu.clone(), launcher.as_weak(), fly.clone(), switch.clone());
+    build_panels(&state, &menus, &fly, &extra)?;
+    keys::start(state.clone(), menus.clone(), fly.clone(), extra.clone(), switch.clone());
 
     // Startup apps, once per sign-in (Explorer does this, and we may be the shell).
     if !win::explorer_running() && win::first_shell_start_this_session() {
@@ -252,19 +429,27 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let fast = Timer::default();
     {
         let st = state.clone();
-        let menu = menu.clone();
+        let menus = menus.clone();
         let fly = fly.clone();
+        let extra = extra.clone();
         let switch = switch.clone();
-        let launcher_weak = launcher.as_weak();
         fast.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            if QUIT.swap(false, Ordering::Relaxed) {
+                crate::shell::shell_log("asked to end");
+                let _ = slint::quit_event_loop();
+                return;
+            }
+            if LOOK_CHANGED.swap(false, Ordering::Relaxed) {
+                apply_look(&mut st.borrow_mut());
+                extra.borrow_mut().reload();
+                crate::glass::reload();
+            }
             // The keyboard hook leaves the volume, media and Windows keys to Explorer while it runs.
             win::EXPLORER_PRESENT.store(win::explorer_running(), Ordering::Relaxed);
             switch.borrow_mut().tick();
             let events = sysevents::take();
             if events & (sysevents::DISPLAY | sysevents::SESSION) != 0 {
-                if let Some(l) = launcher_weak.upgrade() {
-                    let _ = rebuild_if_monitors_changed(&st, &menu, &l, &fly);
-                }
+                let _ = rebuild_if_monitors_changed(&st, &menus, &fly, &extra);
                 for p in st.borrow_mut().panels.iter_mut() {
                     p.hwnd = 0; // place again (size, scale, work area)
                 }
@@ -275,12 +460,18 @@ pub fn run() -> Result<(), slint::PlatformError> {
             // Nobody sees the panel while the screen is locked or the PC sleeps.
             if sysevents::locked() {
                 fly.borrow_mut().close_all();
+                extra.borrow_mut().close_all();
                 switch.borrow_mut().close();
                 return;
             }
             fly.borrow_mut().tick();
-            if let Some(l) = launcher_weak.upgrade() {
-                launcher::tick_launcher(&l, &mut menu.borrow_mut());
+            let news = menus.launcher.upgrade().is_some_and(|l| launcher::tick_launcher(&l, &mut menus.menu.borrow_mut()));
+            {
+                let mut full = menus.start.borrow_mut();
+                full.tick();
+                if news {
+                    full.refresh();
+                }
             }
             let mut s = st.borrow_mut();
             let own = s.own_pid;
@@ -305,6 +496,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 refresh_tray(&mut s);
             }
             keep_on_top(&mut s);
+            let balloons = std::mem::take(&mut s.balloons);
+            let mut x = extra.borrow_mut();
+            x.balloons(balloons, &s);
+            x.tick(&s);
         });
     }
 
@@ -312,6 +507,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let fly = fly.clone();
+        let extra = extra.clone();
         let tick = move || {
             if sysevents::locked() {
                 return;
@@ -330,6 +526,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             show_status(&s);
             fly.borrow_mut().refresh_mixer(&s);
+            extra.borrow_mut().slow_tick(&s);
             for (i, p) in s.panels.iter().enumerate() {
                 if p.ui.get_clock_time() != t {
                     p.ui.set_clock_time(t.clone());
@@ -355,6 +552,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let fly = fly.clone();
         let l_weak = launcher.as_weak();
         let m = menu.clone();
+        let (extra, full) = (extra.clone(), menus.start.clone());
         let t = Timer::default();
         let step = Rc::new(std::cell::Cell::new(0));
         t.start(TimerMode::Repeated, Duration::from_millis(2500), move || {
@@ -395,6 +593,30 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 3 => {
                     fly.borrow().snapshot_calendar("snap-calendar.png");
                     fly.borrow_mut().close_all();
+                    let mut x = extra.borrow_mut();
+                    x.announce("Delfin", "snap");
+                    x.toggle_quick(&st.borrow());
+                    x.show_volume(&st.borrow());
+                    let extra = extra.clone();
+                    Timer::single_shot(Duration::from_millis(700), move || extra.borrow().snapshot_volume());
+                }
+                4 => {
+                    extra.borrow().snapshot();
+                    extra.borrow_mut().toggle_centre(&st.borrow());
+                }
+                5 => {
+                    extra.borrow().snapshot();
+                    extra.borrow_mut().close_all();
+                    let m = st.borrow().panels[0].monitor.rect;
+                    full.borrow_mut().open(m);
+                }
+                6 => {
+                    full.borrow().snapshot("snap-start.png");
+                    full.borrow_mut().close();
+                }
+                // `--snap-quit`: done.
+                7 if std::env::args().any(|a| a == "--snap-quit") => {
+                    let _ = slint::quit_event_loop();
                 }
                 _ => {}
             }
@@ -402,10 +624,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
         t
     });
 
-    let r = slint::run_event_loop();
+    // (Not until the last window closes: some are always shown, out of sight.)
+    let r = slint::run_event_loop_until_quit();
     {
         let mut s = state.borrow_mut();
         s.desks.show_all();
+        for h in std::mem::take(&mut s.shelved) {
+            win::unhide(h);
+        }
+        save_shelved(&[]);
         if s.work_areas_set {
             for p in &s.panels {
                 set_work_area(&p.monitor, 0);
@@ -421,9 +648,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
 /// One panel per monitor, with its callbacks.
 fn build_panels(
     state: &Rc<RefCell<State>>,
-    menu: &Rc<RefCell<launcher::Menu>>,
-    launcher: &Launcher,
+    menus: &Menus,
     fly: &Rc<RefCell<flyouts::Flyouts>>,
+    extra: &Rc<RefCell<extras::Extras>>,
 ) -> Result<(), slint::PlatformError> {
     let mons = monitors();
     let mut built = Vec::new();
@@ -434,7 +661,15 @@ fn build_panels(
         let tray_model = Rc::new(VecModel::<TrayItem>::default());
         ui.set_tasks(ModelRc::from(tasks.clone()));
         ui.set_tray(ModelRc::from(tray_model.clone()));
-        wire_panel(&ui, i, state, menu, launcher, fly);
+        wire_panel(&ui, i, state, menus, fly, extra);
+        {
+            let s = state.borrow();
+            ui.set_slim(s.look.slim);
+            ui.set_centre(s.look.centre);
+        }
+        crate::glass::dress(&ui);
+        // The shell ends when it is asked to, not when something closes its panel.
+        ui.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
         ui.show()?;
         built.push(PanelSlot {
             ui,
@@ -460,9 +695,9 @@ fn build_panels(
 /// Monitors added, removed or moved: a new set of panels.
 fn rebuild_if_monitors_changed(
     state: &Rc<RefCell<State>>,
-    menu: &Rc<RefCell<launcher::Menu>>,
-    launcher: &Launcher,
+    menus: &Menus,
     fly: &Rc<RefCell<flyouts::Flyouts>>,
+    extra: &Rc<RefCell<extras::Extras>>,
 ) -> Result<(), slint::PlatformError> {
     let now = monitors();
     let same = {
@@ -482,32 +717,95 @@ fn rebuild_if_monitors_changed(
         }
     }
     fly.borrow_mut().close_all();
-    build_panels(state, menu, launcher, fly)
+    extra.borrow_mut().close_all();
+    build_panels(state, menus, fly, extra)
 }
 
 fn wire_panel(
     ui: &Panel,
     index: usize,
     state: &Rc<RefCell<State>>,
-    menu: &Rc<RefCell<launcher::Menu>>,
-    launcher: &Launcher,
+    menus: &Menus,
     fly: &Rc<RefCell<flyouts::Flyouts>>,
+    extra: &Rc<RefCell<extras::Extras>>,
 ) {
     {
         let st = state.clone();
-        let m = menu.clone();
+        let m = menus.clone();
         let f = fly.clone();
-        let l_weak = launcher.as_weak();
+        let x = extra.clone();
         ui.on_launcher(move || {
-            if let Some(l) = l_weak.upgrade() {
-                toggle_launcher(&st, &m, &l, &f, index);
+            x.borrow_mut().close_all();
+            toggle_launcher(&st, &m, &f, index);
+        });
+    }
+    {
+        let st = state.clone();
+        let x = extra.clone();
+        ui.on_hover(move |id, text, at, on| {
+            if let (Ok(mut x), Ok(s)) = (x.try_borrow_mut(), st.try_borrow()) {
+                x.hover(&s, index, on.then_some((id, text.as_str())), at);
             }
         });
     }
     {
         let st = state.clone();
+        let (f, x) = (fly.clone(), extra.clone());
+        ui.on_bell_left(move || {
+            f.borrow_mut().close_all();
+            x.borrow_mut().toggle_centre(&st.borrow());
+        });
+    }
+    {
+        let x = extra.clone();
+        let st = state.clone();
+        ui.on_bell_right(move || {
+            let mut x = x.borrow_mut();
+            x.dnd = !x.dnd;
+            x.slow_tick(&st.borrow());
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_tray_toggle(move || {
+            let mut s = st.borrow_mut();
+            s.tray_open = !s.tray_open;
+            s.last_tray.clear();
+            refresh_tray(&mut s);
+        });
+    }
+    {
+        let st = state.clone();
+        ui.on_tray_choose(move || {
+            let st = st.clone();
+            // The menu waits for a choice: after this callback, with nothing borrowed.
+            Timer::single_shot(Duration::from_millis(10), move || choose_tray(&st));
+        });
+    }
+    {
+        let st = state.clone();
+        let x = extra.clone();
+        ui.on_usb_left(move || {
+            let (st, x) = (st.clone(), x.clone());
+            Timer::single_shot(Duration::from_millis(10), move || {
+                let drives = x.borrow().usb_drives.clone();
+                let owner = st.borrow().panels.first().map_or(0, |p| p.hwnd);
+                let entries = drives
+                    .into_iter()
+                    .map(|d| crate::popup::item(&crate::i18n::trf("Eject {}", &[&format!("{} ({}:)", d.label, d.letter)]), "", d))
+                    .collect();
+                if let Some(d) = crate::popup::show(owner, entries) {
+                    x.borrow_mut().eject(d);
+                }
+            });
+        });
+    }
+    {
+        let st = state.clone();
         let f = fly.clone();
+        let x = extra.clone();
         ui.on_task_left(move |id| {
+            x.borrow_mut().close_all();
             f.borrow_mut().close_all();
             let s = st.borrow();
             let Some(slot) = slot_of(&s, index, id) else { return };
@@ -542,9 +840,11 @@ fn wire_panel(
     {
         // Right click on a task or a pin: its menu.
         let st = state.clone();
-        let m = menu.clone();
+        let m = menus.menu.clone();
         let f = fly.clone();
+        let x = extra.clone();
         ui.on_task_right(move |id| {
+            x.borrow_mut().close_all();
             let s = st.borrow();
             let Some(slot) = slot_of(&s, index, id) else { return };
             let Some(at) = flyouts::Anchor::of(&s, index) else { return };
@@ -568,6 +868,15 @@ fn wire_panel(
         let st = state.clone();
         ui.on_tray_click(move |id, kind| {
             let s = st.borrow();
+            if id < 0 {
+                // A window that hid there.
+                let h = s.shelved.get((-id - 1) as usize).copied();
+                drop(s);
+                if let Some(h) = h {
+                    unshelve(&mut st.borrow_mut(), h);
+                }
+                return;
+            }
             let Some(ic) = s.tray_rows.get(id as usize) else { return };
             let (x, y) = cursor();
             // Programs ask where their icon is (Shell_NotifyIconGetRect) before
@@ -582,12 +891,21 @@ fn wire_panel(
             tray::click(ic, kind, (x, y));
         });
     }
-    ui.on_net_left(|| launch(&Launch::Cmd("ms-settings:network".into())));
+    {
+        let st = state.clone();
+        let (f, x) = (fly.clone(), extra.clone());
+        ui.on_net_left(move || {
+            f.borrow_mut().close_all();
+            x.borrow_mut().toggle_quick(&st.borrow());
+        });
+    }
     ui.on_volume_right(|| launch(&Launch::Cmd("ms-settings:sound".into())));
     {
         let st = state.clone();
         let f = fly.clone();
+        let x = extra.clone();
         ui.on_volume_left(move || {
+            x.borrow_mut().close_all();
             let s = st.borrow();
             let Some(at) = flyouts::Anchor::of(&s, index) else { return };
             f.borrow_mut().toggle_mixer(at, &s);
@@ -634,7 +952,9 @@ fn wire_panel(
     {
         let st = state.clone();
         let f = fly.clone();
+        let x = extra.clone();
         ui.on_clock_left(move || {
+            x.borrow_mut().close_all();
             let Some(at) = flyouts::Anchor::of(&st.borrow(), index) else { return };
             f.borrow_mut().toggle_calendar(at);
         });
@@ -645,20 +965,28 @@ fn wire_panel(
 /// button, the Windows key, Alt+F1).
 fn toggle_launcher(
     state: &Rc<RefCell<State>>,
-    menu: &Rc<RefCell<launcher::Menu>>,
-    l: &Launcher,
+    menus: &Menus,
     fly: &Rc<RefCell<flyouts::Flyouts>>,
     index: usize,
 ) {
     fly.borrow_mut().close_all();
-    let (corner, scale) = {
+    let (corner, scale, full, monitor) = {
         let s = state.borrow();
         let Some(p) = s.panels.get(index) else { return };
-        ((p.monitor.rect[0], p.monitor.rect[3]), p.ui.window().scale_factor())
+        ((p.monitor.rect[0], p.monitor.rect[3]), p.ui.window().scale_factor(), s.look.full_menu, p.monitor.rect)
     };
-    let mut m = menu.borrow_mut();
+    let mut start = menus.start.borrow_mut();
+    if start.is_open() {
+        return start.close();
+    }
+    let Some(l) = menus.launcher.upgrade() else { return };
+    let l = &l;
+    let mut m = menus.menu.borrow_mut();
     if m.open {
         launcher::close_launcher(l, &mut m);
+    } else if full {
+        drop(m);
+        start.open(monitor);
     } else {
         launcher::open_launcher(l, &mut m, corner, scale);
     }
@@ -672,7 +1000,7 @@ fn place(p: &mut PanelSlot, own_pid: u32) {
     let m = p.monitor;
     // Move first: the window takes the scale of the monitor it is on.
     let scale = window.scale_factor();
-    let ph = (PANEL_H * scale).round() as i32;
+    let ph = (panel_h() * scale).round() as i32;
     window.set_position(slint::PhysicalPosition::new(m.rect[0], m.rect[3] - ph));
     window.set_size(slint::PhysicalSize::new((m.rect[2] - m.rect[0]) as u32, ph as u32));
 
@@ -686,12 +1014,7 @@ fn place(p: &mut PanelSlot, own_pid: u32) {
         return;
     }
     p.hwnd = h;
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW};
-        let ex = GetWindowLongPtrW(h as _, -20 /* GWL_EXSTYLE */);
-        // WS_EX_TOOLWINDOW (no taskbar button) | WS_EX_NOACTIVATE (never takes the focus)
-        SetWindowLongPtrW(h as _, -20, ex | 0x0000_0080 | 0x0800_0000);
-    }
+    tool_window(h, true);
     win::panel_on_top(h);
     p.covered = false;
 }
@@ -703,7 +1026,7 @@ fn apply_work_areas(s: &mut State) {
         return;
     }
     for p in &s.panels {
-        let ph = (PANEL_H * p.ui.window().scale_factor()).round() as i32;
+        let ph = (panel_h() * p.ui.window().scale_factor()).round() as i32;
         // Setting it tells every program (and us: sysevents raises DISPLAY,
         // which places the panels again), so only when it is not set yet.
         if work_bottom(&p.monitor) != Some(p.monitor.rect[3] - ph) {
@@ -913,9 +1236,16 @@ fn refresh_tasks(s: &mut State) {
         s.last_fg = fg;
     }
 
-    let windows = win::task_windows(s.own_pid);
+    let mut windows = win::task_windows(s.own_pid);
     s.ticks = s.ticks.wrapping_add(1);
-    let alive: HashSet<isize> = windows.iter().map(|w| w.hwnd).collect();
+    shelve_minimized(s, &mut windows);
+    let mut alive: HashSet<isize> = windows.iter().map(|w| w.hwnd).collect();
+    alive.extend(&s.shelved);
+    if s.big_icons.poll() {
+        for p in s.panels.iter_mut() {
+            p.last_rows.clear();
+        }
+    }
     s.win_exe.retain(|h, _| alive.contains(h));
     if vdesk::active() {
         let visible: Vec<isize> = windows.iter().map(|w| w.hwnd).collect();
@@ -963,6 +1293,7 @@ fn refresh_tasks(s: &mut State) {
     first.append(&mut per_panel[0]);
     per_panel[0] = first;
 
+    let slim = s.look.slim;
     let title_of = |h: isize| windows.iter().find(|w| w.hwnd == h).map(|w| w.title.clone()).unwrap_or_default();
     let last_fg = s.last_fg;
     for (pi, slots) in per_panel.into_iter().enumerate() {
@@ -982,6 +1313,21 @@ fn refresh_tasks(s: &mut State) {
             s.panels[pi].slots = slots;
             continue;
         }
+        // On the dock: the program's large icon (a host of other programs has none of its own).
+        let big: Vec<Option<Image>> = slots
+            .iter()
+            .map(|slot| {
+                if !slim {
+                    return None;
+                }
+                let path = match slot {
+                    Slot::Pin { index, .. } => pin_path(&s.pins[*index]),
+                    Slot::Window(h) => s.win_exe.get(h).filter(|e| !e.is_empty()).map(PathBuf::from).filter(|e| !is_host(e)),
+                };
+                path.and_then(|p| s.big_icons.get(&p))
+            })
+            .collect();
+        let Some(panel) = s.panels.get(pi) else { continue };
         let item = |i: usize, (id, title, active, running, count): &Row| {
             let (icon, letter) = match &slots[i] {
                 Slot::Pin { index, windows } => {
@@ -990,6 +1336,7 @@ fn refresh_tasks(s: &mut State) {
                 }
                 Slot::Window(h) => (s.win_icons.get(h).and_then(|(_, img)| img.clone()), title.clone()),
             };
+            let icon = big[i].clone().or(icon);
             TaskItem {
                 id: *id,
                 title: title.clone().into(),
@@ -1017,6 +1364,59 @@ fn refresh_tasks(s: &mut State) {
     }
 }
 
+/// Programs that only run others: their own icon says nothing.
+fn is_host(exe: &std::path::Path) -> bool {
+    const HOSTS: [&str; 8] = ["applicationframehost.exe", "javaw.exe", "java.exe", "python.exe", "pythonw.exe", "mmc.exe", "rundll32.exe", "wscript.exe"];
+    exe.file_name().is_some_and(|n| HOSTS.iter().any(|h| n.eq_ignore_ascii_case(h)))
+}
+
+/// "Minimize to tray": hide minimised windows; they show as icons there.
+fn shelve_minimized(s: &mut State, windows: &mut Vec<win::TaskWindow>) {
+    let before = s.shelved.len();
+    s.shelved.retain(|&h| win::is_window(h));
+    let mut changed = s.shelved.len() != before;
+    if s.minimize_to_tray {
+        for w in windows.iter().filter(|w| w.minimized) {
+            if !s.shelved.contains(&w.hwnd) {
+                win::hide(w.hwnd);
+                s.shelved.push(w.hwnd);
+                changed = true;
+            }
+        }
+        windows.retain(|w| !s.shelved.contains(&w.hwnd));
+    }
+    if changed {
+        save_shelved(&s.shelved);
+        s.last_tray.clear();
+        TRAY_DIRTY.store(true, Ordering::Relaxed);
+    }
+}
+
+fn unshelve(s: &mut State, h: isize) {
+    win::unhide(h);
+    s.shelved.retain(|&x| x != h);
+    save_shelved(&s.shelved);
+    s.last_tray.clear();
+    TRAY_DIRTY.store(true, Ordering::Relaxed);
+    win::switch_to(h);
+}
+
+/// The file whose icon a pin has.
+fn pin_path(p: &pins::Pin) -> Option<PathBuf> {
+    match &p.target {
+        Launch::Path(path) => Some(path.clone()),
+        Launch::Cmd(c) => {
+            let exe = c.split_whitespace().next().unwrap_or_default().trim_matches('"');
+            let exe = if exe.eq_ignore_ascii_case("wt.exe") { terminal() } else { exe };
+            if exe.eq_ignore_ascii_case("delfin") {
+                std::env::current_exe().ok()
+            } else {
+                in_path(exe)
+            }
+        }
+    }
+}
+
 /// The terminal to start: Windows Terminal when it is installed (it isn't on
 /// a plain Windows 10), else PowerShell.
 fn terminal() -> &'static str {
@@ -1028,16 +1428,7 @@ fn terminal() -> &'static str {
 }
 
 fn pin_icon(p: &pins::Pin) -> Option<Image> {
-    match &p.target {
-        Launch::Path(path) => win::file_icon_rgba(path, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px)),
-        Launch::Cmd(c) => {
-            // A command: the icon of the program it starts, when it's a plain exe.
-            let exe = c.split_whitespace().next().unwrap_or_default().trim_matches('"');
-            let exe = if exe.eq_ignore_ascii_case("wt.exe") { terminal() } else { exe };
-            let path = if exe.eq_ignore_ascii_case("delfin") { std::env::current_exe().ok()? } else { in_path(exe)? };
-            win::file_icon_rgba(&path, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px))
-        }
-    }
+    win::file_icon_rgba(&pin_path(p)?, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px))
 }
 
 /// A program named without a folder ("wt.exe"), found the way the command line would.
@@ -1074,18 +1465,71 @@ fn adopt_tray(s: &mut State) {
     s.tray_shared = start_tray_if_free();
 }
 
+/// The program an icon of the notification area belongs to: its file name.
+fn tray_program(hwnd: isize) -> String {
+    win::window_exe(hwnd).and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase())).unwrap_or_default()
+}
+
+/// Right click on the arrow: which icons are always shown.
+fn choose_tray(state: &Rc<RefCell<State>>) {
+    let (owner, entries) = {
+        let s = state.borrow();
+        let mut programs: Vec<(String, String)> = Vec::new();
+        if let Some(shared) = &s.tray_shared {
+            for i in shared.lock().unwrap_or_else(|p| p.into_inner()).icons.iter().filter(|i| !i.hidden) {
+                let p = tray_program(i.hwnd);
+                if !p.is_empty() && !programs.iter().any(|x| x.0 == p) {
+                    let tip = i.tip.lines().next().unwrap_or_default().trim().to_string();
+                    programs.push((p.clone(), if tip.is_empty() { p } else { tip }));
+                }
+            }
+        }
+        let entries = programs
+            .into_iter()
+            .map(|(p, name)| {
+                let on = s.look.tray_shown.contains(&p);
+                crate::popup::check(&crate::i18n::trf("Always show: {}", &[&name]), "", on, p)
+            })
+            .collect();
+        (s.panels.first().map_or(0, |p| p.hwnd), entries)
+    };
+    let Some(p) = crate::popup::show(owner, entries) else { return };
+    let mut c = PanelCfg::load();
+    if !c.tray_shown.remove(&p) {
+        c.tray_shown.insert(p);
+    }
+    c.save();
+    let mut s = state.borrow_mut();
+    s.look = c;
+    s.last_tray.clear();
+    refresh_tray(&mut s);
+}
+
 /// The notification area lives on the first panel.
 fn refresh_tray(s: &mut State) {
-    let Some(shared) = s.tray_shared.clone() else { return };
     let Some(model) = s.panels.first().map(|p| p.tray.clone()) else { return };
-    let icons: Vec<tray::TrayIcon> = {
-        let mut st = shared.lock().unwrap_or_else(|p| p.into_inner());
-        // Balloons: shown by the notification centre in a later stage; don't let them pile up.
-        st.balloons.clear();
-        st.icons.iter().filter(|i| !i.hidden && i.icon.is_some()).cloned().collect()
+    let all: Vec<tray::TrayIcon> = match &s.tray_shared {
+        Some(shared) => {
+            let mut st = shared.lock().unwrap_or_else(|p| p.into_inner());
+            s.balloons.append(&mut st.balloons);
+            // Programs that died without taking their icon away.
+            st.icons.retain(|i| win::is_window(i.hwnd));
+            st.icons.iter().filter(|i| !i.hidden && i.icon.is_some()).cloned().collect()
+        }
+        None => Vec::new(),
     };
+    // Only the chosen ones, until the arrow is clicked (with none chosen: all).
+    let chosen = !s.look.tray_shown.is_empty();
+    let hides = |i: &tray::TrayIcon| chosen && !s.look.tray_shown.contains(&tray_program(i.hwnd));
+    let more = all.iter().any(hides);
+    let icons: Vec<tray::TrayIcon> = if s.tray_open { all } else { all.into_iter().filter(|i| !hides(i)).collect() };
+    if let Some(p) = s.panels.first() {
+        p.ui.set_tray_more(more);
+        p.ui.set_tray_open(s.tray_open && more);
+    }
 
-    let rows: Vec<((isize, u32), u64, String)> = icons.iter().map(|i| ((i.hwnd, i.uid), i.icon_gen, i.tip.clone())).collect();
+    let mut rows: Vec<((isize, u32), u64, String)> = icons.iter().map(|i| ((i.hwnd, i.uid), i.icon_gen, i.tip.clone())).collect();
+    rows.extend(s.shelved.iter().map(|&h| ((h, u32::MAX), 0, win::window_title(h))));
     if rows == s.last_tray && model.row_count() == rows.len() {
         return;
     }
@@ -1106,6 +1550,10 @@ fn refresh_tray(s: &mut State) {
             }
         };
         items.push(TrayItem { id: n as i32, tip: ic.tip.clone().into(), icon: img });
+    }
+    for (n, h) in s.shelved.iter().enumerate() {
+        let icon = s.win_icons.get(h).and_then(|(_, img)| img.clone()).unwrap_or_default();
+        items.push(TrayItem { id: -(n as i32) - 1, tip: win::window_title(*h).into(), icon });
     }
 
     // Same icons in the same order: update in place (no relayout).

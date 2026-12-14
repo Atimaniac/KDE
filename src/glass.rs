@@ -6,6 +6,8 @@
 //! so it looks like the window were ground glass. `frost` makes the picture;
 //! `Backdrop` in `ui/theme.slint` draws it. A window only has to say where it
 //! is on the screen, whenever it moves.
+//!
+//! All windows of a program share one picture and one timer.
 
 use crate::config::Config;
 use crate::frost;
@@ -13,33 +15,119 @@ use crate::ui::Theme;
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, SystemTime};
 
-type Moved = Rc<dyn Fn()>;
-
-thread_local! {
-    /// Windows of this thread that want to know when they move: their handle
-    /// (0 until it is known) and what to do.
-    static MOVED: RefCell<Vec<Moved>> = const { RefCell::new(Vec::new()) };
+/// What every window is told.
+#[derive(Clone, Default)]
+struct Look {
+    dark: bool,
+    frost: bool,
+    strength: f32,
+    picture: Option<Image>,
 }
 
-/// A window moved or changed its size (from its window procedure).
+/// A window that was dressed.
+trait Dressed {
+    /// Give it the colours. False when the window is gone.
+    fn apply(&self, look: &Look) -> bool;
+    /// Tell it where on the screen it is.
+    fn place(&self);
+    /// On glass whatever the setting says.
+    fn always(&self) -> bool;
+}
+
+#[derive(Default)]
+struct Hub {
+    windows: Vec<Rc<dyn Dressed>>,
+    look: Look,
+    config_time: Option<SystemTime>,
+    source: Option<frost::Source>,
+    pending: Option<Receiver<(frost::Source, SharedPixelBuffer<Rgb8Pixel>)>>,
+    ticks: u32,
+    timer: Option<Timer>,
+}
+
+thread_local! {
+    static HUB: RefCell<Hub> = RefCell::new(Hub::default());
+}
+
+/// Windows as they are now (nothing stays borrowed while they are told things).
+fn windows() -> Vec<Rc<dyn Dressed>> {
+    HUB.with(|h| h.try_borrow().map(|h| h.windows.clone()).unwrap_or_default())
+}
+
+/// A window moved, changed its size, or is about to be shown.
 pub fn window_moved() {
-    let list = MOVED.with(|m| m.try_borrow().map(|m| m.clone()).unwrap_or_default());
-    for f in list {
-        f();
+    for w in windows() {
+        w.place();
     }
 }
 
-struct Look {
-    config_time: Cell<Option<SystemTime>>,
-    source: RefCell<Option<frost::Source>>,
-    pending: RefCell<Option<Receiver<(frost::Source, SharedPixelBuffer<Rgb8Pixel>)>>>,
+/// The settings changed: read them now, not at the next look.
+pub fn reload() {
+    HUB.with(|h| {
+        if let Ok(mut h) = h.try_borrow_mut() {
+            h.config_time = None;
+        }
+    });
+    tick(true);
+}
+
+struct Window<T: ComponentHandle + 'static> {
+    ui: slint::Weak<T>,
     placed: Cell<[f32; 4]>,
-    on: Cell<bool>,
-    /// On glass whatever the setting says (the full-screen start menu).
     always: bool,
+}
+
+impl<T> Dressed for Window<T>
+where
+    T: ComponentHandle + 'static,
+    for<'a> Theme<'a>: slint::Global<'a, T>,
+{
+    fn apply(&self, look: &Look) -> bool {
+        let Some(ui) = self.ui.upgrade() else { return false };
+        let theme = ui.global::<Theme>();
+        if theme.get_dark() != look.dark {
+            theme.invoke_use(look.dark);
+        }
+        theme.set_strength(look.strength);
+        // Without a picture yet the plain colour stays: nothing flashes.
+        let glass = (look.frost || self.always) && look.picture.is_some();
+        if let (true, Some(p)) = (glass, &look.picture) {
+            theme.set_picture(p.clone());
+        }
+        if theme.get_glass() != glass {
+            theme.set_glass(glass);
+            self.place();
+        }
+        true
+    }
+
+    /// Where the screen is, seen from the window.
+    fn place(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let theme = ui.global::<Theme>();
+        let w = ui.window();
+        if !theme.get_glass() || w.is_minimized() {
+            return;
+        }
+        let (pos, size, scale) = (w.position(), w.size(), w.scale_factor());
+        let m = frost::monitor(pos.x + size.width as i32 / 2, pos.y + size.height as i32 / 2);
+        let k = |v: i32| v as f32 / scale;
+        let at = [k(m.left - pos.x), k(m.top - pos.y), k(m.right - m.left), k(m.bottom - m.top)];
+        if self.placed.replace(at) == at {
+            return;
+        }
+        theme.set_screen_x(at[0]);
+        theme.set_screen_y(at[1]);
+        theme.set_screen_width(at[2]);
+        theme.set_screen_height(at[3]);
+    }
+
+    fn always(&self) -> bool {
+        self.always
+    }
 }
 
 /// Give a window its colours, and keep them up to date with the settings and
@@ -52,142 +140,81 @@ where
     dress_with(ui, false);
 }
 
+/// The same; with `always`, on glass even when the windows aren't.
 pub fn dress_with<T>(ui: &T, always: bool)
 where
     T: ComponentHandle + 'static,
     for<'a> Theme<'a>: slint::Global<'a, T>,
 {
-    let look = Rc::new(Look {
-        config_time: Cell::new(None),
-        source: RefCell::new(None),
-        pending: RefCell::new(None),
-        placed: Cell::new([0.0; 4]),
-        on: Cell::new(false),
-        always,
-    });
-    look.read(ui);
-
-    let (weak, l) = (ui.as_weak(), look.clone());
-    MOVED.with(|m| {
-        m.borrow_mut().push(Rc::new(move || {
-            if let Some(ui) = weak.upgrade() {
-                l.place(&ui);
-            }
-        }))
-    });
-
-    // The picture, when it is made; other settings or another wallpaper.
-    let timer = Rc::new(Timer::default());
-    let (weak, keep) = (ui.as_weak(), timer.clone());
-    let ticks = Cell::new(0u32);
-    timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
-        let Some(ui) = weak.upgrade() else {
-            keep.stop();
-            return;
-        };
-        let waiting = look.pending.borrow().is_some();
-        if waiting {
-            look.take(&ui);
-        }
-        ticks.set(ticks.get() + 1);
-        let each = |n: u32| ticks.get() % n == 0;
-        if each(20) {
-            look.read(&ui);
-        }
-        if look.on.get() {
-            look.place(&ui);
-            if each(60) && !waiting {
-                look.paint();
-            }
+    let w = Rc::new(Window { ui: ui.as_weak(), placed: Cell::new([0.0; 4]), always });
+    HUB.with(|h| h.borrow_mut().windows.push(w.clone()));
+    tick(true);
+    let look = HUB.with(|h| h.borrow().look.clone());
+    w.apply(&look);
+    HUB.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.timer.is_none() {
+            let t = Timer::default();
+            t.start(TimerMode::Repeated, Duration::from_millis(50), || tick(false));
+            h.timer = Some(t);
         }
     });
 }
 
-impl Look {
-    /// The settings, if they changed since the last time.
-    fn read<T>(&self, ui: &T)
-    where
-        T: ComponentHandle + 'static,
-        for<'a> Theme<'a>: slint::Global<'a, T>,
-    {
-        let time = frost::config_time();
-        if self.config_time.get() == time && time.is_some() {
-            return;
-        }
-        self.config_time.set(time);
-        let c = Config::load();
-        let theme = ui.global::<Theme>();
-        theme.invoke_use(c.dark);
-        theme.set_strength(c.frost_strength as f32 / 100.0);
-        let on = c.frost || self.always;
-        self.on.set(on);
-        if on {
-            self.paint();
-        }
-        // Without a picture yet the plain colour stays: nothing flashes.
-        theme.set_glass(on && self.source.borrow().is_some());
-    }
-
-    /// Start making the picture if there is none for the current wallpaper.
-    fn paint(&self) {
-        if self.pending.borrow().is_some() {
-            return;
-        }
-        let src = frost::source();
-        if self.source.borrow().as_ref() == Some(&src) {
-            return;
-        }
-        let (tx, rx) = channel();
-        *self.pending.borrow_mut() = Some(rx);
-        std::thread::spawn(move || {
-            let pic = frost::make(&src);
-            let buf = SharedPixelBuffer::clone_from_slice(pic.as_raw(), pic.width(), pic.height());
-            let _ = tx.send((src, buf));
-        });
-    }
-
-    fn take<T>(&self, ui: &T)
-    where
-        T: ComponentHandle + 'static,
-        for<'a> Theme<'a>: slint::Global<'a, T>,
-    {
-        use std::sync::mpsc::TryRecvError;
-        let got = self.pending.borrow().as_ref().map(|rx| rx.try_recv());
-        match got {
-            Some(Ok((src, buf))) => {
-                *self.source.borrow_mut() = Some(src);
-                let theme = ui.global::<Theme>();
-                theme.set_picture(Image::from_rgb8(buf));
-                self.place(ui);
-                theme.set_glass(self.on.get());
+/// Every 50 ms: the picture, when it is made; every second the settings; every
+/// three the wallpaper. `now`: all of it.
+fn tick(now: bool) {
+    let changed = HUB.with(|h| {
+        let Ok(mut h) = h.try_borrow_mut() else { return false };
+        h.ticks = h.ticks.wrapping_add(1);
+        let mut changed = false;
+        if now || h.ticks % 20 == 0 {
+            let time = frost::config_time();
+            if h.config_time != time || h.config_time.is_none() {
+                h.config_time = time;
+                let c = Config::load();
+                changed |= h.look.dark != c.dark || h.look.frost != c.frost || h.look.strength != c.frost_strength as f32 / 100.0;
+                h.look.dark = c.dark;
+                h.look.frost = c.frost;
+                h.look.strength = c.frost_strength as f32 / 100.0;
             }
-            Some(Err(TryRecvError::Empty)) => return,
+        }
+        match h.pending.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok((src, buf))) => {
+                h.source = Some(src);
+                h.look.picture = Some(Image::from_rgb8(buf));
+                h.pending = None;
+                changed = true;
+            }
+            Some(Err(TryRecvError::Disconnected)) => h.pending = None,
             _ => {}
         }
-        *self.pending.borrow_mut() = None;
-    }
-
-    /// Where the screen is, seen from the window.
-    fn place<T>(&self, ui: &T)
-    where
-        T: ComponentHandle + 'static,
-        for<'a> Theme<'a>: slint::Global<'a, T>,
-    {
-        if !self.on.get() || ui.window().is_minimized() {
-            return;
+        // Another wallpaper, or the first one that is needed.
+        let wanted = h.look.frost || h.windows.iter().any(|w| w.always());
+        if wanted && h.pending.is_none() && (now || changed || h.ticks % 60 == 0) {
+            let src = frost::source();
+            if h.source.as_ref() != Some(&src) {
+                let (tx, rx) = channel();
+                h.pending = Some(rx);
+                std::thread::spawn(move || {
+                    let pic = frost::make(&src);
+                    let buf = SharedPixelBuffer::clone_from_slice(pic.as_raw(), pic.width(), pic.height());
+                    let _ = tx.send((src, buf));
+                });
+            }
         }
-        let w = ui.window();
-        let (pos, size, scale) = (w.position(), w.size(), w.scale_factor());
-        let m = frost::monitor(pos.x + size.width as i32 / 2, pos.y + size.height as i32 / 2);
-        let k = |v: i32| v as f32 / scale;
-        let at = [k(m.left - pos.x), k(m.top - pos.y), k(m.right - m.left), k(m.bottom - m.top)];
-        if self.placed.replace(at) == at {
-            return;
-        }
-        let theme = ui.global::<Theme>();
-        theme.set_screen_x(at[0]);
-        theme.set_screen_y(at[1]);
-        theme.set_screen_width(at[2]);
-        theme.set_screen_height(at[3]);
+        changed
+    });
+    if changed {
+        let look = HUB.with(|h| h.borrow().look.clone());
+        let gone: Vec<bool> = windows().iter().map(|w| !w.apply(&look)).collect();
+        HUB.with(|h| {
+            let mut i = 0;
+            h.borrow_mut().windows.retain(|_| {
+                i += 1;
+                !gone.get(i - 1).copied().unwrap_or(false)
+            });
+        });
     }
+    window_moved();
 }

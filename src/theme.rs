@@ -321,17 +321,33 @@ pub fn glass_palette(color: [u8; 3], strength: u8) -> Palette {
 /// The shell's look changed (dark mode, Aero): tell a running shell.
 #[cfg(windows)]
 pub fn notify_shell() {
+    signal(SHELL_EVENT);
+}
+
+#[cfg(windows)]
+fn signal(event: &str) -> bool {
     use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent};
-    let name: Vec<u16> = SHELL_EVENT.encode_utf16().chain(Some(0)).collect();
+    let name: Vec<u16> = event.encode_utf16().chain(Some(0)).collect();
     unsafe {
         let ev = OpenEventW(0x0002 /* EVENT_MODIFY_STATE */, 0, name.as_ptr());
-        if !ev.is_null() {
-            SetEvent(ev);
-            windows_sys::Win32::Foundation::CloseHandle(ev);
+        if ev.is_null() {
+            return false;
         }
+        SetEvent(ev);
+        windows_sys::Win32::Foundation::CloseHandle(ev);
+        true
     }
 }
 
 /// Signalled when the shell should read its look from the settings again.
+#[cfg(windows)]
+pub const QUIT_EVENT: &str = r"Local\DelfinShellQuit";
+
+/// Ask a running shell to end. False when there is none.
+#[cfg(windows)]
+pub fn quit_shell() -> bool {
+    signal(QUIT_EVENT)
+}
+
 #[cfg(windows)]
 pub const SHELL_EVENT: &str = r"Local\DelfinShellLook";

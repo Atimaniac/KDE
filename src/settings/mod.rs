@@ -7,7 +7,7 @@
 //! Each page is built as a list of rows with what they do (`rows`), from the
 //! values in `Settings`; the window (`ui/settings.slint`) shows any such list.
 
-mod ico;
+pub(crate) mod ico;
 mod rows;
 pub(crate) mod sys;
 
@@ -644,7 +644,10 @@ impl Settings {
                 self.cached.auto_time = sys::auto_time();
                 self.cached.time_server = sys::time_server();
             }
-            Page::Delfin => self.cached.tm_replaced = crate::taskmgr::replaced(),
+            Page::Delfin => {
+                self.cached.tm_replaced = crate::taskmgr::replaced();
+                self.cached.look = Config::load();
+            }
             Page::Update => {
                 let fresh = self.wu.lock().unwrap_or_else(|p| p.into_inner()).checked.is_none();
                 if fresh {
@@ -2097,7 +2100,17 @@ impl Settings {
                 spawn_self(&[d.join("delfin").to_string_lossy().as_ref()]);
             }
         });
-        b.text(tr("Panel options (minimize to tray, back to Explorer) are in the Delfin menu of the start menu."), false);
+        b.switch(ico::MONITOR, tr("Minimize to tray"), tr("Minimized windows leave the taskbar and wait in the notification area"), self.cached.look.minimize_to_tray, |s, on| {
+            s.change_look(|c| c.minimize_to_tray = on);
+        });
+        let label = if self.is_armed("explorer") { tr("Click again to switch") } else { tr("Back to Explorer") };
+        b.button(ico::RESTART, tr("Back to Explorer"), tr("Windows Explorer becomes the shell again"), label, true, false, |s| {
+            if s.confirm("explorer") {
+                if let Err(e) = crate::setup::back_to_explorer() {
+                    s.say(e, true);
+                }
+            }
+        });
     }
 }
 

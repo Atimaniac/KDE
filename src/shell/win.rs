@@ -115,6 +115,12 @@ pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() as isize }
 }
 
+pub fn window_title(h: isize) -> String {
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(h as HWND, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
 pub fn pid_of(h: isize) -> u32 {
     let mut pid = 0u32;
     unsafe {

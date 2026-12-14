@@ -1,0 +1,354 @@
+// The full-screen start menu: tiles on frosted glass (pinned apps, recently
+// used, system), a grid of all apps, and the search over them.
+
+import { Backdrop, Theme } from "theme.slint";
+
+export struct StartTile {
+    name: string,
+    icon: image,
+    has-icon: bool,
+    glyph: string,          // path commands in a 24 x 24 box, when there is no icon
+    letter: string,         // when there is neither
+    ink: color,             // of the tile
+}
+
+export struct StartGroup {
+    caption: string,
+    first: int,             // the number of its first tile
+    tiles: [StartTile],
+}
+
+component Face inherits Rectangle {
+    in property <StartTile> t;
+    in property <length> size;
+    width: root.size;
+    height: root.size;
+    if root.t.has-icon: Image {
+        width: root.size;
+        height: root.size;
+        source: root.t.icon;
+        image-rendering: smooth;
+    }
+    if !root.t.has-icon && root.t.glyph != "": Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: #ffffff;
+        stroke-width: 1.8px;
+        fill: transparent;
+        commands: root.t.glyph;
+    }
+    if !root.t.has-icon && root.t.glyph == "": Text {
+        text: root.t.letter;
+        color: #ffffff;
+        font-size: root.size * 0.7;
+    }
+}
+
+component TopButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <bool> armed;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: root.armed ? #da4453 : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Path {
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.text;
+        stroke-width: 1.7px;
+        fill: transparent;
+        commands: root.glyph;
+    }
+    if ta.has-hover: Text {
+        x: (parent.width - self.width) / 2;
+        y: parent.height + 4px;
+        text: root.text;
+        color: Theme.text;
+        font-size: 9pt;
+    }
+}
+
+export component StartScreen inherits Window {
+    title: "Delfin Start (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.window;
+    default-font-size: 10.5pt;
+
+    in property <string> user;
+    in property <string> search-hint;
+    in property <string> tiles-text;
+    in property <string> apps-text;
+    in property <[StartGroup]> groups;
+    in property <[StartTile]> apps;
+    in property <bool> all;             // all apps (or results) instead of the tiles
+    in property <int> selected: -1;
+    in property <[string]> power;
+    in property <[string]> power-glyphs;
+    in property <int> armed: -1;
+    in-out property <string> query;
+    out property <int> columns: Math.clamp(floor(grid.width / 160px), 2, 8);
+
+    callback edited(string);
+    callback run(int);
+    callback menu(int);                 // right click on a tile or app
+    callback key(int);                  // 0 left, 1 right, 2 up, 3 down
+    callback enter();
+    callback escape();
+    callback switch-view();
+    callback power-clicked(int);
+    callback settings();
+
+    property <length> body: Math.clamp(root.width - 160px, 300px, 1240px);
+    property <length> top: Math.max(70px, root.height * 0.17);
+
+    public function focus-search() {
+        search.focus();
+    }
+    // Keep the selected app in sight.
+    public function reveal(i: int) {
+        grid.content-y = Math.clamp(grid.content-y, grid.height - (floor(i / root.columns) + 1) * 60px, -floor(i / root.columns) * 60px);
+    }
+    public function to-top() {
+        grid.content-y = 0px;
+    }
+
+    Backdrop { }
+    // The empty glass closes the menu.
+    TouchArea { clicked => { root.escape(); } }
+
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.escape();
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.key(2);
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                root.key(3);
+                return accept;
+            }
+            // In a typed search the side arrows belong to the text.
+            if root.query == "" && e.text == Key.LeftArrow {
+                root.key(0);
+                return accept;
+            }
+            if root.query == "" && e.text == Key.RightArrow {
+                root.key(1);
+                return accept;
+            }
+            if e.text == Key.Return {
+                root.enter();
+                return accept;
+            }
+            reject
+        }
+
+        // ---- who is signed in, settings and power
+        HorizontalLayout {
+            x: 40px;
+            y: 24px;
+            width: root.width - 80px;
+            height: 44px;
+            spacing: 6px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.accent;
+                Path {
+                    width: 22px;
+                    height: 22px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    fill: #ffffff;
+                    commands: "M12 12 A4.5 4.5 0 1 0 12 3 A4.5 4.5 0 1 0 12 12 Z M3 21 C3 16 7 14 12 14 C17 14 21 16 21 21 Z";
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "  " + root.user;
+                color: Theme.text;
+                font-size: 13pt;
+                vertical-alignment: center;
+            }
+            for p[i] in root.power: TopButton {
+                glyph: root.power-glyphs[i];
+                text: p;
+                armed: root.armed == i;
+                clicked => { root.power-clicked(i); }
+            }
+        }
+
+        // ---- search
+        Rectangle {
+            x: (root.width - self.width) / 2;
+            y: root.top;
+            width: 400px;
+            height: 42px;
+            border-radius: 21px;
+            border-width: 1px;
+            border-color: search.has-focus ? Theme.accent : Theme.line;
+            background: Theme.field;
+            Path {
+                x: 16px;
+                width: 18px;
+                height: 18px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: Theme.dim;
+                stroke-width: 1.8px;
+                fill: transparent;
+                commands: "M10 3 A7 7 0 1 0 10 17 A7 7 0 1 0 10 3 M15.2 15.2 L21 21";
+            }
+            if root.query == "": Text {
+                x: 46px;
+                text: root.search-hint;
+                color: Theme.dim;
+            }
+            search := TextInput {
+                x: 46px;
+                width: parent.width - 64px;
+                height: parent.height;
+                vertical-alignment: center;
+                single-line: true;
+                font-size: 11.5pt;
+                color: Theme.text;
+                selection-background-color: Theme.accent.with-alpha(0.5);
+                text <=> root.query;
+                edited => { root.edited(self.text); }
+            }
+        }
+        Rectangle {
+            x: (root.width + root.body) / 2 - self.width;
+            y: root.top + 4px;
+            width: view-text.preferred-width + 28px;
+            height: 34px;
+            border-radius: 8px;
+            background: view-area.has-hover ? Theme.hover : transparent;
+            view-area := TouchArea { clicked => { root.switch-view(); } }
+            view-text := Text {
+                text: root.all ? root.tiles-text : root.apps-text;
+                color: Theme.text;
+            }
+        }
+
+        // ---- tiles: groups of three in a row, side by side
+        if !root.all: HorizontalLayout {
+            x: 0;
+            y: root.top + 72px;
+            width: root.width;
+            alignment: center;
+            spacing: Math.clamp((root.body - root.groups.length * 362px) / Math.max(1, root.groups.length - 1), 24px, 90px);
+            for g in root.groups: Rectangle {
+                width: 362px;
+                height: 30px + ceil(g.tiles.length / 3) * 122px;
+                Text {
+                    x: 2px;
+                    y: 0;
+                    text: g.caption;
+                    color: Theme.text;
+                }
+                for t[i] in g.tiles: Rectangle {
+                    x: mod(i, 3) * 122px;
+                    y: 28px + floor(i / 3) * 122px;
+                    width: 116px;
+                    height: 116px;
+                    border-radius: 6px;
+                    border-width: root.selected == g.first + i ? 2px : 0px;
+                    border-color: Theme.text;
+                    background: area.pressed ? t.ink.darker(0.15) : area.has-hover ? t.ink.brighter(0.12) : t.ink;
+                    area := TouchArea {
+                        clicked => { root.run(g.first + i); }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                                root.menu(g.first + i);
+                            }
+                        }
+                    }
+                    Face {
+                        y: 22px;
+                        size: 40px;
+                        t: t;
+                    }
+                    Text {
+                        x: 5px;
+                        y: 72px;
+                        width: parent.width - 10px;
+                        height: 38px;
+                        text: t.name;
+                        color: #ffffff;
+                        font-size: 9.5pt;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // ---- all apps, or what was found
+        grid := Flickable {
+            visible: root.all;
+            x: (root.width - root.body) / 2;
+            y: root.all ? root.top + 72px : root.height;
+            width: root.body;
+            height: root.height - root.top - 72px - 60px;
+            interactive: false;
+            content-width: self.width;
+            content-height: ceil(root.apps.length / root.columns) * 60px;
+            property <length> cell: self.width / root.columns;
+            for t[i] in root.all ? root.apps : []: Rectangle {
+                x: mod(i, root.columns) * grid.cell;
+                y: floor(i / root.columns) * 60px;
+                width: grid.cell - 6px;
+                height: 54px;
+                border-radius: 6px;
+                background: root.selected == i ? Theme.selected : cell-area.has-hover ? Theme.hover : transparent;
+                cell-area := TouchArea {
+                    clicked => { root.run(i); }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                            root.menu(i);
+                        }
+                    }
+                }
+                Rectangle {
+                    x: 8px;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 6px;
+                    background: t.has-icon ? transparent : t.ink;
+                    Face {
+                        size: t.has-icon ? 32px : 22px;
+                        t: t;
+                    }
+                }
+                Text {
+                    x: 52px;
+                    width: parent.width - 58px;
+                    height: parent.height;
+                    text: t.name;
+                    color: root.selected == i ? Theme.on-selected : Theme.text;
+                    font-size: 10pt;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

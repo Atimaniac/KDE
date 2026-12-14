@@ -4,7 +4,7 @@
 //! Like the launcher they take the focus when they open and close when
 //! another window comes to the front.
 
-use super::{launcher, vdesk, Calendar, DayCell, MenuEntry, MixRow, Mixer, PanelMenu, Slot, State, PANEL_H};
+use super::{launcher, vdesk, Calendar, DayCell, MenuEntry, MixRow, Mixer, PanelMenu, Slot, State};
 use crate::shell::{audio, quick};
 use slint::Model;
 use crate::i18n::{tr, trf};
@@ -45,43 +45,44 @@ pub enum Cmd {
 }
 
 /// One window above the panel.
-struct Fly {
+pub struct Fly {
     title: &'static str,
-    hwnd: isize,
-    open: bool,
+    pub hwnd: isize,
+    pub open: bool,
     shown_at: Instant,
     /// It was the window in front since it opened.
     had_focus: bool,
 }
 
 impl Fly {
-    fn new(title: &'static str) -> Self {
+    pub fn new(title: &'static str) -> Self {
         Fly { title, hwnd: 0, open: false, shown_at: Instant::now(), had_focus: false }
     }
 
     /// After `show()`: find the window, keep it off the taskbar, bring it to the front.
-    fn shown(&mut self) {
+    pub fn shown(&mut self) {
         self.open = true;
         self.shown_at = Instant::now();
-        if self.hwnd == 0 {
-            self.hwnd = win::find_window(self.title).filter(|&h| win::pid_of(h) == std::process::id()).unwrap_or(0);
-            if self.hwnd != 0 {
-                unsafe {
-                    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW};
-                    let ex = GetWindowLongPtrW(self.hwnd as _, -20 /* GWL_EXSTYLE */);
-                    SetWindowLongPtrW(self.hwnd as _, -20, ex | 0x0000_0080); // WS_EX_TOOLWINDOW
-                }
-            }
-        }
+        // (Every time: its styles don't survive being hidden.)
+        self.hwnd = win::find_window(self.title).filter(|&h| win::pid_of(h) == std::process::id()).unwrap_or(0);
         if self.hwnd != 0 {
+            super::tool_window(self.hwnd, false);
+            crate::shell::anim::prepare_open(self.hwnd as _);
             win::switch_to(self.hwnd);
         }
+        crate::glass::window_moved();
         self.had_focus = self.hwnd != 0 && win::foreground() == self.hwnd;
+    }
+
+    /// Before `hide()`: the closing effect.
+    pub fn closing(&mut self) {
+        self.open = false;
+        crate::shell::anim::play_close(self.title);
     }
 
     /// Another window came to the front. A window Windows never let to the
     /// front stays (and asks again): it must not vanish as soon as it opens.
-    fn lost_focus(&mut self) -> bool {
+    pub fn lost_focus(&mut self) -> bool {
         if !self.open || self.hwnd == 0 || self.shown_at.elapsed() < Duration::from_millis(400) {
             return false;
         }
@@ -134,9 +135,9 @@ impl Anchor {
 
     /// The top-left corner of a window of this size (logical pixels) that
     /// sits on the panel, centred on `x` and kept on the monitor.
-    fn place(&self, w: f32, h: f32, x_centre: Option<i32>) -> slint::PhysicalPosition {
+    pub fn place(&self, w: f32, h: f32, x_centre: Option<i32>) -> slint::PhysicalPosition {
         let (pw, ph) = ((w * self.scale).round() as i32, (h * self.scale).round() as i32);
-        let panel = (PANEL_H * self.scale).round() as i32;
+        let panel = (super::panel_h() * self.scale).round() as i32;
         let [left, _, right, bottom] = self.monitor;
         let x = match x_centre {
             Some(c) => (c - pw / 2).clamp(left, (right - pw).max(left)),
@@ -162,6 +163,10 @@ pub fn setup(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<Flyouts>>, slint::
     mix.set_settings_text(tr("Sound settings").into());
     let mix_rows = Rc::new(VecModel::<MixRow>::default());
     mix.set_apps(ModelRc::from(mix_rows.clone()));
+
+    crate::glass::dress(&menu);
+    crate::glass::dress(&cal);
+    crate::glass::dress(&mix);
 
     let fly = Rc::new(RefCell::new(Flyouts {
         mix,
@@ -326,21 +331,21 @@ pub fn setup(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<Flyouts>>, slint::
 impl Flyouts {
     pub fn close_menu(&mut self) {
         if self.menu_fly.open {
-            self.menu_fly.open = false;
+            self.menu_fly.closing();
             let _ = self.menu.hide();
         }
     }
 
     pub fn close_calendar(&mut self) {
         if self.cal_fly.open {
-            self.cal_fly.open = false;
+            self.cal_fly.closing();
             let _ = self.cal.hide();
         }
     }
 
     pub fn close_mixer(&mut self) {
         if self.mix_fly.open {
-            self.mix_fly.open = false;
+            self.mix_fly.closing();
             let _ = self.mix.hide();
         }
     }

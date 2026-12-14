@@ -5,7 +5,7 @@
 //! egui shell uses). Its thread hands each key to the UI thread, which acts
 //! on it here.
 
-use super::{flyouts, launcher, switcher, Launcher, Slot, State};
+use super::{extras, flyouts, switcher, Menus, Slot, State};
 use crate::i18n::tr;
 use crate::shell::startmenu::Launch;
 use crate::shell::win::{self, Hotkey, MediaKey};
@@ -16,11 +16,10 @@ use std::rc::Rc;
 /// What the keys act on (UI thread only).
 pub struct Ctx {
     pub state: Rc<RefCell<State>>,
-    pub menu: Rc<RefCell<launcher::Menu>>,
-    pub launcher: slint::Weak<Launcher>,
+    pub menus: Menus,
     pub fly: Rc<RefCell<flyouts::Flyouts>>,
+    pub extra: Rc<RefCell<extras::Extras>>,
     pub switch: Rc<RefCell<switcher::Switch>>,
-    media: media::Media,
     /// Windows that Win+D minimised (the next Win+D brings them back).
     shown_desktop: Vec<isize>,
 }
@@ -31,15 +30,14 @@ thread_local! {
 
 pub fn start(
     state: Rc<RefCell<State>>,
-    menu: Rc<RefCell<launcher::Menu>>,
-    launcher: slint::Weak<Launcher>,
+    menus: Menus,
     fly: Rc<RefCell<flyouts::Flyouts>>,
+    extra: Rc<RefCell<extras::Extras>>,
     switch: Rc<RefCell<switcher::Switch>>,
 ) {
-    // The media thread repaints an egui context on a change; nothing draws this one.
+    // The key thread repaints an egui context on a key; nothing draws this one.
     let nobody = eframe::egui::Context::default();
-    let media = media::Media::start(nobody.clone());
-    CTX.with(|c| *c.borrow_mut() = Some(Ctx { state, menu, launcher, fly, switch, media, shown_desktop: Vec::new() }));
+    CTX.with(|c| *c.borrow_mut() = Some(Ctx { state, menus, fly, extra, switch, shown_desktop: Vec::new() }));
     let (tx, rx) = std::sync::mpsc::channel::<Hotkey>();
     win::spawn_hotkeys(tx, nobody);
     std::thread::Builder::new()
@@ -65,9 +63,8 @@ fn handle(key: Hotkey) {
         match key {
             Hotkey::FileManager => win::spawn_self(None),
             Hotkey::Launcher => {
-                if let Some(l) = c.launcher.upgrade() {
-                    super::toggle_launcher(&c.state, &c.menu, &l, &c.fly, 0);
-                }
+                c.extra.borrow_mut().close_all();
+                super::toggle_launcher(&c.state, &c.menus, &c.fly, 0);
             }
             Hotkey::ShowDesktop => {
                 if c.shown_desktop.is_empty() {
@@ -87,12 +84,11 @@ fn handle(key: Hotkey) {
             }
             Hotkey::Switch(k) => {
                 c.fly.borrow_mut().close_all();
-                if let Some(l) = c.launcher.upgrade() {
-                    launcher::close_launcher(&l, &mut c.menu.borrow_mut());
-                }
+                c.extra.borrow_mut().close_all();
+                c.menus.close();
                 c.switch.borrow_mut().key(k, &c.state.borrow());
             }
-            Hotkey::Media(k) => c.media.send(match k {
+            Hotkey::Media(k) => c.extra.borrow().media.send(match k {
                 MediaKey::Next => media::Cmd::Next,
                 MediaKey::Prev => media::Cmd::Prev,
                 MediaKey::PlayPause => media::Cmd::TogglePlay,
@@ -115,20 +111,20 @@ fn handle(key: Hotkey) {
                 }
                 super::show_status(&s);
                 c.fly.borrow_mut().refresh_mixer(&s);
+                c.extra.borrow_mut().show_volume(&s);
             }
             Hotkey::TaskManager => self_with("--taskmgr"),
             Hotkey::SystemInfo => super::launch(&Launch::Cmd("ms-settings:about".into())),
             Hotkey::Snap(d) => snap::key(d),
             Hotkey::Settings => super::launch(&Launch::Cmd("ms-settings:".into())),
             Hotkey::QuickSettings => {
-                let s = c.state.borrow();
-                if let Some(mut at) = flyouts::Anchor::of(&s, 0) {
-                    at.x = at.monitor[2]; // the right corner, where the speaker is
-                    c.fly.borrow_mut().toggle_mixer(at, &s);
-                }
+                c.fly.borrow_mut().close_all();
+                c.extra.borrow_mut().toggle_quick(&c.state.borrow());
             }
-            // The notification centre isn't in the Slint shell yet.
-            Hotkey::Notifications => {}
+            Hotkey::Notifications => {
+                c.fly.borrow_mut().close_all();
+                c.extra.borrow_mut().toggle_centre(&c.state.borrow());
+            }
             Hotkey::PowerMenu => {
                 let at = flyouts::Anchor::of(&c.state.borrow(), 0);
                 if let Some(mut at) = at {

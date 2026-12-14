@@ -37,6 +37,7 @@ pub struct Switch {
 
 pub fn setup() -> Result<Rc<RefCell<Switch>>, slint::PlatformError> {
     let ui = Switcher::new()?;
+    crate::glass::dress(&ui);
     let sw = Rc::new(RefCell::new(Switch {
         ui,
         items: Vec::new(),
@@ -154,12 +155,9 @@ impl Switch {
         // (Looked up on every show: the styles don't survive a hide.)
         self.hwnd = win::find_window(TITLE).filter(|&h| win::pid_of(h) == s.own_pid).unwrap_or(0);
         if self.hwnd != 0 {
-            unsafe {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW};
-                let ex = GetWindowLongPtrW(self.hwnd as _, -20 /* GWL_EXSTYLE */);
-                // WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE: the hook drives it, no button on the panel.
-                SetWindowLongPtrW(self.hwnd as _, -20, ex | 0x0000_0080 | 0x0800_0000);
-            }
+            // The hook drives it; no button on the panel.
+            super::tool_window(self.hwnd, true);
+            crate::glass::window_moved();
         }
 
         // Live pictures, fitted into the top of each card.
