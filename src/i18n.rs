@@ -667,6 +667,8 @@ const PL: &[(&str, &str)] = &[
     ("Close window", "Zamknij okno"),
     ("Close all windows", "Zamknij wszystkie okna"),
     ("Minimize", "Minimalizuj"),
+    ("Sound settings", "Ustawienia dźwięku"),
+    ("Applications", "Aplikacje"),
     ("Move to: {}", "Przenieś na: {}"),
     ("Information Panel", "Panel informacji"),
     // Properties window

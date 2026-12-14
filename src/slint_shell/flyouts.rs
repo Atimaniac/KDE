@@ -4,7 +4,9 @@
 //! Like the launcher they take the focus when they open and close when
 //! another window comes to the front.
 
-use super::{launcher, vdesk, Calendar, DayCell, MenuEntry, PanelMenu, Slot, State, PANEL_H};
+use super::{launcher, vdesk, Calendar, DayCell, MenuEntry, MixRow, Mixer, PanelMenu, Slot, State, PANEL_H};
+use crate::shell::{audio, quick};
+use slint::Model;
 use crate::i18n::{tr, trf};
 use crate::shell::startmenu::{self, Launch};
 use crate::shell::{pins, win};
@@ -16,6 +18,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const MENU_W: f32 = 260.0;
+const MIX_W: f32 = 340.0;
+/// The mixer lists at most this many programs.
+const MIX_APPS: usize = 8;
 const CAL_W: f32 = 300.0;
 const CAL_H: f32 = 388.0;
 
@@ -35,6 +40,8 @@ pub enum Cmd {
     MoveToDesk(isize, usize),
     /// Start Delfin itself with this argument (`--settings`, `--taskmgr`).
     SelfArg(&'static str),
+    /// A command line run without a console window.
+    Hidden(String),
 }
 
 /// One window above the panel.
@@ -43,11 +50,13 @@ struct Fly {
     hwnd: isize,
     open: bool,
     shown_at: Instant,
+    /// It was the window in front since it opened.
+    had_focus: bool,
 }
 
 impl Fly {
     fn new(title: &'static str) -> Self {
-        Fly { title, hwnd: 0, open: false, shown_at: Instant::now() }
+        Fly { title, hwnd: 0, open: false, shown_at: Instant::now(), had_focus: false }
     }
 
     /// After `show()`: find the window, keep it off the taskbar, bring it to the front.
@@ -67,15 +76,27 @@ impl Fly {
         if self.hwnd != 0 {
             win::switch_to(self.hwnd);
         }
+        self.had_focus = self.hwnd != 0 && win::foreground() == self.hwnd;
     }
 
-    /// Another window came to the front.
-    fn lost_focus(&self) -> bool {
+    /// Another window came to the front. A window Windows never let to the
+    /// front stays (and asks again): it must not vanish as soon as it opens.
+    fn lost_focus(&mut self) -> bool {
         if !self.open || self.hwnd == 0 || self.shown_at.elapsed() < Duration::from_millis(400) {
             return false;
         }
         let fg = win::foreground();
-        fg != 0 && fg != self.hwnd
+        if fg == self.hwnd {
+            self.had_focus = true;
+            return false;
+        }
+        if !self.had_focus {
+            win::switch_to(self.hwnd);
+            self.had_focus = win::foreground() == self.hwnd;
+            // Give up after a few seconds: then it closes like any other.
+            return self.shown_at.elapsed() > Duration::from_secs(8);
+        }
+        fg != 0
     }
 }
 
@@ -87,6 +108,12 @@ pub struct Flyouts {
     cal_fly: Fly,
     /// The month the calendar shows: (year, month).
     month: (i32, u32),
+    mix: Mixer,
+    mix_fly: Fly,
+    mix_rows: Rc<VecModel<MixRow>>,
+    /// What the mixer's rows stand for.
+    mix_apps: Vec<audio::Session>,
+    mix_devices: Vec<audio::Device>,
 }
 
 /// Where a flyout goes: the monitor of the panel it belongs to.
@@ -130,7 +157,18 @@ pub fn setup(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<Flyouts>>, slint::
     cal.set_next_text(tr("Next month").into());
     cal.set_settings_text(tr("Date and time settings").into());
 
+    let mix = Mixer::new()?;
+    mix.set_heading(tr("Volume mixer").into());
+    mix.set_settings_text(tr("Sound settings").into());
+    let mix_rows = Rc::new(VecModel::<MixRow>::default());
+    mix.set_apps(ModelRc::from(mix_rows.clone()));
+
     let fly = Rc::new(RefCell::new(Flyouts {
+        mix,
+        mix_fly: Fly::new("Delfin Mixer (Slint)"),
+        mix_rows,
+        mix_apps: Vec::new(),
+        mix_devices: Vec::new(),
         menu,
         menu_fly: Fly::new("Delfin Menu (Slint)"),
         cmds: Vec::new(),
@@ -154,6 +192,21 @@ pub fn setup(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<Flyouts>>, slint::
             if let Some(cmd) = cmd {
                 run(&mut st.borrow_mut(), cmd);
             }
+        });
+        // Closed by the system (Alt+F4): Slint hides the window, we note it.
+        let weak = Rc::downgrade(&fly);
+        f.menu.window().on_close_requested(move || {
+            if let Some(mut f) = weak.upgrade().as_ref().and_then(|fly| fly.try_borrow_mut().ok()) {
+                f.menu_fly.open = false;
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+        let weak = Rc::downgrade(&fly);
+        f.cal.window().on_close_requested(move || {
+            if let Some(mut f) = weak.upgrade().as_ref().and_then(|fly| fly.try_borrow_mut().ok()) {
+                f.cal_fly.open = false;
+            }
+            slint::CloseRequestResponse::HideWindow
         });
         let weak = Rc::downgrade(&fly);
         f.menu.on_close_requested(move || {
@@ -188,6 +241,84 @@ pub fn setup(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<Flyouts>>, slint::
                 fly.borrow_mut().close_calendar();
             }
         });
+
+        // ---- mixer
+        let weak = Rc::downgrade(&fly);
+        f.mix.window().on_close_requested(move || {
+            if let Some(mut f) = weak.upgrade().as_ref().and_then(|fly| fly.try_borrow_mut().ok()) {
+                f.mix_fly.open = false;
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+        let weak = Rc::downgrade(&fly);
+        f.mix.on_close_requested(move || {
+            if let Some(fly) = weak.upgrade() {
+                fly.borrow_mut().close_mixer();
+            }
+        });
+        let weak = Rc::downgrade(&fly);
+        f.mix.on_settings(move || {
+            if let Some(fly) = weak.upgrade() {
+                fly.borrow_mut().close_mixer();
+            }
+            win::shell_open("ms-settings:sound");
+        });
+        let (weak, st) = (Rc::downgrade(&fly), state.clone());
+        f.mix.on_master_changed(move |v| {
+            let Some(fly) = weak.upgrade() else { return };
+            let s = st.borrow();
+            if let Some(vol) = &s.volume {
+                vol.set_level(v);
+                if vol.muted() && v > 0.0 {
+                    vol.set_muted(false);
+                }
+            }
+            super::show_status(&s);
+            fly.borrow_mut().refresh_mixer(&s);
+        });
+        let (weak, st) = (Rc::downgrade(&fly), state.clone());
+        f.mix.on_master_mute(move || {
+            let Some(fly) = weak.upgrade() else { return };
+            let s = st.borrow();
+            if let Some(vol) = &s.volume {
+                vol.set_muted(!vol.muted());
+            }
+            super::show_status(&s);
+            fly.borrow_mut().refresh_mixer(&s);
+        });
+        let weak = Rc::downgrade(&fly);
+        f.mix.on_app_changed(move |i, v| {
+            let Some(fly) = weak.upgrade() else { return };
+            let mut f = fly.borrow_mut();
+            let i = i.max(0) as usize;
+            let Some(app) = f.mix_apps.get_mut(i) else { return };
+            app.volume = v.clamp(0.0, 1.0);
+            audio::set_session(app.pid, app.system, Some(app.volume), None);
+            let row = MixRow { name: app.name.clone().into(), volume: app.volume, muted: app.muted };
+            f.mix_rows.set_row_data(i, row);
+        });
+        let weak = Rc::downgrade(&fly);
+        f.mix.on_app_mute(move |i| {
+            let Some(fly) = weak.upgrade() else { return };
+            let mut f = fly.borrow_mut();
+            let i = i.max(0) as usize;
+            let Some(app) = f.mix_apps.get_mut(i) else { return };
+            app.muted = !app.muted;
+            audio::set_session(app.pid, app.system, None, Some(app.muted));
+            let row = MixRow { name: app.name.clone().into(), volume: app.volume, muted: app.muted };
+            f.mix_rows.set_row_data(i, row);
+        });
+        let (weak, st) = (Rc::downgrade(&fly), state.clone());
+        f.mix.on_device_picked(move |i| {
+            let Some(fly) = weak.upgrade() else { return };
+            let id = fly.borrow().mix_devices.get(i.max(0) as usize).map(|d| d.id.clone());
+            let Some(id) = id else { return };
+            audio::set_default(&id);
+            let mut s = st.borrow_mut();
+            s.volume = quick::Volume::open();
+            super::show_status(&s);
+            fly.borrow_mut().refresh_mixer(&s);
+        });
     }
     Ok(fly)
 }
@@ -207,9 +338,89 @@ impl Flyouts {
         }
     }
 
+    pub fn close_mixer(&mut self) {
+        if self.mix_fly.open {
+            self.mix_fly.open = false;
+            let _ = self.mix.hide();
+        }
+    }
+
     pub fn close_all(&mut self) {
         self.close_menu();
         self.close_calendar();
+        self.close_mixer();
+    }
+
+    /// The speaker was clicked: open the volume mixer above it, or close it.
+    pub fn toggle_mixer(&mut self, at: Anchor, s: &State) {
+        if self.mix_fly.open {
+            self.close_mixer();
+            return;
+        }
+        self.close_all();
+        self.mix_fly.open = true; // so that the refresh fills it
+        self.refresh_mixer(s);
+        let h = self.mixer_height();
+        let window = self.mix.window();
+        window.set_size(slint::LogicalSize::new(MIX_W, h));
+        window.set_position(at.place(MIX_W, h, Some(at.x)));
+        let _ = self.mix.show();
+        self.mix_fly.shown();
+        self.mix.invoke_focus_keys();
+    }
+
+    /// Same numbers as the layout in panel.slint.
+    fn mixer_height(&self) -> f32 {
+        150.0 + 28.0 * self.mix_devices.len() as f32 + 48.0 * self.mix_apps.len() as f32
+    }
+
+    /// Read the devices, the master volume and each program's volume again
+    /// (while the mixer is open: every second, and after each change).
+    pub fn refresh_mixer(&mut self, s: &State) {
+        if !self.mix_fly.open {
+            return;
+        }
+        let (level, muted) = s.volume.as_ref().map(|v| (v.level(), v.muted())).unwrap_or((0.0, true));
+        if (self.mix.get_master() - level).abs() > 0.001 {
+            self.mix.set_master(level);
+        }
+        if self.mix.get_master_muted() != muted {
+            self.mix.set_master_muted(muted);
+        }
+
+        let devices = audio::devices(true);
+        let mut apps = audio::sessions();
+        apps.truncate(MIX_APPS);
+        let shape = (self.mix_devices.len(), self.mix_apps.len());
+        if devices != self.mix_devices {
+            let names: Vec<SharedString> = devices.iter().map(|d| d.name.clone().into()).collect();
+            self.mix.set_devices(ModelRc::new(VecModel::from(names)));
+            self.mix.set_device(devices.iter().position(|d| d.default).map(|i| i as i32).unwrap_or(-1));
+            self.mix_devices = devices;
+        }
+        let row = |a: &audio::Session| MixRow { name: a.name.clone().into(), volume: a.volume, muted: a.muted };
+        let same_apps = apps.len() == self.mix_apps.len() && apps.iter().zip(&self.mix_apps).all(|(a, b)| a.pid == b.pid && a.system == b.system);
+        if same_apps && self.mix_rows.row_count() == apps.len() {
+            // In place: a slider being dragged keeps its grip.
+            for (i, a) in apps.iter().enumerate() {
+                let old = &self.mix_apps[i];
+                if (a.volume - old.volume).abs() > 0.001 || a.muted != old.muted || a.name != old.name {
+                    self.mix_rows.set_row_data(i, row(a));
+                }
+            }
+        } else {
+            self.mix_rows.set_vec(apps.iter().map(row).collect::<Vec<_>>());
+        }
+        self.mix_apps = apps;
+        // More or fewer rows: the window grows upwards from the panel.
+        if shape != (self.mix_devices.len(), self.mix_apps.len()) && self.mix.window().is_visible() {
+            let window = self.mix.window();
+            let scale = window.scale_factor();
+            let (old, new) = (window.size(), self.mixer_height());
+            let pos = window.position();
+            window.set_size(slint::LogicalSize::new(MIX_W, new));
+            window.set_position(slint::PhysicalPosition::new(pos.x, pos.y + old.height as i32 - (new * scale).round() as i32));
+        }
     }
 
     /// `--snap`: pictures of the open flyouts.
@@ -228,6 +439,9 @@ impl Flyouts {
         }
         if self.cal_fly.lost_focus() {
             self.close_calendar();
+        }
+        if self.mix_fly.lost_focus() {
+            self.close_mixer();
         }
     }
 
@@ -427,5 +641,6 @@ fn run(s: &mut State, cmd: Cmd) {
                 let _ = std::process::Command::new(exe).arg(arg).spawn();
             }
         }
+        Cmd::Hidden(cmd) => win::run_hidden(&cmd),
     }
 }

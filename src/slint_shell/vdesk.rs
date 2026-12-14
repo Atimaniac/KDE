@@ -11,8 +11,10 @@
 //! Hidden windows are written down, so if Delfin stops (crash, update) they
 //! are shown again at its next start instead of staying lost.
 //!
-//! Keys: Ctrl+Win+Left / Right switch, Ctrl+Win+1…4 go to a desktop,
-//! Ctrl+Win+Shift+Left / Right take the window in front along.
+//! There is no button on the panel: the keys are Windows' own.
+//! Ctrl+Win+Left / Right switch (and stop at the first and the last desktop,
+//! as in Windows), Ctrl+Win+1…4 go to a desktop, Ctrl+Win+Shift+Left / Right
+//! take the window in front along. A task's menu moves its window too.
 
 use crate::shell::win;
 use std::collections::HashMap;
@@ -152,8 +154,9 @@ impl Desks {
     }
 
     pub fn run(&mut self, cmd: Cmd, front: isize) {
-        let next = (self.current + 1) % COUNT;
-        let prev = (self.current + COUNT - 1) % COUNT;
+        // Like Windows: no wrapping around at the ends.
+        let next = (self.current + 1).min(COUNT - 1);
+        let prev = self.current.saturating_sub(1);
         match cmd {
             Cmd::Go(n) => self.switch(n),
             Cmd::Next => self.switch(next),
@@ -182,7 +185,7 @@ pub fn spawn_hotkeys() {
     std::thread::Builder::new()
         .name("delfin-vdesk-keys".into())
         .spawn(|| unsafe {
-            use windows_sys::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey;
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
             use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, SetTimer, MSG};
             const ALT: u32 = 0x1;
             const CTRL: u32 = 0x2;
@@ -203,9 +206,14 @@ pub fn spawn_hotkeys() {
             let _ = ALT;
             let mut registered = vec![false; keys.len()];
             let try_register = |registered: &mut Vec<bool>| {
+                let active = active();
                 for (i, (id, m, vk, _)) in keys.iter().enumerate() {
-                    if !registered[i] && active() {
+                    if active && !registered[i] {
                         registered[i] = RegisterHotKey(std::ptr::null_mut(), *id, m | NOREPEAT, *vk) != 0;
+                    } else if !active && registered[i] {
+                        // Explorer is back: these keys switch its desktops again.
+                        UnregisterHotKey(std::ptr::null_mut(), *id);
+                        registered[i] = false;
                     }
                 }
             };

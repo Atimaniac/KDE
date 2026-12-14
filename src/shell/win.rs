@@ -810,6 +810,11 @@ pub enum SwitchKey {
 /// arrows, Enter and Esc (the switcher never takes the keyboard focus).
 pub static SWITCHER_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MEDIA_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A Windows key is held down, and no other key was pressed since.
+static WIN_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WIN_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// An Alt key is held down, as the keyboard hook saw it.
+pub static ALT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Explorer is running: it handles the media and volume keys itself.
 pub static EXPLORER_PRESENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -844,9 +849,34 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
         let msg = wp as u32;
         let down = msg == 0x0100 || msg == 0x0104; // WM_KEYDOWN, WM_SYSKEYDOWN
         let up = msg == 0x0101 || msg == 0x0105;
-        let alt = k.flags & 0x20 != 0; // LLKHF_ALTDOWN
+        // LLKHF_ALTDOWN, or Alt held as the system sees it (the flag is not
+        // always set on the first Tab after Alt went down).
+        let alt = k.flags & 0x20 != 0 || GetAsyncKeyState(0x12) < 0;
         let open = SWITCHER_OPEN.load(Ordering::Relaxed);
         let shift = GetAsyncKeyState(0x10) < 0;
+        if matches!(k.vkCode, 0x12 | 0xA4 | 0xA5) && (down || up) {
+            ALT_HELD.store(down, Ordering::Relaxed);
+        }
+        // The Windows key pressed and let go on its own opens the launcher,
+        // as it opens Start in Windows (without Explorer nothing else would).
+        // Another key in between makes it a shortcut, which stays as it is.
+        if !EXPLORER_PRESENT.load(Ordering::Relaxed) {
+            if matches!(k.vkCode, 0x5B | 0x5C) {
+                if down {
+                    if !WIN_DOWN.swap(true, Ordering::Relaxed) {
+                        WIN_ALONE.store(true, Ordering::Relaxed);
+                    }
+                } else if up {
+                    WIN_DOWN.store(false, Ordering::Relaxed);
+                    if WIN_ALONE.swap(false, Ordering::Relaxed) {
+                        hook_send(Hotkey::Launcher);
+                    }
+                }
+            } else if down && k.vkCode != 0xE8 {
+                // (0xE8 is the key we send ourselves to keep Alt from opening menus.)
+                WIN_ALONE.store(false, Ordering::Relaxed);
+            }
+        }
         // Letting go of Alt switches to the highlighted window, like Windows.
         // The key itself must pass through, or Windows would think Alt is
         // still held down.
@@ -959,8 +989,8 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>, ctx: egui::Context) {
         let install = || SetWindowsHookExW(13 /* WH_KEYBOARD_LL */, Some(switch_hook), GetModuleHandleW(null()), 0);
         let mut hook = install();
         // Windows removes a low-level hook without telling anyone if it was ever
-        // too slow; put it back every 30 s to be safe.
-        SetTimer(null_mut(), 0, 30_000, None);
+        // too slow; put it back every 5 s to be safe.
+        SetTimer(null_mut(), 0, 5_000, None);
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == 0x0113 {
@@ -1155,6 +1185,20 @@ pub fn switch_to(h: isize) {
         SetForegroundWindow(hwnd);
         if GetForegroundWindow() != hwnd {
             SwitchToThisWindow(hwnd, 1);
+        }
+        if GetForegroundWindow() != hwnd {
+            // Windows refuses when we weren't the last to get input (a key
+            // caught by the hook doesn't count). Sharing the input queue of
+            // the thread in front for a moment lifts that.
+            use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+            use windows_sys::Win32::UI::WindowsAndMessaging::{BringWindowToTop, GetWindowThreadProcessId};
+            let front = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
+            let me = GetCurrentThreadId();
+            if front != 0 && front != me && AttachThreadInput(me, front, 1) != 0 {
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+                AttachThreadInput(me, front, 0);
+            }
         }
     }
 }

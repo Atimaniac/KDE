@@ -11,11 +11,13 @@
 //! and touch the models (which is what makes Slint draw) only on a change.
 
 mod flyouts;
+mod keys;
 mod launcher;
+mod switcher;
 mod vdesk;
 
 use crate::shell::startmenu::Launch;
-use crate::shell::{explorer_catch, kbd, pins, startup, sysevents, tray, win};
+use crate::shell::{explorer_catch, kbd, pins, quick, startup, sysevents, tray, win};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -27,7 +29,9 @@ use std::time::{Duration, Instant};
 slint::include_modules!();
 
 /// Panel height in logical pixels (the .slint file lays out for this).
-pub(crate) const PANEL_H: f32 = 44.0;
+/// Not lower: Windows makes no window shorter than 39 pixels (SM_CYMINTRACK),
+/// and a panel it stretched no longer sits on the screen's edge.
+pub(crate) const PANEL_H: f32 = 40.0;
 const TITLE: &str = "Delfin Panel (Slint)";
 
 /// The tray thread sets this; the UI thread picks it up on its next tick.
@@ -91,6 +95,19 @@ fn set_work_area(m: &Monitor, reserved_px: i32) {
             &mut r as *mut _ as *mut std::ffi::c_void,
             0x02, /* SPIF_SENDCHANGE */
         );
+    }
+}
+
+/// Where this monitor's work area ends at the bottom now.
+fn work_bottom(m: &Monitor) -> Option<i32> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    if m.handle == 0 {
+        return None;
+    }
+    unsafe {
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        (GetMonitorInfoW(m.handle as _, &mut mi) != 0).then_some(mi.rcWork.bottom)
     }
 }
 
@@ -158,9 +175,17 @@ struct State {
     tray_rows: Vec<tray::TrayIcon>,
     last_tray: Vec<((isize, u32), u64, String)>,
     desks: vdesk::Desks,
+    /// Our desktops were in use on the last tick (Explorer wasn't running).
     desks_shown: bool,
     /// The work areas we set (to give back on exit).
     work_areas_set: bool,
+    /// The default speakers (opened again now and then: the device can change).
+    volume: Option<quick::Volume>,
+    wifi: quick::Wifi,
+    /// Seconds since the start, for what is read less often than the clock.
+    seconds: u32,
+    /// The wired adapter that is up, read every few seconds.
+    wired: Option<String>,
 }
 
 // ---------------------------------------------------------------- run
@@ -197,14 +222,21 @@ pub fn run() -> Result<(), slint::PlatformError> {
         desks: vdesk::Desks::new(),
         desks_shown: false,
         work_areas_set: false,
+        volume: quick::Volume::open(),
+        // It repaints an egui context when the networks change; we poll instead.
+        wifi: quick::Wifi::start(eframe::egui::Context::default()),
+        seconds: 0,
+        wired: quick::wired_name(),
     }));
 
     let menu = Rc::new(RefCell::new(launcher::Menu::new()));
     let launcher = launcher::setup_launcher(menu.clone())?;
 
     let fly = flyouts::setup(&state)?;
+    let switch = switcher::setup()?;
 
     build_panels(&state, &menu, &launcher, &fly)?;
+    keys::start(state.clone(), menu.clone(), launcher.as_weak(), fly.clone(), switch.clone());
 
     // Startup apps, once per sign-in (Explorer does this, and we may be the shell).
     if !win::explorer_running() && win::first_shell_start_this_session() {
@@ -218,8 +250,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let st = state.clone();
         let menu = menu.clone();
         let fly = fly.clone();
+        let switch = switch.clone();
         let launcher_weak = launcher.as_weak();
         fast.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            // The keyboard hook leaves the volume, media and Windows keys to Explorer while it runs.
+            win::EXPLORER_PRESENT.store(win::explorer_running(), Ordering::Relaxed);
+            switch.borrow_mut().tick();
             let events = sysevents::take();
             if events & (sysevents::DISPLAY | sysevents::SESSION) != 0 {
                 if let Some(l) = launcher_weak.upgrade() {
@@ -235,6 +271,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             // Nobody sees the panel while the screen is locked or the PC sleeps.
             if sysevents::locked() {
                 fly.borrow_mut().close_all();
+                switch.borrow_mut().close();
                 return;
             }
             fly.borrow_mut().tick();
@@ -266,6 +303,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let slow = Timer::default();
     {
         let st = state.clone();
+        let fly = fly.clone();
         let tick = move || {
             if sysevents::locked() {
                 return;
@@ -274,7 +312,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let t: SharedString = now.format("%H:%M").to_string().into();
             let d: SharedString = now.format("%d.%m.%Y").to_string().into();
             let (short, name) = kbd::poll().map(|l| (l.short, l.name)).unwrap_or_default();
-            let s = st.borrow();
+            let mut s = st.borrow_mut();
+            s.seconds = s.seconds.wrapping_add(1);
+            if s.seconds.is_multiple_of(10) || s.volume.is_none() {
+                s.volume = quick::Volume::open();
+            }
+            if s.seconds.is_multiple_of(3) {
+                s.wired = quick::wired_name();
+            }
+            show_status(&s);
+            fly.borrow_mut().refresh_mixer(&s);
             for (i, p) in s.panels.iter().enumerate() {
                 if p.ui.get_clock_time() != t {
                     p.ui.set_clock_time(t.clone());
@@ -379,8 +426,6 @@ fn build_panels(
         let tray_model = Rc::new(VecModel::<TrayItem>::default());
         ui.set_tasks(ModelRc::from(tasks.clone()));
         ui.set_tray(ModelRc::from(tray_model.clone()));
-        let names: Vec<SharedString> = (1..=vdesk::COUNT).map(|n| crate::i18n::trf("Desktop {}", &[&n]).into()).collect();
-        ui.set_desk_names(ModelRc::new(VecModel::from(names)));
         wire_panel(&ui, i, state, menu, launcher, fly);
         ui.show()?;
         built.push(PanelSlot {
@@ -446,18 +491,8 @@ fn wire_panel(
         let f = fly.clone();
         let l_weak = launcher.as_weak();
         ui.on_launcher(move || {
-            f.borrow_mut().close_all();
-            let Some(l) = l_weak.upgrade() else { return };
-            let (corner, scale) = {
-                let s = st.borrow();
-                let Some(p) = s.panels.get(index) else { return };
-                ((p.monitor.rect[0], p.monitor.rect[3]), p.ui.window().scale_factor())
-            };
-            let mut m = m.borrow_mut();
-            if m.open {
-                launcher::close_launcher(&l, &mut m);
-            } else {
-                launcher::open_launcher(&l, &mut m, corner, scale);
+            if let Some(l) = l_weak.upgrade() {
+                toggle_launcher(&st, &m, &l, &f, index);
             }
         });
     }
@@ -539,6 +574,46 @@ fn wire_panel(
             tray::click(ic, kind, (x, y));
         });
     }
+    ui.on_net_left(|| launch(&Launch::Cmd("ms-settings:network".into())));
+    ui.on_volume_right(|| launch(&Launch::Cmd("ms-settings:sound".into())));
+    {
+        let st = state.clone();
+        let f = fly.clone();
+        ui.on_volume_left(move || {
+            let s = st.borrow();
+            let Some(at) = flyouts::Anchor::of(&s, index) else { return };
+            f.borrow_mut().toggle_mixer(at, &s);
+        });
+    }
+    {
+        let st = state.clone();
+        let f = fly.clone();
+        ui.on_volume_middle(move || {
+            let s = st.borrow();
+            if let Some(v) = &s.volume {
+                v.set_muted(!v.muted());
+            }
+            show_status(&s);
+            f.borrow_mut().refresh_mixer(&s);
+        });
+    }
+    {
+        let st = state.clone();
+        let f = fly.clone();
+        ui.on_volume_wheel(move |d| {
+            let s = st.borrow();
+            if let Some(v) = &s.volume {
+                // Steps of 2 %, on a grid, like Windows.
+                let level = ((v.level() / 0.02).round() + d.signum() as f32) * 0.02;
+                v.set_level(level);
+                if v.muted() && d > 0 {
+                    v.set_muted(false);
+                }
+            }
+            show_status(&s);
+            f.borrow_mut().refresh_mixer(&s);
+        });
+    }
     ui.on_kbd_left(|| {
         let list = kbd::layouts();
         if list.len() < 2 {
@@ -556,12 +631,28 @@ fn wire_panel(
             f.borrow_mut().toggle_calendar(at);
         });
     }
-    {
-        let st = state.clone();
-        ui.on_desk_picked(move |d| {
-            let mut s = st.borrow_mut();
-            s.desks.switch(d.max(0) as usize);
-        });
+}
+
+/// Open the launcher above the panel `index`, or close it (the launcher
+/// button, the Windows key, Alt+F1).
+fn toggle_launcher(
+    state: &Rc<RefCell<State>>,
+    menu: &Rc<RefCell<launcher::Menu>>,
+    l: &Launcher,
+    fly: &Rc<RefCell<flyouts::Flyouts>>,
+    index: usize,
+) {
+    fly.borrow_mut().close_all();
+    let (corner, scale) = {
+        let s = state.borrow();
+        let Some(p) = s.panels.get(index) else { return };
+        ((p.monitor.rect[0], p.monitor.rect[3]), p.ui.window().scale_factor())
+    };
+    let mut m = menu.borrow_mut();
+    if m.open {
+        launcher::close_launcher(l, &mut m);
+    } else {
+        launcher::open_launcher(l, &mut m, corner, scale);
     }
 }
 
@@ -605,7 +696,11 @@ fn apply_work_areas(s: &mut State) {
     }
     for p in &s.panels {
         let ph = (PANEL_H * p.ui.window().scale_factor()).round() as i32;
-        set_work_area(&p.monitor, ph);
+        // Setting it tells every program (and us: sysevents raises DISPLAY,
+        // which places the panels again), so only when it is not set yet.
+        if work_bottom(&p.monitor) != Some(p.monitor.rect[3] - ph) {
+            set_work_area(&p.monitor, ph);
+        }
     }
     s.work_areas_set = true;
 }
@@ -642,17 +737,43 @@ fn run_desktop_commands(s: &mut State) {
         // Explorer came back: it has desktops of its own.
         s.desks.show_all();
     }
-    if active != s.desks_shown || active {
-        s.desks_shown = active;
-        let (count, cur) = if active { (vdesk::COUNT as i32, s.desks.current as i32) } else { (0, 0) };
-        for p in &s.panels {
-            if p.ui.get_desks() != count {
-                p.ui.set_desks(count);
-            }
-            if p.ui.get_desk() != cur {
-                p.ui.set_desk(cur);
-            }
-        }
+    s.desks_shown = active;
+}
+
+/// Network and volume on the first panel (set only when something changed).
+fn show_status(s: &State) {
+    let Some(ui) = s.panels.first().map(|p| &p.ui) else { return };
+    let (volume, muted) = match &s.volume {
+        Some(v) => ((v.level() * 100.0).round() as i32, v.muted()),
+        None => (-1, false),
+    };
+    let wifi = {
+        let w = s.wifi.state.lock().unwrap_or_else(|p| p.into_inner());
+        w.networks.iter().find(|n| n.connected).map(|n| (n.ssid.clone(), n.signal as i32))
+    };
+    // A cable wins over Wi-Fi, as in Windows.
+    let (kind, signal, name) = match (&s.wired, wifi) {
+        (Some(name), _) => (1, 100, name.clone()),
+        (None, Some((ssid, signal))) => (2, signal, ssid),
+        (None, None) => (0, 0, String::new()),
+    };
+    if !ui.get_status() {
+        ui.set_status(true);
+    }
+    if ui.get_volume() != volume {
+        ui.set_volume(volume);
+    }
+    if ui.get_muted() != muted {
+        ui.set_muted(muted);
+    }
+    if ui.get_net_kind() != kind {
+        ui.set_net_kind(kind);
+    }
+    if ui.get_net_signal() != signal {
+        ui.set_net_signal(signal);
+    }
+    if ui.get_net_name().as_str() != name {
+        ui.set_net_name(name.into());
     }
 }
 
@@ -707,6 +828,9 @@ pub(crate) fn launch(l: &Launch) {
         Launch::Cmd(c) if c.eq_ignore_ascii_case("devmgmt.msc") => self_with("--devmgr"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("shell:RecycleBinFolder") => self_with("--recyclebin"),
         Launch::Cmd(c) if c.starts_with("ms-settings:") => win::shell_open(c),
+        Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => {
+            let _ = win::run_cmdline(terminal());
+        }
         Launch::Cmd(c) => {
             let _ = win::run_cmdline(c);
         }
@@ -748,7 +872,7 @@ fn refresh_tasks(s: &mut State) {
     // window for its icon is a message round trip), re-read only when the
     // window's HICON changed.
     s.win_icons.retain(|h, _| alive.contains(h));
-    let recheck = s.ticks % 8 == 0;
+    let recheck = s.ticks.is_multiple_of(8);
     for w in &windows {
         if !recheck && s.win_icons.contains_key(&w.hwnd) {
             continue;
@@ -839,12 +963,23 @@ fn refresh_tasks(s: &mut State) {
     }
 }
 
+/// The terminal to start: Windows Terminal when it is installed (it isn't on
+/// a plain Windows 10), else PowerShell.
+fn terminal() -> &'static str {
+    if in_path("wt.exe").is_some() {
+        "wt.exe"
+    } else {
+        "powershell.exe"
+    }
+}
+
 fn pin_icon(p: &pins::Pin) -> Option<Image> {
     match &p.target {
         Launch::Path(path) => win::file_icon_rgba(path, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px)),
         Launch::Cmd(c) => {
             // A command: the icon of the program it starts, when it's a plain exe.
             let exe = c.split_whitespace().next().unwrap_or_default().trim_matches('"');
+            let exe = if exe.eq_ignore_ascii_case("wt.exe") { terminal() } else { exe };
             let path = if exe.eq_ignore_ascii_case("delfin") { std::env::current_exe().ok()? } else { in_path(exe)? };
             win::file_icon_rgba(&path, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px))
         }

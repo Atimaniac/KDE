@@ -1,4 +1,4 @@
-// Delfin panel (KDE Plasma style, Breeze Dark), Slint version.
+// Delfin panel (KDE Plasma style), Slint version.
 // The Rust side (src/slint_shell.rs) fills the models and handles the callbacks.
 
 import { ListView } from "std-widgets.slint";
@@ -20,14 +20,19 @@ export struct TrayItem {
     icon: image,
 }
 
-export global Breeze {
-    out property <color> bg: #232629f2;
-    out property <color> text: #fcfcfc;
-    out property <color> dim: #a1a9b1;
-    out property <color> accent: #3daee9;
-    out property <color> hover: #3daee926;
-    out property <color> pressed: #3daee94d;
-    out property <color> line: #ffffff14;
+// The colours of the whole shell: KDE's Arc Dark colour scheme.
+export global Theme {
+    out property <color> bg: #2f343ff7;         // panel
+    out property <color> surface: #353945f7;    // launcher, menus, calendar
+    out property <color> field: #404552;        // search box, lists
+    out property <color> text: #d3dae3;
+    out property <color> bright: #ffffff;       // text on the accent
+    out property <color> dim: #8b93a1;
+    out property <color> accent: #5294e2;
+    out property <color> selected: #5294e2b3;   // the selected row of a list
+    out property <color> hover: #ffffff14;
+    out property <color> pressed: #5294e259;
+    out property <color> line: #ffffff17;
 }
 
 component PanelButton inherits Rectangle {
@@ -37,10 +42,10 @@ component PanelButton inherits Rectangle {
     callback middle();
     callback right();
     callback double();
+    callback wheel(int);    // +1 away from the user, -1 towards
     out property <bool> hovered: ta.has-hover;
 
-    border-radius: 4px;
-    background: ta.pressed ? Breeze.pressed : (ta.has-hover || root.highlighted) ? Breeze.hover : transparent;
+    background: ta.pressed ? Theme.pressed : (ta.has-hover || root.highlighted) ? Theme.hover : transparent;
     animate background { duration: 120ms; }
     accessible-role: button;
     accessible-label: root.tooltip;
@@ -48,6 +53,14 @@ component PanelButton inherits Rectangle {
     ta := TouchArea {
         clicked => { root.left(); }
         double-clicked => { root.double(); }
+        scroll-event(e) => {
+            if e.delta-y > 0 {
+                root.wheel(1);
+            } else if e.delta-y < 0 {
+                root.wheel(-1);
+            }
+            accept
+        }
         pointer-event(e) => {
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
                 root.middle();
@@ -60,12 +73,64 @@ component PanelButton inherits Rectangle {
     @children
 }
 
+// One stroke of a status icon, on a 24 x 24 grid.
+component Stroke inherits Path {
+    in property <color> ink: Theme.text;
+    width: 18px;
+    height: 18px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.ink;
+    stroke-width: 1.6px;
+    fill: transparent;
+}
+
+// Network: the Wi-Fi fan (as many arcs lit as the signal is strong), or a
+// wired socket; with a red stroke through it when there is no network.
+component NetIcon inherits Rectangle {
+    in property <int> kind;     // 0 offline, 1 wired, 2 Wi-Fi
+    in property <int> signal;   // 0..100
+    property <color> off: Theme.dim.with-alpha(0.45);
+    width: 18px;
+    height: 18px;
+    if root.kind == 2: Rectangle {
+        Stroke { ink: root.signal > 75 ? Theme.text : root.off; commands: "M2.5 9.5 A13.5 13.5 0 0 1 21.5 9.5"; }
+        Stroke { ink: root.signal > 50 ? Theme.text : root.off; commands: "M5.5 12.8 A9.2 9.2 0 0 1 18.5 12.8"; }
+        Stroke { ink: root.signal > 25 ? Theme.text : root.off; commands: "M8.5 16 A5 5 0 0 1 15.5 16"; }
+        Stroke { fill: Theme.text; stroke-width: 0px; commands: "M12 18 a1.5 1.5 0 1 0 0.01 0 Z"; }
+    }
+    if root.kind != 2: Rectangle {
+        Stroke {
+            ink: root.kind == 1 ? Theme.text : root.off;
+            commands: "M3.5 5 H20.5 V15.5 H3.5 Z M8.5 19.5 H15.5 M12 15.5 V19.5";
+        }
+        if root.kind == 0: Stroke { ink: #f08a94; commands: "M5 20 L19 4"; }
+    }
+}
+
+// Volume: a speaker with one or two waves, or a cross when muted.
+component VolumeIcon inherits Rectangle {
+    in property <int> level;    // 0..100
+    in property <bool> muted;
+    width: 18px;
+    height: 18px;
+    Stroke {
+        fill: root.muted ? Theme.dim : Theme.text;
+        ink: root.muted ? Theme.dim : Theme.text;
+        stroke-width: 1px;
+        commands: "M3 9.5 H6.5 L11 5.5 V18.5 L6.5 14.5 H3 Z";
+    }
+    if !root.muted && root.level > 0: Stroke { commands: "M14.5 9 A4.2 4.2 0 0 1 14.5 15"; }
+    if !root.muted && root.level > 50: Stroke { commands: "M17 6.2 A8.2 8.2 0 0 1 17 17.8"; }
+    if root.muted || root.level == 0: Stroke { ink: #f08a94; commands: "M15 9 L21 15 M21 9 L15 15"; }
+}
+
 export component Panel inherits Window {
     in property <string> panel-title: "Delfin Panel (Slint)";
     title: root.panel-title;
     no-frame: true;
     always-on-top: true;
-    background: Breeze.bg;
+    background: Theme.bg;
     default-font-size: 10pt;
 
     in property <[TaskItem]> tasks;
@@ -74,10 +139,13 @@ export component Panel inherits Window {
     in property <string> clock-date;
     in property <string> kbd;
     in property <string> kbd-name;
-    // Virtual desktops (0 = hidden: Explorer runs its own).
-    in property <int> desks: 0;
-    in property <int> desk: 0;
-    in property <[string]> desk-names;
+    // Network and volume next to the notification area (the first panel only).
+    in property <bool> status: false;
+    in property <int> net-kind;         // 0 offline, 1 wired, 2 Wi-Fi
+    in property <int> net-signal;       // 0..100
+    in property <string> net-name;
+    in property <int> volume: -1;       // 0..100, -1: no sound device
+    in property <bool> muted;
 
     callback launcher();
     callback task-left(int);
@@ -85,14 +153,18 @@ export component Panel inherits Window {
     callback task-right(int);
     callback tray-click(int, int);   // id, kind: 0 left, 1 right, 2 double, 3 middle
     callback kbd-left();
+    callback net-left();
+    callback volume-left();          // the volume mixer
+    callback volume-middle();        // mute / unmute
+    callback volume-right();         // sound settings
+    callback volume-wheel(int);
     callback clock-left();
-    callback desk-picked(int);
     callback panel-right();          // right click on the panel itself
 
     Rectangle {
         y: 0;
         height: 1px;
-        background: Breeze.line;
+        background: Theme.line;
     }
 
     // Under the buttons: a right click where there is no button.
@@ -105,20 +177,20 @@ export component Panel inherits Window {
     }
 
     HorizontalLayout {
-        padding: 3px;
-        padding-left: 4px;
-        padding-right: 6px;
-        spacing: 2px;
+        padding: 0px;
+        padding-left: 2px;
+        padding-right: 4px;
+        spacing: 1px;
 
         // Application launcher.
         PanelButton {
-            width: self.height;
+            width: 38px;
             tooltip: "Application Launcher";
             left => { root.launcher(); }
             Path {
-                width: 60%;
-                height: 60%;
-                stroke: Breeze.accent;
+                width: 20px;
+                height: 20px;
+                stroke: Theme.accent;
                 stroke-width: 2px;
                 fill: transparent;
                 viewbox-width: 24;
@@ -127,78 +199,68 @@ export component Panel inherits Window {
             }
         }
 
-        // Pager: one button per virtual desktop.
-        if root.desks > 0: HorizontalLayout {
-            spacing: 1px;
-            padding-left: 4px;
-            for d in root.desks: PanelButton {
-                width: 22px;
-                highlighted: d == root.desk;
-                tooltip: root.desk-names[d];
-                left => { root.desk-picked(d); }
-                Rectangle {
-                    width: parent.width - 6px;
-                    height: parent.height - 12px;
-                    border-radius: 2px;
-                    border-width: 1px;
-                    border-color: d == root.desk ? Breeze.accent : Breeze.dim;
-                    background: d == root.desk ? Breeze.accent.with-alpha(0.3) : transparent;
-                    Text {
-                        text: d + 1;
-                        font-size: 8pt;
-                        color: Breeze.text;
-                    }
-                }
-            }
-        }
-
         Rectangle { width: 6px; }
 
-        // Pinned apps and open windows.
+        // Pinned apps (the icon alone) and open windows (icon and title).
         for t in root.tasks: PanelButton {
-            width: 44px;
+            min-width: 36px;
+            preferred-width: t.running ? 172px : 36px;
+            max-width: t.running ? 172px : 36px;
+            horizontal-stretch: 0;
             highlighted: t.active;
             tooltip: t.title;
             left => { root.task-left(t.id); }
             middle => { root.task-middle(t.id); }
             right => { root.task-right(t.id); }
 
-            if t.has-icon: Image {
-                width: 24px;
-                height: 24px;
-                source: t.icon;
-                image-rendering: smooth;
-                opacity: t.running ? 1.0 : 0.85;
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                spacing: 7px;
+                Rectangle {
+                    width: 22px;
+                    if t.has-icon: Image {
+                        width: 22px;
+                        height: 22px;
+                        source: t.icon;
+                        image-rendering: smooth;
+                        opacity: t.running ? 1.0 : 0.9;
+                    }
+                    if !t.has-icon: Text {
+                        text: t.letter;
+                        color: Theme.text;
+                        font-size: 12pt;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                if t.running: Text {
+                    horizontal-stretch: 1;
+                    text: t.title;
+                    color: t.active ? Theme.bright : Theme.text;
+                    font-size: 9.5pt;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
-            if !t.has-icon: Text {
-                text: t.letter;
-                color: Breeze.text;
-                font-size: 14pt;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            // Running indicator: a line at the bottom, longer for the window in front.
+            // A line along the top: blue for the window in front, faint for the others.
             if t.running: Rectangle {
-                y: parent.height - 3px;
+                y: 0;
                 height: 2px;
-                width: t.active ? parent.width - 8px : 12px;
-                x: (parent.width - self.width) / 2;
-                border-radius: 1px;
-                background: t.active ? Breeze.accent : Breeze.dim;
-                animate width { duration: 150ms; easing: ease-out; }
+                background: t.active ? Theme.accent : Theme.dim.with-alpha(0.35);
             }
             if t.count > 1: Rectangle {
-                x: parent.width - 14px;
+                x: 22px;
                 y: 3px;
-                width: 11px;
-                height: 11px;
-                border-radius: 5.5px;
-                background: Breeze.accent;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: Theme.accent;
                 Text {
                     text: t.count;
                     font-size: 7pt;
-                    color: #000000;
+                    color: Theme.bright;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -210,7 +272,7 @@ export component Panel inherits Window {
 
         // Notification area.
         for i in root.tray: PanelButton {
-            width: 26px;
+            width: 24px;
             tooltip: i.tip;
             left => { root.tray-click(i.id, 0); }
             right => { root.tray-click(i.id, 1); }
@@ -224,39 +286,48 @@ export component Panel inherits Window {
             }
         }
 
+        // Network and volume.
+        if root.status: PanelButton {
+            width: 28px;
+            tooltip: root.net-name;
+            left => { root.net-left(); }
+            NetIcon { kind: root.net-kind; signal: root.net-signal; }
+        }
+        if root.status && root.volume >= 0: PanelButton {
+            width: 28px;
+            tooltip: root.volume + "%";
+            left => { root.volume-left(); }
+            middle => { root.volume-middle(); }
+            right => { root.volume-right(); }
+            wheel(d) => { root.volume-wheel(d); }
+            VolumeIcon { level: root.volume; muted: root.muted; }
+        }
+
         // Keyboard layout.
         if root.kbd != "": PanelButton {
-            width: 34px;
+            width: 30px;
             tooltip: root.kbd-name;
             left => { root.kbd-left(); }
             Text {
                 text: root.kbd;
-                color: Breeze.text;
+                color: Theme.text;
                 font-size: 9pt;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
         }
 
-        // Clock.
+        // Clock: the time alone; the date is in the calendar it opens.
         PanelButton {
-            width: 76px;
+            width: 62px;
             tooltip: root.clock-date;
             left => { root.clock-left(); }
-            VerticalLayout {
-                alignment: center;
-                Text {
-                    text: root.clock-time;
-                    color: Breeze.text;
-                    font-size: 10.5pt;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: root.clock-date;
-                    color: Breeze.dim;
-                    font-size: 8pt;
-                    horizontal-alignment: center;
-                }
+            Text {
+                text: root.clock-time;
+                color: Theme.text;
+                font-size: 13pt;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
     }
@@ -276,30 +347,54 @@ export struct LauncherText {
     search-hint: string,
     nothing: string,
     run-hint: string,
+    apps-tab: string,
+    places-tab: string,
 }
 
 component SideButton inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
-    in property <bool> armed;
-    in property <color> armed-color: #da4453;
     callback clicked();
-    height: 30px;
-    border-radius: 4px;
-    background: root.armed ? root.armed-color.with-alpha(0.35)
-        : root.selected ? Breeze.pressed
-        : ta.has-hover ? Breeze.hover : transparent;
+    height: 34px;
+    border-radius: 3px;
+    background: root.selected ? Theme.accent : ta.has-hover ? Theme.hover : transparent;
     animate background { duration: 100ms; }
     accessible-role: button;
     accessible-label: root.text;
     ta := TouchArea { clicked => { root.clicked(); } }
     Text {
-        x: 10px;
-        width: parent.width - 14px;
+        x: 12px;
+        width: parent.width - 20px;
         text: root.text;
-        color: Breeze.text;
+        color: root.selected ? Theme.bright : Theme.text;
         vertical-alignment: center;
         overflow: elide;
+    }
+}
+
+// A button of the launcher's bottom bar: as wide as its text.
+component BarButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;    // the tab shown: a line under it
+    in property <bool> armed;       // a power button waiting for the second click
+    callback clicked();
+    width: label.preferred-width + 24px;
+    border-radius: 3px;
+    background: root.armed ? #da445359 : ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.selected: Rectangle {
+        y: 0;
+        height: 2px;
+        background: Theme.accent;
     }
 }
 
@@ -307,7 +402,7 @@ export component Launcher inherits Window {
     title: "Delfin Launcher (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Breeze.bg;
+    background: Theme.surface;
     default-font-size: 10pt;
     preferred-width: 720px;
     preferred-height: 520px;
@@ -319,8 +414,11 @@ export component Launcher inherits Window {
     in property <[string]> power;
     in property <int> power-armed: -1;
     in property <LauncherText> texts;
+    in property <string> user;
     in-out property <int> selected: 0;
     in-out property <string> query;
+    // The left column: 0 categories, 1 places.
+    in-out property <int> tab: 0;
 
     callback query-edited(string);
     callback category-picked(int);
@@ -330,6 +428,9 @@ export component Launcher inherits Window {
     callback power-activated(int);
     callback close-requested();
 
+    // The height of a row of the list of apps.
+    property <length> row-h: 38px;
+
     public function focus-search() {
         search.focus();
         search.select-all();
@@ -337,7 +438,7 @@ export component Launcher inherits Window {
 
     Rectangle {
         border-width: 1px;
-        border-color: Breeze.line;
+        border-color: Theme.line;
     }
 
     keys := FocusScope {
@@ -347,13 +448,14 @@ export component Launcher inherits Window {
                 return accept;
             }
             if e.text == Key.DownArrow {
-                root.selected = Math.min(root.selected + 1, root.apps.length - 1);
-                list.content-y = Math.min(0px, Math.max(list.content-y, -(root.selected * 46px) + list.visible-height - 46px));
+                root.selected = Math.max(0, Math.min(root.selected + 1, root.apps.length - 1));
+                // Scroll up just enough for the selected row to end at the bottom edge.
+                list.content-y = Math.min(list.content-y, list.visible-height - root.row-h - root.selected * root.row-h);
                 return accept;
             }
             if e.text == Key.UpArrow {
                 root.selected = Math.max(root.selected - 1, 0);
-                list.content-y = Math.max(list.content-y, -(root.selected * 46px));
+                list.content-y = Math.max(list.content-y, -(root.selected * root.row-h));
                 return accept;
             }
             reject
@@ -363,141 +465,191 @@ export component Launcher inherits Window {
             padding: 10px;
             spacing: 8px;
 
-            // Search box.
-            Rectangle {
+            // Who is signed in, and the search box.
+            HorizontalLayout {
                 height: 36px;
-                border-radius: 4px;
-                background: #ffffff0f;
-                border-width: 1px;
-                border-color: search.has-focus ? Breeze.accent : Breeze.line;
-                search := TextInput {
-                    x: 12px;
-                    width: parent.width - 24px;
-                    height: parent.height;
-                    vertical-alignment: center;
-                    color: Breeze.text;
-                    selection-background-color: Breeze.accent.with-alpha(0.5);
-                    text <=> root.query;
-                    edited => {
-                        root.selected = 0;
-                        list.content-y = 0;
-                        root.query-edited(self.text);
-                    }
-                    accepted => {
-                        if root.apps.length > 0 {
-                            root.app-activated(root.selected);
-                        } else {
-                            root.run-typed(self.text);
+                spacing: 10px;
+                HorizontalLayout {
+                    width: 220px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 32px;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: Theme.accent;
+                            Path {
+                                width: 18px;
+                                height: 18px;
+                                fill: Theme.bright;
+                                viewbox-width: 24;
+                                viewbox-height: 24;
+                                commands: "M12 12 A4.5 4.5 0 1 0 12 3 A4.5 4.5 0 1 0 12 12 Z M3 21 C3 16 7 14 12 14 C17 14 21 16 21 21 Z";
+                            }
                         }
                     }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.user;
+                        color: Theme.text;
+                        font-size: 11pt;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
-                if root.query == "": Text {
-                    x: 12px;
-                    text: root.texts.search-hint;
-                    color: Breeze.dim;
-                    vertical-alignment: center;
-                    height: parent.height;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 3px;
+                    background: Theme.field;
+                    border-width: 1px;
+                    border-color: search.has-focus ? Theme.accent : Theme.line;
+                    search := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        color: Theme.text;
+                        selection-background-color: Theme.accent.with-alpha(0.5);
+                        text <=> root.query;
+                        edited => {
+                            root.selected = 0;
+                            list.content-y = 0;
+                            root.query-edited(self.text);
+                        }
+                        accepted => {
+                            if root.apps.length > 0 {
+                                root.app-activated(root.selected);
+                            } else {
+                                root.run-typed(self.text);
+                            }
+                        }
+                    }
+                    if root.query == "": Text {
+                        x: 10px;
+                        text: root.texts.search-hint;
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                        height: parent.height;
+                    }
                 }
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 10px;
 
-                // Categories.
+                // Categories, or places.
                 VerticalLayout {
-                    width: 160px;
+                    width: 220px;
                     spacing: 2px;
                     alignment: start;
-                    for c[i] in root.categories: SideButton {
-                        text: c;
-                        selected: root.query == "" && root.category == i;
-                        clicked => {
-                            root.query = "";
-                            root.selected = 0;
-                            list.content-y = 0;
-                            root.category-picked(i);
+                    if root.tab == 0: VerticalLayout {
+                        spacing: 2px;
+                        for c[i] in root.categories: SideButton {
+                            text: c;
+                            selected: root.query == "" && root.category == i;
+                            clicked => {
+                                root.query = "";
+                                root.selected = 0;
+                                list.content-y = 0;
+                                root.category-picked(i);
+                            }
+                        }
+                    }
+                    if root.tab == 1: VerticalLayout {
+                        spacing: 2px;
+                        for p[i] in root.places: SideButton {
+                            text: p;
+                            clicked => { root.place-activated(i); }
                         }
                     }
                 }
 
-                // Apps.
+                // Apps: the name on the left, what it is on the right.
                 Rectangle {
                     horizontal-stretch: 1;
                     list := ListView {
                         for a[i] in root.apps: Rectangle {
-                            height: 46px;
-                            border-radius: 4px;
-                            background: i == root.selected ? Breeze.pressed : row.has-hover ? Breeze.hover : transparent;
-                            row := TouchArea {
+                            height: root.row-h;
+                            border-radius: 3px;
+                            background: i == root.selected ? Theme.selected : row-area.has-hover ? Theme.hover : transparent;
+                            row-area := TouchArea {
                                 clicked => { root.app-activated(i); }
                             }
                             HorizontalLayout {
                                 padding-left: 8px;
-                                padding-right: 8px;
+                                padding-right: 10px;
                                 spacing: 10px;
                                 Rectangle {
-                                    width: 32px;
+                                    width: 24px;
                                     if a.has-icon: Image {
-                                        width: 32px;
-                                        height: 32px;
+                                        width: 24px;
+                                        height: 24px;
                                         source: a.icon;
                                         image-rendering: smooth;
                                     }
                                     if !a.has-icon: Rectangle {
-                                        width: 32px;
-                                        height: 32px;
-                                        border-radius: 6px;
-                                        background: Breeze.accent.with-alpha(0.25);
+                                        width: 24px;
+                                        height: 24px;
+                                        border-radius: 4px;
+                                        background: Theme.accent.with-alpha(0.3);
                                         Text {
                                             text: a.letter;
-                                            color: Breeze.text;
+                                            color: Theme.text;
                                             font-weight: 600;
-                                            font-size: 13pt;
+                                            font-size: 10pt;
                                         }
                                     }
                                 }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Text {
-                                        text: a.name;
-                                        color: Breeze.text;
-                                        overflow: elide;
-                                    }
-                                    if a.desc != "": Text {
-                                        text: a.desc;
-                                        color: Breeze.dim;
-                                        font-size: 8.5pt;
-                                        overflow: elide;
-                                    }
+                                Text {
+                                    text: a.name;
+                                    color: i == root.selected ? Theme.bright : Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: a.desc;
+                                    color: i == root.selected ? Theme.text : Theme.dim;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    overflow: elide;
                                 }
                             }
                         }
                     }
                     if root.apps.length == 0: Text {
                         text: root.query == "" ? root.texts.nothing : root.texts.run-hint;
-                        color: Breeze.dim;
+                        color: Theme.dim;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         wrap: word-wrap;
                         width: parent.width - 40px;
                     }
                 }
+            }
 
-                // Places and power.
-                VerticalLayout {
-                    width: 170px;
-                    spacing: 2px;
-                    for p[i] in root.places: SideButton {
-                        text: p;
-                        clicked => { root.place-activated(i); }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                    Rectangle { height: 1px; background: Breeze.line; }
-                    for p[i] in root.power: SideButton {
-                        text: p;
-                        armed: root.power-armed == i;
-                        clicked => { root.power-activated(i); }
-                    }
+            Rectangle { height: 1px; background: Theme.line; }
+
+            // Bottom bar: what the left column shows, and power.
+            HorizontalLayout {
+                height: 30px;
+                spacing: 2px;
+                BarButton {
+                    text: root.texts.apps-tab;
+                    selected: root.tab == 0;
+                    clicked => { root.tab = 0; }
+                }
+                BarButton {
+                    text: root.texts.places-tab;
+                    selected: root.tab == 1;
+                    clicked => { root.tab = 1; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                for p[i] in root.power: BarButton {
+                    text: p;
+                    armed: root.power-armed == i;
+                    clicked => { root.power-activated(i); }
                 }
             }
         }
@@ -513,11 +665,11 @@ export struct MenuEntry {
 
 component MenuRow inherits Rectangle {
     in property <string> text;
-    in property <color> ink: Breeze.text;
+    in property <color> ink: Theme.text;
     callback clicked();
     height: 28px;
     border-radius: 4px;
-    background: ta.pressed ? Breeze.pressed : ta.has-hover ? Breeze.hover : transparent;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.text;
     ta := TouchArea { clicked => { root.clicked(); } }
@@ -537,7 +689,7 @@ export component PanelMenu inherits Window {
     title: "Delfin Menu (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Breeze.bg;
+    background: Theme.surface;
     default-font-size: 10pt;
 
     in property <string> heading;
@@ -551,7 +703,7 @@ export component PanelMenu inherits Window {
 
     Rectangle {
         border-width: 1px;
-        border-color: Breeze.line;
+        border-color: Theme.line;
     }
 
     keys := FocusScope {
@@ -570,16 +722,16 @@ export component PanelMenu inherits Window {
             Text {
                 height: 24px;
                 text: root.heading;
-                color: Breeze.dim;
+                color: Theme.dim;
                 font-size: 9pt;
                 vertical-alignment: center;
                 horizontal-alignment: center;
                 overflow: elide;
             }
-            Rectangle { height: 1px; background: Breeze.line; }
+            Rectangle { height: 1px; background: Theme.line; }
             for e[i] in root.entries: MenuRow {
                 text: e.text;
-                ink: e.danger ? #f08a94 : Breeze.text;
+                ink: e.danger ? #f08a94 : Theme.text;
                 clicked => { root.picked(i); }
             }
         }
@@ -599,13 +751,13 @@ component NavButton inherits Rectangle {
     width: 30px;
     height: 28px;
     border-radius: 4px;
-    background: ta.pressed ? Breeze.pressed : ta.has-hover ? Breeze.hover : transparent;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.tooltip;
     ta := TouchArea { clicked => { root.clicked(); } }
     Text {
         text: root.text;
-        color: Breeze.text;
+        color: Theme.text;
         font-size: 12pt;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -617,7 +769,7 @@ export component Calendar inherits Window {
     title: "Delfin Calendar (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Breeze.bg;
+    background: Theme.surface;
     default-font-size: 10pt;
 
     in property <string> weekday;       // "Monday"
@@ -639,7 +791,7 @@ export component Calendar inherits Window {
 
     Rectangle {
         border-width: 1px;
-        border-color: Breeze.line;
+        border-color: Theme.line;
     }
 
     keys := FocusScope {
@@ -667,17 +819,17 @@ export component Calendar inherits Window {
             Text {
                 height: 26px;
                 text: root.weekday;
-                color: Breeze.text;
+                color: Theme.text;
                 font-size: 14pt;
                 vertical-alignment: center;
             }
             Text {
                 height: 20px;
                 text: root.date;
-                color: Breeze.dim;
+                color: Theme.dim;
                 vertical-alignment: center;
             }
-            Rectangle { height: 1px; background: Breeze.line; }
+            Rectangle { height: 1px; background: Theme.line; }
 
             HorizontalLayout {
                 height: 30px;
@@ -685,7 +837,7 @@ export component Calendar inherits Window {
                 Text {
                     horizontal-stretch: 1;
                     text: root.month-title;
-                    color: Breeze.text;
+                    color: Theme.text;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
@@ -699,7 +851,7 @@ export component Calendar inherits Window {
                 for w in root.weekdays: Text {
                     horizontal-stretch: 1;
                     text: w;
-                    color: Breeze.dim;
+                    color: Theme.dim;
                     font-size: 8.5pt;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -716,11 +868,11 @@ export component Calendar inherits Window {
                             width: 28px;
                             height: 28px;
                             border-radius: 14px;
-                            background: root.days[r * 7 + c].today ? Breeze.accent : transparent;
+                            background: root.days[r * 7 + c].today ? Theme.accent : transparent;
                         }
                         Text {
                             text: root.days[r * 7 + c].day;
-                            color: root.days[r * 7 + c].today ? #000000 : root.days[r * 7 + c].other ? Breeze.dim.with-alpha(0.55) : Breeze.text;
+                            color: root.days[r * 7 + c].today ? Theme.bright : root.days[r * 7 + c].other ? Theme.dim.with-alpha(0.55) : Theme.text;
                             font-weight: root.days[r * 7 + c].today ? 600 : 400;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -729,11 +881,303 @@ export component Calendar inherits Window {
                 }
             }
 
-            Rectangle { height: 1px; background: Breeze.line; }
+            Rectangle { height: 1px; background: Theme.line; }
             MenuRow {
                 height: 30px;
                 text: root.settings-text;
                 clicked => { root.settings(); }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ volume mixer
+
+export struct MixRow {
+    name: string,
+    volume: float,      // 0..1
+    muted: bool,
+}
+
+// A volume slider: click, drag or turn the wheel.
+component Bar inherits Rectangle {
+    in property <float> value;      // 0..1
+    in property <bool> faded;       // muted
+    callback changed(float);
+    height: 28px;
+    horizontal-stretch: 1;
+    ta := TouchArea {
+        moved => {
+            if self.pressed {
+                root.changed(Math.clamp((self.mouse-x - 6px) / (self.width - 12px), 0, 1));
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.changed(Math.clamp((self.mouse-x - 6px) / (self.width - 12px), 0, 1));
+            }
+        }
+        scroll-event(e) => {
+            if e.delta-y > 0 {
+                root.changed(Math.clamp(root.value + 0.02, 0, 1));
+            } else if e.delta-y < 0 {
+                root.changed(Math.clamp(root.value - 0.02, 0, 1));
+            }
+            accept
+        }
+    }
+    Rectangle {
+        x: 6px;
+        width: parent.width - 12px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.field;
+    }
+    Rectangle {
+        x: 6px;
+        width: (parent.width - 12px) * root.value;
+        height: 4px;
+        border-radius: 2px;
+        background: root.faded ? Theme.dim : Theme.accent;
+    }
+    Rectangle {
+        x: (parent.width - 12px) * root.value;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: ta.has-hover || ta.pressed ? Theme.bright : Theme.text;
+    }
+}
+
+component MuteButton inherits Rectangle {
+    in property <float> value;
+    in property <bool> muted;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: 3px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    VolumeIcon { level: Math.round(root.value * 100); muted: root.muted; }
+}
+
+// The window sizes itself on the Rust side: 150px + 28px for each device +
+// 48px for each app.
+export component Mixer inherits Window {
+    title: "Delfin Mixer (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.surface;
+    default-font-size: 10pt;
+
+    in property <string> heading;
+    in property <[string]> devices;
+    in property <int> device;           // the default one
+    in property <float> master;
+    in property <bool> master-muted;
+    in property <[MixRow]> apps;
+    in property <string> settings-text;
+    callback device-picked(int);
+    callback master-changed(float);
+    callback master-mute();
+    callback app-changed(int, float);
+    callback app-mute(int);
+    callback settings();
+    callback close-requested();
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+            alignment: start;
+
+            Text {
+                height: 22px;
+                text: root.heading;
+                color: Theme.text;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            // Output devices: the one in use is marked.
+            VerticalLayout {
+                spacing: 0px;
+                for d[i] in root.devices: MenuRow {
+                    text: (i == root.device ? "\u{25cf}  " : "\u{25cb}  ") + d;
+                    ink: i == root.device ? Theme.text : Theme.dim;
+                    clicked => { root.device-picked(i); }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+
+            // Everything.
+            HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                MuteButton {
+                    value: root.master;
+                    muted: root.master-muted;
+                    clicked => { root.master-mute(); }
+                }
+                Bar {
+                    value: root.master;
+                    faded: root.master-muted;
+                    changed(v) => { root.master-changed(v); }
+                }
+                Text {
+                    width: 38px;
+                    text: Math.round(root.master * 100) + "%";
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+
+            // Each program that plays sound.
+            VerticalLayout {
+                spacing: 0px;
+                for a[i] in root.apps: VerticalLayout {
+                    height: 48px;
+                    spacing: 0px;
+                    Text {
+                        height: 18px;
+                        text: a.name;
+                        color: Theme.dim;
+                        font-size: 9pt;
+                        vertical-alignment: bottom;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        height: 28px;
+                        spacing: 6px;
+                        MuteButton {
+                            value: a.volume;
+                            muted: a.muted;
+                            clicked => { root.app-mute(i); }
+                        }
+                        Bar {
+                            value: a.volume;
+                            faded: a.muted;
+                            changed(v) => { root.app-changed(i, v); }
+                        }
+                        Text {
+                            width: 38px;
+                            text: Math.round(a.volume * 100) + "%";
+                            color: Theme.text;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            MenuRow {
+                height: 30px;
+                text: root.settings-text;
+                clicked => { root.settings(); }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ window switcher
+
+export struct SwitchItem {
+    title: string,
+    icon: image,
+    has-icon: bool,
+    letter: string,
+}
+
+// Alt+Tab: one card per window. The Rust side lays a live picture of each
+// window (a DWM thumbnail) over the top part of its card, and sizes the
+// window: cards of 236 x 188 with 14 between them and 22 around.
+export component Switcher inherits Window {
+    title: "Delfin Switcher (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.surface;
+    default-font-size: 10pt;
+
+    in property <[SwitchItem]> items;
+    in property <int> selected;
+    in property <int> cols: 1;
+    callback picked(int);
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+
+    for it[i] in root.items: Rectangle {
+        x: 22px + Math.mod(i, root.cols) * 250px;
+        y: 22px + Math.floor(i / root.cols) * 202px;
+        width: 236px;
+        height: 188px;
+        border-radius: 4px;
+        border-width: i == root.selected ? 2px : 0px;
+        border-color: Theme.accent;
+        background: i == root.selected ? Theme.pressed : ta.has-hover ? Theme.hover : Theme.field.with-alpha(0.5);
+        ta := TouchArea { clicked => { root.picked(i); } }
+
+        // Under the live picture (seen when the window has none: minimised).
+        Rectangle {
+            x: 8px;
+            y: 8px;
+            width: 220px;
+            height: 140px;
+            if it.has-icon: Image {
+                width: 48px;
+                height: 48px;
+                source: it.icon;
+                image-rendering: smooth;
+            }
+            if !it.has-icon: Text {
+                text: it.letter;
+                color: Theme.dim;
+                font-size: 28pt;
+            }
+        }
+        HorizontalLayout {
+            x: 10px;
+            y: 154px;
+            width: 216px;
+            height: 26px;
+            spacing: 8px;
+            Rectangle {
+                width: 16px;
+                if it.has-icon: Image {
+                    width: 16px;
+                    height: 16px;
+                    source: it.icon;
+                    image-rendering: smooth;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: it.title;
+                color: i == root.selected ? Theme.bright : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
     }

@@ -48,6 +48,8 @@ pub struct Menu {
     descriptions: Option<std::sync::mpsc::Receiver<Vec<(PathBuf, String)>>>,
     hwnd: isize,
     shown_at: std::time::Instant,
+    /// It was the window in front since it opened.
+    had_focus: bool,
     pub open: bool,
     power_armed: Option<(usize, std::time::Instant)>,
 }
@@ -77,6 +79,7 @@ impl Menu {
             icon_inbox: Arc::new(Mutex::new(Vec::new())),
             hwnd: 0,
             shown_at: std::time::Instant::now(),
+            had_focus: false,
             open: false,
             power_armed: None,
         };
@@ -199,6 +202,7 @@ pub fn open_launcher(l: &Launcher, m: &mut Menu, corner: (i32, i32), scale: f32)
     l.set_query(SharedString::new());
     l.set_selected(0);
     l.set_power_armed(-1);
+    l.set_tab(0);
     m.power_armed = None;
     show_menu_list(l, m);
     let _ = l.show();
@@ -217,6 +221,7 @@ pub fn open_launcher(l: &Launcher, m: &mut Menu, corner: (i32, i32), scale: f32)
     if m.hwnd != 0 {
         win::switch_to(m.hwnd);
     }
+    m.had_focus = m.hwnd != 0 && win::foreground() == m.hwnd;
     l.invoke_focus_search();
 }
 
@@ -269,7 +274,10 @@ pub fn setup_launcher(menu: Rc<RefCell<Menu>>) -> Result<Launcher, slint::Platfo
         search_hint: tr("Type to search").into(),
         nothing: tr("Nothing here").into(),
         run_hint: tr("Press Enter to run it as a command").into(),
+        apps_tab: tr("Applications").into(),
+        places_tab: tr("Places").into(),
     });
+    l.set_user(std::env::var("USERNAME").unwrap_or_default().into());
 
     let weak = l.as_weak();
     let m = menu.clone();
@@ -346,6 +354,15 @@ pub fn setup_launcher(menu: Rc<RefCell<Menu>>) -> Result<Launcher, slint::Platfo
         }
     });
 
+    // Closed by the system (Alt+F4): Slint hides the window, we note it.
+    let m = menu.clone();
+    l.window().on_close_requested(move || {
+        if let Ok(mut m) = m.try_borrow_mut() {
+            m.open = false;
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+
     let weak = l.as_weak();
     let m = menu;
     l.on_close_requested(move || {
@@ -370,7 +387,17 @@ pub fn tick_launcher(l: &Launcher, m: &mut Menu) {
     }
     if m.open && m.hwnd != 0 && m.shown_at.elapsed() > Duration::from_millis(400) {
         let fg = win::foreground();
-        if fg != m.hwnd && fg != 0 {
+        if fg == m.hwnd {
+            m.had_focus = true;
+        } else if !m.had_focus {
+            // Windows didn't let it to the front (opened by a key the hook
+            // caught): ask again instead of closing what was just opened.
+            win::switch_to(m.hwnd);
+            m.had_focus = win::foreground() == m.hwnd;
+            if m.shown_at.elapsed() > Duration::from_secs(8) {
+                close_launcher(l, m);
+            }
+        } else if fg != 0 {
             close_launcher(l, m);
         }
     }
