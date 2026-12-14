@@ -1,4 +1,4 @@
-# Delfin – stan prac (gałąź `slint`)
+# Delfin – stan prac
 
 Notatka do dalszej pracy w Claude Code na komputerze z Windows.
 
@@ -22,17 +22,18 @@ Notatka do dalszej pracy w Claude Code na komputerze z Windows.
 
 - Commit `0805c1a` i `6d1e4b2` (panel + launcher) były zbudowane i uruchomione
   na Windows 10: ok. 42 MB pamięci roboczej, 0,07% CPU bezczynnie.
-- Commit z punktami 1–3 powyżej **jeszcze nie był kompilowany na Windows**.
-  Spodziewane błędy w sygnaturach crate'a `windows` 0.62 (drag and drop,
-  IContextMenu, IShellWindows, INotificationActivationCallback, PROPVARIANT).
-  Pierwszy krok: `cargo check` i poprawki.
+- Punkty 1–3 kompilują się na Windows (`cargo check` czysty, 4 ostrzeżenia).
+  Sprawdzone w działaniu: start `--shell-slint --snap` obok Explorera.
+  **Nie sprawdzone w działaniu:** drag and drop, menu Explorera, „Pokaż w
+  folderze”, aktywacja powiadomień, zasobnik i wirtualne pulpity bez Explorera.
+- Panel Slint ma menu pod prawym przyciskiem (zadanie, przypięta aplikacja,
+  pusty pasek) i kalendarz po kliknięciu w zegar (`src/slint_shell/flyouts.rs`).
+- Rozwój idzie na gałęzi `main`, w Slint.
 
 ## Do zrobienia potem
 
-- Panel Slint: menu zadania (zamiast przenoszenia na następny pulpit pod PPM),
-  kalendarz, szybkie ustawienia, centrum powiadomień, Alt+Tab, pulpit z ikonami.
+- Panel Slint: szybkie ustawienia, centrum powiadomień, Alt+Tab, pulpit z ikonami.
 - Menedżer plików w Slint, potem Ustawienia, Menedżer zadań, Menedżer urządzeń,
   Właściwości, Kosz. Na końcu usunąć `eframe` i przełączyć `--shell` na Slint.
 - Porównać zużycie z wersją egui (`delfin-egui.exe` w `C:\KDE-main`), gdy Slint
   będzie miał te same elementy.
-- Wypchnąć gałąź `slint` na GitHub (Atimaniac/kde).

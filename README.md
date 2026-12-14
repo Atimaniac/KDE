@@ -2,7 +2,19 @@
 
 A Dolphin-style file manager **and** a full desktop shell that replaces `explorer.exe`:
 bottom panel like KDE Plasma, application launcher, desktop with your wallpaper.
-Breeze Dark / Breeze Light look, written in Rust with egui.
+Breeze Dark / Breeze Light look, written in Rust.
+
+**The interface is moving from egui to [Slint](https://slint.dev).** New work goes into the Slint
+version; the egui one stays until every part has been ported, then it is removed.
+
+| Part | Toolkit | Start with |
+| --- | --- | --- |
+| Panel, launcher, task and panel menus, calendar, virtual desktops | Slint | `delfin.exe --shell-slint` |
+| File manager, Settings, Task Manager, Device Manager, Properties, Recycle Bin | egui (to be ported) | `delfin.exe`, `--settings`, `--taskmgr`, … |
+| The complete desktop shell described below | egui (until the Slint shell has it all) | `delfin.exe --shell` |
+
+Next to Explorer the Slint panel runs in a test mode: Explorer keeps the notification area, the
+work area and its virtual desktops. Without Explorer the panel takes them over.
 
 ## Desktop shell (no Windows Explorer)
 
