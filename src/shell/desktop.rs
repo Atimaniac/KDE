@@ -34,17 +34,53 @@ pub enum DeskAction {
     Uri(&'static str),
 }
 
+/// The two icons that aren't files of the Desktop folders.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sys {
+    ThisPc,
+    Bin,
+}
+
+impl Sys {
+    /// The shell's name of the object (also its key in the positions file).
+    fn shell_name(self) -> &'static str {
+        match self {
+            Sys::ThisPc => "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+            Sys::Bin => "::{645FF040-5081-101B-9F08-00AA002F954E}",
+        }
+    }
+}
+
 struct Item {
     name: String,
     path: PathBuf,
     is_dir: bool,
     icon: isize,
+    system: Option<Sys>,
+}
+
+/// An icon being dragged to another place.
+struct Drag {
+    index: usize,
+    /// The pointer inside the icon's cell when the drag began.
+    off: (i32, i32),
+    /// The pointer now.
+    at: (i32, i32),
 }
 
 struct State {
     tx: Sender<DeskAction>,
     ctx: egui::Context,
     items: Vec<Item>,
+    /// The grid cell (column, row) of each item.
+    cells: Vec<(i32, i32)>,
+    /// Where the user put the icons, by path (lower case): kept in a file.
+    saved: std::collections::HashMap<String, (i32, i32)>,
+    /// The left button went down on this item, here.
+    press: Option<(usize, i32, i32)>,
+    drag: Option<Drag>,
+    /// Columns and rows the cells were given for.
+    grid: (usize, usize),
     mtimes: Vec<Option<SystemTime>>,
     sel: Option<usize>,
     hover: Option<usize>,
@@ -101,6 +137,11 @@ unsafe fn run(tx: Sender<DeskAction>, ctx: egui::Context, dark: bool) {
             tx,
             ctx,
             items: Vec::new(),
+            cells: Vec::new(),
+            saved: load_positions(),
+            press: None,
+            drag: None,
+            grid: (0, 0),
             mtimes: Vec::new(),
             sel: None,
             hover: None,
@@ -196,13 +237,21 @@ fn reload(force: bool) -> bool {
     }
     found.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| crate::fsops::natural_cmp(&a.0, &b.0)));
     let size = STATE.with(|s| s.borrow().as_ref().map(|st| (48.0 * st.scale).round() as i32).unwrap_or(48));
-    let items: Vec<Item> = found
+    // This PC and the Recycle Bin first, as on a new Windows desktop.
+    let mut items: Vec<Item> = [(Sys::ThisPc, "This PC"), (Sys::Bin, "Recycle Bin")]
         .into_iter()
-        .map(|(name, path, is_dir)| {
-            let icon = unsafe { load_icon(&path, size) };
-            Item { name, path, is_dir, icon }
+        .map(|(sys, name)| Item {
+            name: crate::i18n::tr(name).to_string(),
+            path: PathBuf::from(sys.shell_name()),
+            is_dir: true,
+            icon: unsafe { load_shell_icon(sys.shell_name(), size) },
+            system: Some(sys),
         })
         .collect();
+    items.extend(found.into_iter().map(|(name, path, is_dir)| {
+        let icon = unsafe { load_icon(&path, size) };
+        Item { name, path, is_dir, icon, system: None }
+    }));
     STATE.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
             let sel_path = st.sel.and_then(|i| st.items.get(i)).map(|i| i.path.clone());
@@ -213,30 +262,117 @@ fn reload(force: bool) -> bool {
             }
             st.sel = sel_path.and_then(|p| items.iter().position(|i| i.path == p));
             st.hover = None;
+            st.press = None;
+            st.drag = None;
             st.items = items;
             st.mtimes = mtimes;
+            arrange(st);
         }
     });
     true
 }
 
+// ------------------------------------------------------------------ positions
+
+fn key_of(it: &Item) -> String {
+    it.path.to_string_lossy().to_lowercase()
+}
+
+fn positions_file() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("delfin").join("desktop-icons.txt"))
+}
+
+/// One line per icon the user placed: column, row, path (tab-separated).
+fn load_positions() -> std::collections::HashMap<String, (i32, i32)> {
+    let text = positions_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.splitn(3, '\t');
+            let (c, r, key) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?);
+            Some((key.to_string(), (c, r)))
+        })
+        .collect()
+}
+
+/// Remember where every icon is now (after one was moved, none moves by
+/// itself any more, as in Windows without auto arrange).
+fn save_positions(st: &mut State) {
+    st.saved = st.items.iter().zip(&st.cells).map(|(it, &cell)| (key_of(it), cell)).collect();
+    let Some(f) = positions_file() else { return };
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let text: String = st.items.iter().zip(&st.cells).map(|(it, (c, r))| format!("{c}\t{r}\t{}\n", key_of(it))).collect();
+    let _ = std::fs::write(f, text);
+}
+
+/// Give every item a cell: its remembered one when that is on the screen and
+/// free, else the first free one going down the columns from the left.
+fn arrange(st: &mut State) {
+    let l = layout(st);
+    let (cols, rows) = (l.cols as i32, l.rows as i32);
+    let mut used: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
+    let mut cells: Vec<Option<(i32, i32)>> = st
+        .items
+        .iter()
+        .map(|it| {
+            let &(c, r) = st.saved.get(&key_of(it))?;
+            (c >= 0 && r >= 0 && c < cols && r < rows && used.insert((c, r))).then_some((c, r))
+        })
+        .collect();
+    // (Past the last column when the screen is full: off screen, but still listed.)
+    let mut free = (0..).flat_map(|c| (0..rows).map(move |r| (c, r)));
+    for cell in cells.iter_mut().filter(|c| c.is_none()) {
+        *cell = free.by_ref().find(|c| !used.contains(c));
+        if let Some(c) = cell {
+            used.insert(*c);
+        }
+    }
+    st.cells = cells.into_iter().map(|c| c.unwrap_or((0, 0))).collect();
+    st.grid = (l.cols, l.rows);
+}
+
 /// The file's icon from the system image list (48 px, or 256 px for big screens).
 unsafe fn load_icon(path: &std::path::Path, size: i32) -> isize {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::Controls::ImageList_GetIcon;
-    use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHGetImageList, SHFILEINFOW};
-    const IID_IIMAGELIST: windows_sys::core::GUID = windows_sys::core::GUID::from_u128(0x46eb5926_582e_4017_9fdf_e8998daa0950);
+    use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW};
     let w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut info: SHFILEINFOW = std::mem::zeroed();
     if SHGetFileInfoW(w.as_ptr(), 0, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, 0x4000) == 0 {
         return 0;
     }
+    icon_at(info.iIcon, size)
+}
+
+/// The icon of a shell object that isn't a file ("::{CLSID}": This PC, the Recycle Bin).
+unsafe fn load_shell_icon(name: &str, size: i32) -> isize {
+    use windows_sys::Win32::UI::Shell::{ILFree, SHGetFileInfoW, SHParseDisplayName, SHFILEINFOW};
+    let w = wide(name);
+    let mut pidl = null_mut();
+    if SHParseDisplayName(w.as_ptr(), null_mut(), &mut pidl, 0, null_mut()) < 0 || pidl.is_null() {
+        return 0;
+    }
+    let mut info: SHFILEINFOW = std::mem::zeroed();
+    // SHGFI_SYSICONINDEX | SHGFI_PIDL
+    let ok = SHGetFileInfoW(pidl as *const u16, 0, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, 0x4000 | 0x8);
+    ILFree(pidl);
+    if ok == 0 {
+        return 0;
+    }
+    icon_at(info.iIcon, size)
+}
+
+/// Icon number `index` of the system image list, as an icon of our own.
+unsafe fn icon_at(index: i32, size: i32) -> isize {
+    use windows_sys::Win32::UI::Controls::ImageList_GetIcon;
+    use windows_sys::Win32::UI::Shell::SHGetImageList;
+    const IID_IIMAGELIST: windows_sys::core::GUID = windows_sys::core::GUID::from_u128(0x46eb5926_582e_4017_9fdf_e8998daa0950);
     let which = if size > 48 { 4 /* SHIL_JUMBO */ } else { 2 /* SHIL_EXTRALARGE */ };
     let mut list: *mut c_void = null_mut();
     if SHGetImageList(which, &IID_IIMAGELIST, &mut list) < 0 || list.is_null() {
         return 0;
     }
-    ImageList_GetIcon(list as isize, info.iIcon, 0x1) as isize
+    ImageList_GetIcon(list as isize, index, 0x1) as isize
 }
 
 // ------------------------------------------------------------------ layout
@@ -247,6 +383,7 @@ struct Layout {
     left: i32,
     top: i32,
     rows: usize,
+    cols: usize,
     icon: i32,
 }
 
@@ -259,20 +396,37 @@ fn layout(st: &State) -> Layout {
     unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut wa as *mut _ as *mut c_void, 0) };
     let margin = (10.0 * s) as i32;
     let rows = (((wa.bottom - wa.top - 2 * margin) / cell_h).max(1)) as usize;
-    Layout { cell_w, cell_h, left: wa.left + margin, top: wa.top + margin, rows, icon: (48.0 * s).round() as i32 }
+    let cols = (((wa.right - wa.left - 2 * margin) / cell_w).max(1)) as usize;
+    Layout { cell_w, cell_h, left: wa.left + margin, top: wa.top + margin, rows, cols, icon: (48.0 * s).round() as i32 }
 }
 
-fn cell_rect(l: &Layout, i: usize) -> RECT {
-    let (col, row) = ((i / l.rows) as i32, (i % l.rows) as i32);
+/// The screen rectangle of a grid cell (column, row).
+fn rect_of(l: &Layout, (col, row): (i32, i32)) -> RECT {
     let x = l.left + col * l.cell_w;
     let y = l.top + row * l.cell_h;
+    RECT { left: x, top: y, right: x + l.cell_w, bottom: y + l.cell_h }
+}
+
+/// Where item `i` is.
+fn cell_rect(st: &State, l: &Layout, i: usize) -> RECT {
+    rect_of(l, st.cells.get(i).copied().unwrap_or((0, 0)))
+}
+
+/// The cell under a point (the nearest one on the screen).
+fn cell_at(l: &Layout, x: i32, y: i32) -> (i32, i32) {
+    (((x - l.left) / l.cell_w).clamp(0, l.cols as i32 - 1), ((y - l.top) / l.cell_h).clamp(0, l.rows as i32 - 1))
+}
+
+/// The dragged icon's rectangle, where the pointer holds it.
+fn drag_rect(l: &Layout, d: &Drag) -> RECT {
+    let (x, y) = (d.at.0 - d.off.0, d.at.1 - d.off.1);
     RECT { left: x, top: y, right: x + l.cell_w, bottom: y + l.cell_h }
 }
 
 fn hit(st: &State, x: i32, y: i32) -> Option<usize> {
     let l = layout(st);
     (0..st.items.len()).find(|&i| {
-        let r = cell_rect(&l, i);
+        let r = cell_rect(st, &l, i);
         x >= r.left && x < r.right && y >= r.top && y < r.bottom
     })
 }
@@ -304,6 +458,38 @@ unsafe fn fill_alpha(dc: HDC, r: &RECT, color: u32, alpha: u8) {
     DeleteObject(bmp);
 }
 
+/// One icon with its label in the cell `r`.
+unsafe fn draw_item(mem: HDC, st: &State, l: &Layout, it: &Item, r: &RECT, selected: bool, hovered: bool) {
+    if selected {
+        fill_alpha(mem, r, st.accent, 90);
+        let pen = CreatePen(PS_SOLID, 1, st.accent);
+        let old_pen = SelectObject(mem, pen);
+        let old_brush = SelectObject(mem, GetStockObject(NULL_BRUSH));
+        Rectangle(mem, r.left, r.top, r.right, r.bottom);
+        SelectObject(mem, old_brush);
+        SelectObject(mem, old_pen);
+        DeleteObject(pen);
+    } else if hovered {
+        fill_alpha(mem, r, 0xffffff, 30);
+    }
+    let ix = r.left + (l.cell_w - l.icon) / 2;
+    let iy = r.top + (6.0 * st.scale) as i32;
+    if it.icon != 0 {
+        DrawIconEx(mem, ix, iy, it.icon as HICON, l.icon, l.icon, 0, null_mut(), DI_NORMAL);
+    }
+    // Label: two lines (all of it when selected), with a shadow.
+    let mut text: Vec<u16> = it.name.encode_utf16().collect();
+    let pad = (4.0 * st.scale) as i32;
+    let ty = iy + l.icon + (4.0 * st.scale) as i32;
+    let bottom = if selected { r.bottom + l.cell_h } else { r.bottom - pad };
+    let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | if selected { 0 } else { DT_END_ELLIPSIS };
+    for (dx, color) in [(1, 0x000000u32), (0, 0xffffff)] {
+        let mut tr = RECT { left: r.left + pad + dx, top: ty + dx, right: r.right - pad + dx, bottom: bottom + dx };
+        SetTextColor(mem, color);
+        DrawTextW(mem, text.as_mut_ptr(), text.len() as i32, &mut tr, flags);
+    }
+}
+
 unsafe fn paint(hwnd: HWND) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let hdc = BeginPaint(hwnd, &mut ps);
@@ -328,39 +514,18 @@ unsafe fn paint(hwnd: HWND) {
         let l = layout(st);
         let old_font = SelectObject(mem, st.font);
         SetBkMode(mem, TRANSPARENT as i32);
+        let dragged = st.drag.as_ref().map(|d| d.index);
         for (i, it) in st.items.iter().enumerate() {
-            let r = cell_rect(&l, i);
-            if r.bottom < ps.rcPaint.top || r.top > ps.rcPaint.bottom || r.right < ps.rcPaint.left || r.left > ps.rcPaint.right {
+            let r = cell_rect(st, &l, i);
+            if dragged == Some(i) || r.bottom < ps.rcPaint.top || r.top > ps.rcPaint.bottom || r.right < ps.rcPaint.left || r.left > ps.rcPaint.right {
                 continue;
             }
-            let selected = st.sel == Some(i);
-            if selected {
-                fill_alpha(mem, &r, st.accent, 90);
-                let pen = CreatePen(PS_SOLID, 1, st.accent);
-                let old_pen = SelectObject(mem, pen);
-                let old_brush = SelectObject(mem, GetStockObject(NULL_BRUSH));
-                Rectangle(mem, r.left, r.top, r.right, r.bottom);
-                SelectObject(mem, old_brush);
-                SelectObject(mem, old_pen);
-                DeleteObject(pen);
-            } else if st.hover == Some(i) {
-                fill_alpha(mem, &r, 0xffffff, 30);
-            }
-            let ix = r.left + (l.cell_w - l.icon) / 2;
-            let iy = r.top + (6.0 * st.scale) as i32;
-            if it.icon != 0 {
-                DrawIconEx(mem, ix, iy, it.icon as HICON, l.icon, l.icon, 0, null_mut(), DI_NORMAL);
-            }
-            // Label: two lines (all of it when selected), with a shadow.
-            let mut text: Vec<u16> = it.name.encode_utf16().collect();
-            let pad = (4.0 * st.scale) as i32;
-            let ty = iy + l.icon + (4.0 * st.scale) as i32;
-            let bottom = if selected { r.bottom + l.cell_h } else { r.bottom - pad };
-            let flags = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | if selected { 0 } else { DT_END_ELLIPSIS };
-            for (dx, color) in [(1, 0x000000u32), (0, 0xffffff)] {
-                let mut tr = RECT { left: r.left + pad + dx, top: ty + dx, right: r.right - pad + dx, bottom: bottom + dx };
-                SetTextColor(mem, color);
-                DrawTextW(mem, text.as_mut_ptr(), text.len() as i32, &mut tr, flags);
+            draw_item(mem, st, &l, it, &r, st.sel == Some(i), st.hover == Some(i));
+        }
+        // On top of the others, where the pointer holds it.
+        if let Some(d) = &st.drag {
+            if let Some(it) = st.items.get(d.index) {
+                draw_item(mem, st, &l, it, &drag_rect(&l, d), false, true);
             }
         }
         SelectObject(mem, old_font);
@@ -387,14 +552,65 @@ fn item(i: usize) -> Option<(PathBuf, bool, String)> {
     STATE.with(|s| s.borrow().as_ref().and_then(|st| st.items.get(i).map(|it| (it.path.clone(), it.is_dir, it.name.clone()))))
 }
 
+fn system_of(i: usize) -> Option<Sys> {
+    STATE.with(|s| s.borrow().as_ref().and_then(|st| st.items.get(i).and_then(|it| it.system)))
+}
+
+/// The selected item when it is a file or a folder (not This PC or the Recycle Bin).
+fn sel_file() -> Option<(PathBuf, bool, String)> {
+    sel().filter(|&i| system_of(i).is_none()).and_then(item)
+}
+
 fn open(i: usize) {
-    if let Some((p, dir, _)) = item(i) {
-        send(DeskAction::Open(p, dir));
+    match system_of(i) {
+        // The file manager: the drives are in its side bar.
+        Some(Sys::ThisPc) => send(DeskAction::Uri("delfin")),
+        Some(Sys::Bin) => send(DeskAction::Uri("shell:RecycleBinFolder")),
+        None => {
+            if let Some((p, dir, _)) = item(i) {
+                send(DeskAction::Open(p, dir));
+            }
+        }
+    }
+}
+
+/// The short menu of This PC and of the Recycle Bin.
+unsafe fn system_menu(hwnd: HWND, i: usize, sys: Sys) {
+    use crate::i18n::tr;
+    let m = CreatePopupMenu();
+    let add = |id: usize, text: &str| {
+        let w = wide(text);
+        AppendMenuW(m, MF_STRING, id, w.as_ptr());
+    };
+    add(1, tr("Open"));
+    AppendMenuW(m, MF_SEPARATOR, 0, null());
+    match sys {
+        Sys::ThisPc => add(2, tr("Properties")),
+        Sys::Bin => add(3, tr("Empty Recycle Bin")),
+    }
+    let mut pt: POINT = std::mem::zeroed();
+    GetCursorPos(&mut pt);
+    SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
+    DestroyMenu(m);
+    match cmd {
+        1 => open(i),
+        2 => send(DeskAction::Uri("ms-settings:about")),
+        3 => {
+            // Windows asks before it empties the bin.
+            windows_sys::Win32::UI::Shell::SHEmptyRecycleBinW(hwnd, null(), 0);
+            reload(true);
+            InvalidateRect(hwnd, null(), 0);
+        }
+        _ => {}
     }
 }
 
 unsafe fn menu(hwnd: HWND, i: Option<usize>) {
     use crate::i18n::tr;
+    if let Some((i, sys)) = i.and_then(|i| system_of(i).map(|s| (i, s))) {
+        return system_menu(hwnd, i, sys);
+    }
     let m = CreatePopupMenu();
     let add = |id: usize, text: &str| {
         let w = wide(text);
@@ -613,7 +829,56 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MOUSEACTIVATE => MA_ACTIVATE as LRESULT,
         WM_LBUTTONDOWN => {
             windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
-            set_sel(hwnd, at(x, y));
+            let i = at(x, y);
+            set_sel(hwnd, i);
+            // The button may go on to drag this icon.
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    st.press = i.map(|i| (i, x, y));
+                }
+            });
+            if i.is_some() {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            let dropped = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let Some(st) = s.as_mut() else { return false };
+                st.press = None;
+                let Some(d) = st.drag.take() else { return false };
+                let l = layout(st);
+                // The cell under the middle of the icon, not under the pointer's tip.
+                let r = drag_rect(&l, &d);
+                let target = cell_at(&l, (r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                if let Some(&from) = st.cells.get(d.index) {
+                    // Another icon there: the two change places.
+                    if let Some(other) = st.cells.iter().position(|&c| c == target) {
+                        st.cells[other] = from;
+                    }
+                    st.cells[d.index] = target;
+                    save_positions(st);
+                }
+                true
+            });
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            if dropped {
+                InvalidateRect(hwnd, null(), 0);
+            }
+            0
+        }
+        // Something took the mouse away in the middle of a drag: the icon goes back.
+        WM_CAPTURECHANGED => {
+            let was = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let Some(st) = s.as_mut() else { return false };
+                st.press = None;
+                st.drag.take().is_some()
+            });
+            if was {
+                InvalidateRect(hwnd, null(), 0);
+            }
             0
         }
         WM_LBUTTONDBLCLK => {
@@ -627,6 +892,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             set_sel(hwnd, i);
             UpdateWindow(hwnd);
             menu(hwnd, i);
+            0
+        }
+        WM_MOUSEMOVE if wp & 0x0001 /* MK_LBUTTON */ != 0 && STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.press.is_some() || st.drag.is_some())) => {
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let Some(st) = s.as_mut() else { return };
+                let l = layout(st);
+                if st.drag.is_none() {
+                    let Some((i, px, py)) = st.press else { return };
+                    // A few pixels of slack: a click is not a drag.
+                    let slack = (5.0 * st.scale) as i32;
+                    if (x - px).abs() < slack && (y - py).abs() < slack {
+                        return;
+                    }
+                    let r = cell_rect(st, &l, i);
+                    InvalidateRect(hwnd, &r, 0);
+                    st.hover = None;
+                    st.drag = Some(Drag { index: i, off: (px - r.left, py - r.top), at: (px, py) });
+                }
+                if let Some(d) = st.drag.as_mut() {
+                    let old = drag_rect(&l, d);
+                    d.at = (x, y);
+                    let new = drag_rect(&l, d);
+                    // The label of a neighbour may reach into these: a little more.
+                    for r in [old, new] {
+                        let r = RECT { left: r.left - 2, top: r.top - 2, right: r.right + 2, bottom: r.bottom + 2 };
+                        InvalidateRect(hwnd, &r, 0);
+                    }
+                }
+            });
             0
         }
         WM_MOUSEMOVE => {
@@ -643,7 +938,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     // Just the icon left and the one under the pointer.
                     let l = layout(st);
                     for i in [old, h].into_iter().flatten() {
-                        let r = cell_rect(&l, i);
+                        let r = cell_rect(st, &l, i);
                         InvalidateRect(hwnd, &r, 0);
                     }
                 }
@@ -663,7 +958,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             STATE.with(|s| {
                 if let Some(st) = s.borrow_mut().as_mut() {
                     if let Some(i) = st.hover.take() {
-                        let r = cell_rect(&layout(st), i);
+                        let r = cell_rect(st, &layout(st), i);
                         InvalidateRect(hwnd, &r, 0);
                     }
                     st.tracking = false;
@@ -679,7 +974,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                 }
                 0x2E /* Delete */ => {
-                    if let Some((p, _, _)) = sel().and_then(item) {
+                    if let Some((p, _, _)) = sel_file() {
                         send(DeskAction::Trash(p));
                     }
                 }
@@ -688,13 +983,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     InvalidateRect(hwnd, null(), 0);
                 }
                 0x71 /* F2 */ => {
-                    if let Some((p, _, _)) = sel().and_then(item) {
+                    if let Some((p, _, _)) = sel_file() {
                         crate::shellops::rename_window(&p);
                     }
                 }
                 // Ctrl+C, Ctrl+X, Ctrl+V: the same file clipboard as everywhere else.
                 0x43 | 0x58 if crate::shellops::key_down(0x11) => {
-                    if let Some((p, _, _)) = sel().and_then(item) {
+                    if let Some((p, _, _)) = sel_file() {
                         crate::shellops::set_files(&[p], wp as u16 == 0x58);
                     }
                 }
@@ -723,6 +1018,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, w, h, SWP_NOACTIVATE);
                 load_wallpaper(hwnd, w, h);
             }
+            // Another work area (the panel came) or screen: other rows and columns.
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    let l = layout(st);
+                    if (l.cols, l.rows) != st.grid {
+                        arrange(st);
+                    }
+                }
+            });
             InvalidateRect(hwnd, null(), 0);
             0
         }
