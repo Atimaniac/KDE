@@ -115,3 +115,220 @@ export component Question inherits Rectangle {
         }
     }
 }
+
+// A check box with its label.
+export component CheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    height: 26px;
+    opacity: root.enabled ? 1.0 : 0.5;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    HorizontalLayout {
+        spacing: 9px;
+        Rectangle {
+            width: 16px;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: root.checked ? Theme.accent : ta.has-hover ? Theme.text : Theme.dim;
+                background: root.checked ? Theme.accent : Theme.field;
+                if root.checked: Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    stroke: Theme.bright;
+                    stroke-width: 2px;
+                    fill: transparent;
+                    commands: "M3 12 L10 19 L21 5";
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// One of a few: the choice in use, and a list that drops down from it.
+export component Choice inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current;
+    in property <bool> enabled: true;
+    callback picked(int);
+    width: 260px;
+    height: 30px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: ta.has-hover && root.enabled ? Theme.accent : Theme.line;
+    background: Theme.field;
+    opacity: root.enabled ? 1.0 : 0.5;
+    accessible-role: combobox;
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { list.show(); }
+    }
+    Text {
+        x: 9px;
+        width: parent.width - 34px;
+        text: root.current >= 0 && root.current < root.options.length ? root.options[root.current] : "";
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Path {
+        x: parent.width - 22px;
+        width: 10px;
+        height: 6px;
+        viewbox-width: 10;
+        viewbox-height: 6;
+        stroke: Theme.dim;
+        stroke-width: 1.5px;
+        fill: transparent;
+        commands: "M1 1 L5 5 L9 1";
+    }
+    list := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: root.width;
+        Rectangle {
+            border-radius: 3px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.window;
+            VerticalLayout {
+                padding: 4px;
+                for o[i] in root.options: Rectangle {
+                    height: 26px;
+                    border-radius: 3px;
+                    background: i == root.current ? Theme.selected : row.has-hover ? Theme.hover : transparent;
+                    row := TouchArea {
+                        clicked => {
+                            root.current = i;
+                            root.picked(i);
+                        }
+                    }
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: o;
+                        color: i == root.current ? Theme.bright : Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A titled box of related things.
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: 5px;
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-weight: 600;
+    }
+    Rectangle {
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.field.with-alpha(0.55);
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            @children
+        }
+    }
+}
+
+// "Label   value" (the value wraps).
+export component InfoLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <length> label-width: 140px;
+    spacing: 8px;
+    Text {
+        width: root.label-width;
+        text: root.label;
+        color: Theme.dim;
+        vertical-alignment: top;
+        wrap: word-wrap;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+}
+
+// A label in front of a control.
+export component Labelled inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> label-width: 140px;
+    spacing: 8px;
+    Text {
+        width: root.label-width;
+        text: root.label;
+        color: Theme.dim;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+// Text that acts like a link.
+export component Link inherits Text {
+    callback clicked();
+    color: ta.has-hover ? Theme.accent.brighter(0.2) : Theme.accent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A row of tabs: rounded buttons, the one shown filled.
+export component Tabs inherits HorizontalLayout {
+    in property <[string]> names;
+    in-out property <int> current;
+    callback picked(int);
+    spacing: 6px;
+    alignment: start;
+    for n[i] in root.names: Rectangle {
+        height: 28px;
+        width: label.preferred-width + 26px;
+        border-radius: 14px;
+        background: i == root.current ? Theme.accent : ta.has-hover ? Theme.hover : Theme.field;
+        ta := TouchArea {
+            clicked => {
+                root.current = i;
+                root.picked(i);
+            }
+        }
+        label := Text {
+            text: n;
+            color: i == root.current ? Theme.bright : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

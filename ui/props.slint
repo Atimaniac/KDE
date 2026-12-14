@@ -1,0 +1,341 @@
+// `delfin.exe --props <path>`: General, Shortcut, Compatibility and Details
+// of a file, like Windows' property sheet.
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, CheckBox, Choice, InfoLine, Labelled, Link, Section, Tabs, TextField } from "widgets.slint";
+
+export struct Info {
+    label: string,
+    value: string,
+}
+
+export struct PropsText {
+    file: string,
+    dates: string,
+    attributes: string,
+    read-only: string,
+    hidden: string,
+    open-location: string,
+    shortcut: string,
+    target: string,
+    arguments: string,
+    start-in: string,
+    run: string,
+    comment: string,
+    shortcut-key: string,
+    program-properties: string,
+    compat-mode: string,
+    compat-mode-on: string,
+    settings: string,
+    admin: string,
+    no-fso: string,
+    color16: string,
+    res640: string,
+    dpi: string,
+    dpi-note: string,
+    reset: string,
+    program: string,
+    ok: string,
+    cancel: string,
+    apply: string,
+}
+
+export component Properties inherits Window {
+    in property <string> window-title;
+    in property <PropsText> texts;
+    in property <image> file-icon;
+    in property <string> type-name;
+    in-out property <string> name;
+    // Which page each tab shows: 0 General, 1 Shortcut, 2 Compatibility, 3 Details.
+    in property <[string]> tab-names;
+    in property <[int]> tab-pages;
+    in-out property <int> tab: 0;
+    property <int> page: root.tab >= 0 && root.tab < root.tab-pages.length ? root.tab-pages[root.tab] : 0;
+
+    // General
+    in property <[Info]> file-rows;
+    in property <[Info]> date-rows;
+    in property <bool> has-location;
+    in-out property <bool> read-only;
+    in-out property <bool> hidden;
+    // Shortcut
+    in-out property <string> target;
+    in-out property <string> arguments;
+    in-out property <string> start-in;
+    in-out property <string> comment;
+    in-out property <int> run: 0;           // 0 normal, 1 minimised, 2 maximised
+    in property <[string]> run-names;
+    in property <string> hotkey;
+    in property <bool> target-has-folder;
+    in property <bool> target-is-file;
+    // Compatibility
+    in property <string> compat-note;
+    in-out property <bool> mode-on;
+    in-out property <int> mode: 2;
+    in property <[string]> mode-names;
+    in-out property <bool> admin;
+    in-out property <bool> no-fso;
+    in-out property <bool> color16;
+    in-out property <bool> res640;
+    in-out property <int> dpi: 0;
+    in property <[string]> dpi-names;
+    // Details
+    in property <[Info]> detail-rows;
+
+    in property <bool> dirty;
+    in property <string> message;
+    in property <bool> message-is-error;
+
+    callback changed();             // something was edited: see what is to be saved
+    callback open-location();
+    callback open-target-location();
+    callback target-properties();
+    callback reset-compat();
+    callback ok();
+    callback cancel();
+    callback apply();
+
+    title: root.window-title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 500px;
+    preferred-height: 620px;
+    min-width: 420px;
+    min-height: 480px;
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // Icon, name, type; then the tabs.
+            VerticalLayout {
+                padding: 16px;
+                padding-bottom: 8px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image {
+                        width: 48px;
+                        height: 48px;
+                        source: root.file-icon;
+                        image-rendering: smooth;
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        TextField {
+                            text <=> root.name;
+                            edited => { root.changed(); }
+                        }
+                        Text {
+                            text: root.type-name;
+                            color: Theme.dim;
+                            overflow: elide;
+                        }
+                    }
+                }
+                Tabs {
+                    names: root.tab-names;
+                    current <=> root.tab;
+                }
+            }
+
+            // The page.
+            Flickable {
+                vertical-stretch: 1;
+                // As wide as the window (long paths wrap), as high as it needs.
+                viewport-width: self.width;
+                viewport-height: content.preferred-height;
+                content := VerticalLayout {
+                    width: parent.viewport-width;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 12px;
+                    alignment: start;
+
+                    if root.page == 0: VerticalLayout {
+                        spacing: 12px;
+                        Section {
+                            title: root.texts.file;
+                            for r in root.file-rows: InfoLine { label: r.label; value: r.value; }
+                            if root.has-location: HorizontalLayout {
+                                Rectangle { width: 148px; }
+                                Link {
+                                    text: root.texts.open-location;
+                                    clicked => { root.open-location(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
+                        if root.date-rows.length > 0: Section {
+                            title: root.texts.dates;
+                            for r in root.date-rows: InfoLine { label: r.label; value: r.value; }
+                        }
+                        Section {
+                            title: root.texts.attributes;
+                            CheckBox {
+                                text: root.texts.read-only;
+                                checked <=> root.read-only;
+                                toggled => { root.changed(); }
+                            }
+                            CheckBox {
+                                text: root.texts.hidden;
+                                checked <=> root.hidden;
+                                toggled => { root.changed(); }
+                            }
+                        }
+                    }
+
+                    if root.page == 1: VerticalLayout {
+                        spacing: 12px;
+                        Section {
+                            title: root.texts.shortcut;
+                            Labelled {
+                                label: root.texts.target;
+                                TextField { text <=> root.target; edited => { root.changed(); } }
+                            }
+                            Labelled {
+                                label: root.texts.arguments;
+                                TextField { text <=> root.arguments; edited => { root.changed(); } }
+                            }
+                            Labelled {
+                                label: root.texts.start-in;
+                                TextField { text <=> root.start-in; edited => { root.changed(); } }
+                            }
+                            Labelled {
+                                label: root.texts.run;
+                                Choice {
+                                    width: 200px;
+                                    options: root.run-names;
+                                    current <=> root.run;
+                                    picked => { root.changed(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Labelled {
+                                label: root.texts.comment;
+                                TextField { text <=> root.comment; edited => { root.changed(); } }
+                            }
+                            InfoLine { label: root.texts.shortcut-key; value: root.hotkey; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            if root.target-has-folder: Button {
+                                text: root.texts.open-location;
+                                clicked => { root.open-target-location(); }
+                            }
+                            if root.target-is-file: Button {
+                                text: root.texts.program-properties;
+                                clicked => { root.target-properties(); }
+                            }
+                        }
+                    }
+
+                    if root.page == 2: VerticalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: root.compat-note;
+                            color: Theme.dim;
+                            font-size: 9pt;
+                            wrap: word-wrap;
+                        }
+                        Section {
+                            title: root.texts.compat-mode;
+                            CheckBox {
+                                text: root.texts.compat-mode-on;
+                                checked <=> root.mode-on;
+                                toggled => { root.changed(); }
+                            }
+                            HorizontalLayout {
+                                Choice {
+                                    enabled: root.mode-on;
+                                    options: root.mode-names;
+                                    current <=> root.mode;
+                                    picked => { root.changed(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
+                        Section {
+                            title: root.texts.settings;
+                            CheckBox { text: root.texts.admin; checked <=> root.admin; toggled => { root.changed(); } }
+                            CheckBox { text: root.texts.no-fso; checked <=> root.no-fso; toggled => { root.changed(); } }
+                            CheckBox { text: root.texts.color16; checked <=> root.color16; toggled => { root.changed(); } }
+                            CheckBox { text: root.texts.res640; checked <=> root.res640; toggled => { root.changed(); } }
+                        }
+                        Section {
+                            title: root.texts.dpi;
+                            Text {
+                                text: root.texts.dpi-note;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                Choice {
+                                    options: root.dpi-names;
+                                    current <=> root.dpi;
+                                    picked => { root.changed(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: root.texts.reset;
+                                clicked => { root.reset-compat(); }
+                            }
+                        }
+                    }
+
+                    if root.page == 3: Section {
+                        title: root.texts.program;
+                        for r in root.detail-rows: InfoLine { label: r.label; value: r.value; }
+                    }
+                }
+            }
+
+            // Buttons.
+            HorizontalLayout {
+                padding: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.message;
+                    color: root.message-is-error ? Theme.danger : Theme.dim;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                Button {
+                    text: root.texts.ok;
+                    primary: true;
+                    clicked => { root.ok(); }
+                }
+                Button {
+                    text: root.texts.cancel;
+                    clicked => { root.cancel(); }
+                }
+                Button {
+                    text: root.texts.apply;
+                    enabled: root.dirty;
+                    clicked => { root.apply(); }
+                }
+            }
+        }
+    }
+}

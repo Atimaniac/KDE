@@ -99,7 +99,10 @@ fn main() -> Result<(), eframe::Error> {
         }
         if let Some(i) = args.iter().position(|a| a == "--props") {
             if let Some(p) = args.get(i + 1) {
-                return props::run(std::path::PathBuf::from(p));
+                if let Err(e) = props::run(std::path::PathBuf::from(p)) {
+                    platform::message("Delfin", &e.to_string());
+                }
+                return Ok(());
             }
         }
         if let Some(i) = args.iter().position(|a| a == "--rename") {

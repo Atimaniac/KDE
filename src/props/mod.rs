@@ -5,19 +5,13 @@
 mod sys;
 
 use crate::i18n::{tr, trf};
-use crate::theme::{self, Palette};
-use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Stroke, TextureHandle};
+use crate::ui::{Info, Properties, PropsText};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::SystemTime;
 use sys::Shortcut;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    General,
-    Shortcut,
-    Compat,
-    Details,
-}
 
 /// Windows versions for "Run this program in compatibility mode for".
 const MODES: [(&str, &str); 5] = [
@@ -88,50 +82,24 @@ impl Compat {
     }
 }
 
+/// "Run" of a shortcut, in the order the list shows: normal, minimised, maximised.
+const SHOW: [i32; 3] = [1, 7, 3];
+
 struct Props {
-    pal: Palette,
+    ui: Properties,
     path: PathBuf,
     /// Name as edited (without ".lnk" / ".url" for shortcuts, like Windows).
     name: String,
     orig_name: String,
     hidden_ext: Option<String>,
-    type_name: String,
-    icon: Option<TextureHandle>,
-    meta: Option<std::fs::Metadata>,
     attrs: u32,
     readonly: bool,
     hidden: bool,
     /// The program (the file itself, or what a shortcut points to).
     program: Option<PathBuf>,
-    arch: Option<&'static str>,
-    version: Vec<(&'static str, String)>,
+    /// As saved, and as edited.
     link: Option<(Shortcut, Shortcut)>,
     compat: Option<(Compat, Compat)>,
-    tab: Tab,
-    message: Option<(String, bool)>,
-}
-
-pub fn run(path: PathBuf) -> Result<(), eframe::Error> {
-    let title = trf("Properties: {}", &[&display_name(&path)]);
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(title)
-            .with_app_id("delfin-props")
-            .with_icon(theme::app_icon())
-            .with_inner_size([500.0, 620.0])
-            .with_min_inner_size([420.0, 480.0]),
-        centered: true,
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Delfin Properties",
-        options,
-        Box::new(move |cc| {
-            theme::install_fonts(&cc.egui_ctx);
-            let dark = crate::frost::start(&cc.egui_ctx);
-            Ok(Box::new(Props::load(&cc.egui_ctx, path, theme::palette(dark))))
-        }),
-    )
 }
 
 fn display_name(p: &Path) -> String {
@@ -149,8 +117,54 @@ fn is_program(p: &Path) -> bool {
     p.extension().is_some_and(|e| ["exe", "com", "scr"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
+fn when(t: std::io::Result<SystemTime>) -> String {
+    t.map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y, %H:%M:%S").to_string()).unwrap_or_else(|_| "—".into())
+}
+
+fn size_text(n: u64) -> String {
+    let human = if n < 1024 {
+        format!("{n} B")
+    } else {
+        let mut v = n as f64;
+        let mut unit = "B";
+        for u in ["KB", "MB", "GB", "TB"] {
+            if v < 1024.0 {
+                break;
+            }
+            v /= 1024.0;
+            unit = u;
+        }
+        format!("{v:.1} {unit}")
+    };
+    // 1 234 567 bytes
+    let digits = n.to_string();
+    let mut grouped = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push('\u{202f}');
+        }
+        grouped.push(c);
+    }
+    trf("{} ({} bytes)", &[&human, &grouped])
+}
+
+fn open_folder(dir: &Path) {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg(dir).spawn();
+    }
+}
+
+fn infos(rows: Vec<(String, String)>) -> ModelRc<Info> {
+    ModelRc::new(VecModel::from(rows.into_iter().map(|(l, v)| Info { label: l.into(), value: v.into() }).collect::<Vec<_>>()))
+}
+
+fn strings(v: &[&str]) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(v.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>()))
+}
+
 impl Props {
-    fn load(ctx: &egui::Context, path: PathBuf, pal: Palette) -> Self {
+    /// Read everything about the file and fill the window.
+    fn load(ui: Properties, path: PathBuf) -> Self {
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let hidden_ext = (ext == "lnk" || ext == "url").then(|| format!(".{ext}"));
         let link = (ext == "lnk").then(|| sys::read_shortcut(&path)).flatten().map(|s| (s.clone(), s));
@@ -163,31 +177,146 @@ impl Props {
             let c = Compat::parse(&sys::compat_flags(p));
             (c.clone(), c)
         });
-        let icon = crate::fileicons::icon_pixels(&path, 2).map(|(w, h, px)| {
-            ctx.load_texture("props-icon", egui::ColorImage::from_rgba_unmultiplied([w, h], &px), egui::TextureOptions::LINEAR)
-        });
         let attrs = sys::attributes(&path);
         let name = display_name(&path);
-        Props {
-            pal,
+        let type_name = sys::type_name(&path);
+        let meta = std::fs::metadata(&path).ok();
+        let arch = program.as_deref().and_then(sys::architecture);
+        let version = program.as_deref().map(sys::version_info).unwrap_or_default();
+
+        // ---- header and tabs
+        if let Some(img) = crate::fileicons::icon_pixels(&path, 2).and_then(|(w, h, px)| crate::slint_shell::image_from_rgba(w, h, &px)) {
+            ui.set_file_icon(img);
+        }
+        ui.set_name(name.clone().into());
+        ui.set_type_name(type_name.clone().into());
+        let mut tabs = vec![(0, tr("General"))];
+        if link.is_some() {
+            tabs.push((1, tr("Shortcut")));
+        }
+        if compat.is_some() {
+            tabs.push((2, tr("Compatibility")));
+        }
+        if !version.is_empty() || arch.is_some() {
+            tabs.push((3, tr("Details")));
+        }
+        ui.set_tab_names(strings(&tabs.iter().map(|t| t.1).collect::<Vec<_>>()));
+        ui.set_tab_pages(ModelRc::new(VecModel::from(tabs.iter().map(|t| t.0).collect::<Vec<i32>>())));
+
+        // ---- General
+        let mut file = vec![(tr("Type").to_string(), type_name)];
+        if let Some(dir) = path.parent() {
+            file.push((tr("Location").to_string(), dir.display().to_string()));
+        }
+        if let Some(m) = meta.as_ref().filter(|m| m.is_file()) {
+            file.push((tr("Size").to_string(), size_text(m.len())));
+        }
+        if let (Some(a), true) = (arch, program.as_deref() == Some(path.as_path())) {
+            let bits = if a == "x86" || a == "ARM" { tr("32-bit program") } else { tr("64-bit program") };
+            file.push((tr("Program").to_string(), format!("{bits} ({a})")));
+        }
+        ui.set_file_rows(infos(file));
+        ui.set_has_location(path.parent().is_some());
+        if let Some(m) = &meta {
+            ui.set_date_rows(infos(vec![
+                (tr("Created").to_string(), when(m.created())),
+                (tr("Modified").to_string(), when(m.modified())),
+                (tr("Accessed").to_string(), when(m.accessed())),
+            ]));
+        }
+
+        // ---- Details
+        let mut details: Vec<(String, String)> = version.iter().map(|(k, v)| (tr(k).to_string(), v.clone())).collect();
+        if let Some(a) = arch {
+            details.push((tr("Architecture").to_string(), a.to_string()));
+        }
+        if let Some(p) = &program {
+            details.push((tr("Path").to_string(), p.display().to_string()));
+        }
+        ui.set_detail_rows(infos(details));
+
+        ui.set_run_names(strings(&[tr("Normal window"), tr("Minimized"), tr("Maximized")]));
+        ui.set_mode_names(strings(&MODES.map(|m| m.1)));
+        ui.set_dpi_names(strings(&[tr("Windows decides (default)"), tr("Application"), tr("System"), tr("System (Enhanced)")]));
+        if let Some(exe) = &program {
+            ui.set_compat_note(trf("These settings apply to {}", &[&exe.display()]).into());
+        }
+
+        let p = Props {
+            ui,
             name: name.clone(),
             orig_name: name,
             hidden_ext,
-            type_name: sys::type_name(&path),
-            icon,
-            meta: std::fs::metadata(&path).ok(),
             attrs,
             readonly: attrs & sys::READONLY != 0,
             hidden: attrs & sys::HIDDEN != 0,
-            arch: program.as_deref().and_then(sys::architecture),
-            version: program.as_deref().map(sys::version_info).unwrap_or_default(),
             program,
             link,
             compat,
-            tab: Tab::General,
-            message: None,
             path,
+        };
+        p.show_edits();
+        p
+    }
+
+    /// Put what can be edited into the window (at the start, and after "Reset all").
+    fn show_edits(&self) {
+        let ui = &self.ui;
+        ui.set_read_only(self.readonly);
+        ui.set_hidden(self.hidden);
+        if let Some((_, s)) = &self.link {
+            ui.set_target(s.target.clone().into());
+            ui.set_arguments(s.args.clone().into());
+            ui.set_start_in(s.workdir.clone().into());
+            ui.set_comment(s.comment.clone().into());
+            ui.set_run(SHOW.iter().position(|v| *v == s.show).unwrap_or(0) as i32);
+            let hk = sys::hotkey_text(s.hotkey);
+            ui.set_hotkey(if hk.is_empty() { tr("None").into() } else { hk.into() });
         }
+        if let Some((_, c)) = &self.compat {
+            ui.set_mode_on(c.mode.is_some());
+            ui.set_mode(c.mode.unwrap_or(2) as i32);
+            ui.set_admin(c.admin);
+            ui.set_no_fso(c.no_fso);
+            ui.set_color16(c.color16);
+            ui.set_res640(c.res640);
+            ui.set_dpi(c.dpi as i32);
+        }
+        self.show_state();
+    }
+
+    /// What depends on the edits: "Apply", and the buttons about the shortcut's target.
+    fn show_state(&self) {
+        self.ui.set_dirty(self.dirty());
+        if let Some((_, s)) = &self.link {
+            let target = sys::expand(&s.target);
+            self.ui.set_target_has_folder(target.parent().is_some_and(|d| d.is_dir()));
+            self.ui.set_target_is_file(target.is_file());
+        }
+    }
+
+    /// Something was edited in the window: take it over.
+    fn read_edits(&mut self) {
+        let ui = &self.ui;
+        self.name = ui.get_name().to_string();
+        self.readonly = ui.get_read_only();
+        self.hidden = ui.get_hidden();
+        if let Some((_, s)) = &mut self.link {
+            s.target = ui.get_target().to_string();
+            s.args = ui.get_arguments().to_string();
+            s.workdir = ui.get_start_in().to_string();
+            s.comment = ui.get_comment().to_string();
+            s.show = SHOW[(ui.get_run().max(0) as usize).min(SHOW.len() - 1)];
+        }
+        if let Some((_, c)) = &mut self.compat {
+            c.mode = ui.get_mode_on().then_some((ui.get_mode().max(0) as usize).min(MODES.len() - 1));
+            c.admin = ui.get_admin();
+            c.no_fso = ui.get_no_fso();
+            c.color16 = ui.get_color16();
+            c.res640 = ui.get_res640();
+            c.dpi = (ui.get_dpi().max(0) as usize).min(DPI.len() - 1);
+        }
+        self.show_state();
     }
 
     fn dirty(&self) -> bool {
@@ -244,313 +373,103 @@ impl Props {
                 Err(e) => errors.push(trf("Could not rename: {}", &[&e])),
             }
         }
-        if errors.is_empty() {
-            self.message = Some((tr("Saved.").to_string(), false));
-            true
-        } else {
-            self.message = Some((errors.join(" "), true));
-            false
-        }
+        let ok = errors.is_empty();
+        self.ui.set_message(if ok { tr("Saved.").into() } else { errors.join(" ").into() });
+        self.ui.set_message_is_error(!ok);
+        self.show_state();
+        ok
     }
 }
 
-fn when(t: std::io::Result<SystemTime>) -> String {
-    t.map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y, %H:%M:%S").to_string())
-        .unwrap_or_else(|_| "—".into())
-}
-
-fn size_text(n: u64) -> String {
-    let human = if n < 1024 {
-        format!("{n} B")
-    } else {
-        let mut v = n as f64;
-        let mut unit = "B";
-        for u in ["KB", "MB", "GB", "TB"] {
-            if v < 1024.0 {
-                break;
-            }
-            v /= 1024.0;
-            unit = u;
-        }
-        format!("{v:.1} {unit}")
-    };
-    // 1 234 567 bytes
-    let digits = n.to_string();
-    let mut grouped = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            grouped.push('\u{202f}');
-        }
-        grouped.push(c);
-    }
-    trf("{} ({} bytes)", &[&human, &grouped])
-}
-
-fn open_folder(dir: &Path) {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).arg(dir).spawn();
-    }
-}
-
-/// One "label: value" line.
-fn row(ui: &mut egui::Ui, pal: &Palette, label: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal_top(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(140.0, 20.0), Sense::hover());
-        ui.painter().text(pos2(r.left(), r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.0), pal.dim);
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
+pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
+    let ui = Properties::new()?;
+    let title = trf("Properties: {}", &[&display_name(&path)]);
+    ui.set_window_title(title.clone().into());
+    ui.set_texts(PropsText {
+        file: tr("File").into(),
+        dates: tr("Dates").into(),
+        attributes: tr("Attributes").into(),
+        read_only: tr("Read-only").into(),
+        hidden: tr("Hidden").into(),
+        open_location: tr("Open file location").into(),
+        shortcut: tr("Shortcut").into(),
+        target: tr("Target").into(),
+        arguments: tr("Arguments").into(),
+        start_in: tr("Start in").into(),
+        run: tr("Run").into(),
+        comment: tr("Comment").into(),
+        shortcut_key: tr("Shortcut key").into(),
+        program_properties: tr("Properties of the program").into(),
+        compat_mode: tr("Compatibility mode").into(),
+        compat_mode_on: tr("Run this program in compatibility mode for:").into(),
+        settings: tr("Settings").into(),
+        admin: tr("Run this program as an administrator").into(),
+        no_fso: tr("Disable fullscreen optimizations").into(),
+        color16: tr("Reduced color mode (16-bit)").into(),
+        res640: tr("Run in 640 × 480 screen resolution").into(),
+        dpi: tr("High DPI scaling").into(),
+        dpi_note: tr("Override high DPI scaling, performed by:").into(),
+        reset: tr("Reset all").into(),
+        program: tr("Program").into(),
+        ok: "OK".into(),
+        cancel: tr("Cancel").into(),
+        apply: tr("Apply").into(),
     });
-    ui.add_space(6.0);
-}
+    let props = Rc::new(RefCell::new(Props::load(ui.clone_strong(), path)));
 
-fn value(ui: &mut egui::Ui, s: &str) {
-    ui.add(egui::Label::new(RichText::new(s).size(13.0)).wrap().selectable(true));
-}
-
-fn section(ui: &mut egui::Ui, pal: &Palette, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.label(RichText::new(title).size(13.5).strong());
-    ui.add_space(4.0);
-    egui::Frame::none()
-        .fill(pal.view)
-        .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(8.0)
-        .inner_margin(egui::Margin::same(12.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-    ui.add_space(12.0);
-}
-
-impl eframe::App for Props {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Some((_, pal)) = crate::frost::refresh(ctx) {
-            self.pal = pal;
+    let p = props.clone();
+    ui.on_changed(move || p.borrow_mut().read_edits());
+    let p = props.clone();
+    ui.on_open_location(move || {
+        if let Some(dir) = p.borrow().path.parent() {
+            open_folder(dir);
         }
-        let pal = self.pal;
-        crate::chrome::title_bar(ctx, &pal);
-        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-
-        // ---- buttons
-        egui::TopBottomPanel::bottom("props-buttons")
-            .frame(egui::Frame::none().fill(pal.window).inner_margin(egui::Margin::symmetric(16.0, 12.0)))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some((m, bad)) = &self.message {
-                        ui.label(RichText::new(m).size(12.0).color(if *bad { pal.danger } else { pal.dim }));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let dirty = self.dirty();
-                        if ui.add_enabled(dirty, egui::Button::new(tr("Apply")).min_size(vec2(84.0, 28.0))).clicked() {
-                            self.apply();
-                        }
-                        if ui.add(egui::Button::new(tr("Cancel")).min_size(vec2(84.0, 28.0))).clicked() {
-                            close = true;
-                        }
-                        let ok = egui::Button::new(RichText::new("OK").color(Color32::WHITE)).fill(pal.accent).min_size(vec2(84.0, 28.0));
-                        if ui.add(ok).clicked() && (!dirty || self.apply()) {
-                            close = true;
-                        }
-                    });
-                });
-            });
-
-        // ---- header: icon, name, type; then the tabs
-        egui::TopBottomPanel::top("props-head")
-            .frame(egui::Frame::none().fill(pal.window).inner_margin(egui::Margin { left: 16.0, right: 16.0, top: 16.0, bottom: 8.0 }))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
-                    match &self.icon {
-                        Some(t) => {
-                            ui.painter().image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                        }
-                        None => crate::icons::paint_entry_icon(ui.painter(), r, self.path.is_dir(), "", &pal),
-                    }
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.name).font(egui::FontId::proportional(16.0)).desired_width(ui.available_width()));
-                        ui.label(RichText::new(&self.type_name).color(pal.dim));
-                    });
-                });
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    let mut tabs = vec![(Tab::General, tr("General"))];
-                    if self.link.is_some() {
-                        tabs.push((Tab::Shortcut, tr("Shortcut")));
-                    }
-                    if self.compat.is_some() {
-                        tabs.push((Tab::Compat, tr("Compatibility")));
-                    }
-                    if !self.version.is_empty() || self.arch.is_some() {
-                        tabs.push((Tab::Details, tr("Details")));
-                    }
-                    for (t, label) in tabs {
-                        let on = self.tab == t;
-                        let text = RichText::new(label).color(if on { Color32::WHITE } else { pal.text });
-                        let b = egui::Button::new(text).fill(if on { pal.accent } else { pal.view }).rounding(14.0).min_size(vec2(0.0, 28.0));
-                        if ui.add(b).clicked() {
-                            self.tab = t;
-                        }
-                    }
-                });
-            });
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.window).inner_margin(egui::Margin::symmetric(16.0, 8.0)))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
-                    Tab::General => self.general(ui),
-                    Tab::Shortcut => self.shortcut(ui),
-                    Tab::Compat => self.compatibility(ui),
-                    Tab::Details => self.details(ui),
-                });
-            });
-
-        if close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    });
+    let p = props.clone();
+    ui.on_open_target_location(move || {
+        if let Some((_, s)) = &p.borrow().link {
+            if let Some(dir) = sys::expand(&s.target).parent().filter(|d| d.is_dir()) {
+                open_folder(dir);
+            }
         }
-    }
-}
-
-impl Props {
-    fn general(&mut self, ui: &mut egui::Ui) {
-        let pal = self.pal;
-        section(ui, &pal, tr("File"), |ui| {
-            row(ui, &pal, tr("Type"), |ui| value(ui, &self.type_name));
-            if let Some(dir) = self.path.parent() {
-                row(ui, &pal, tr("Location"), |ui| {
-                    value(ui, &dir.display().to_string());
-                    if ui.link(tr("Open file location")).clicked() {
-                        open_folder(dir);
-                    }
-                });
-            }
-            if let Some(m) = &self.meta {
-                if m.is_file() {
-                    row(ui, &pal, tr("Size"), |ui| value(ui, &size_text(m.len())));
-                }
-            }
-            if let (Some(a), true) = (self.arch, self.program.as_deref() == Some(self.path.as_path())) {
-                let bits = if a == "x86" || a == "ARM" { tr("32-bit program") } else { tr("64-bit program") };
-                row(ui, &pal, tr("Program"), |ui| value(ui, &format!("{bits} ({a})")));
-            }
-        });
-        if let Some(m) = &self.meta {
-            section(ui, &pal, tr("Dates"), |ui| {
-                row(ui, &pal, tr("Created"), |ui| value(ui, &when(m.created())));
-                row(ui, &pal, tr("Modified"), |ui| value(ui, &when(m.modified())));
-                row(ui, &pal, tr("Accessed"), |ui| value(ui, &when(m.accessed())));
-            });
+    });
+    let p = props.clone();
+    ui.on_target_properties(move || {
+        if let (Some((_, s)), Ok(exe)) = (&p.borrow().link, std::env::current_exe()) {
+            let _ = std::process::Command::new(exe).arg("--props").arg(sys::expand(&s.target)).spawn();
         }
-        section(ui, &pal, tr("Attributes"), |ui| {
-            ui.checkbox(&mut self.readonly, tr("Read-only"));
-            ui.checkbox(&mut self.hidden, tr("Hidden"));
-        });
-    }
-
-    fn shortcut(&mut self, ui: &mut egui::Ui) {
-        let pal = self.pal;
-        let Some((_, s)) = &mut self.link else { return };
-        section(ui, &pal, tr("Shortcut"), |ui| {
-            row(ui, &pal, tr("Target"), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.target).desired_width(f32::INFINITY));
-            });
-            row(ui, &pal, tr("Arguments"), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.args).desired_width(f32::INFINITY));
-            });
-            row(ui, &pal, tr("Start in"), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.workdir).desired_width(f32::INFINITY));
-            });
-            row(ui, &pal, tr("Run"), |ui| {
-                let label = |v: i32| match v {
-                    3 => tr("Maximized"),
-                    7 => tr("Minimized"),
-                    _ => tr("Normal window"),
-                };
-                egui::ComboBox::from_id_salt("show").selected_text(label(s.show)).width(200.0).show_ui(ui, |ui| {
-                    for v in [1, 7, 3] {
-                        ui.selectable_value(&mut s.show, v, label(v));
-                    }
-                });
-            });
-            row(ui, &pal, tr("Comment"), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.comment).desired_width(f32::INFINITY));
-            });
-            let hk = sys::hotkey_text(s.hotkey);
-            row(ui, &pal, tr("Shortcut key"), |ui| value(ui, if hk.is_empty() { tr("None") } else { &hk }));
-        });
-        let target = sys::expand(&s.target);
-        ui.horizontal(|ui| {
-            if let Some(dir) = target.parent().filter(|d| d.is_dir()) {
-                if ui.button(tr("Open file location")).clicked() {
-                    open_folder(dir);
-                }
-            }
-            if target.is_file() && ui.button(tr("Properties of the program")).clicked() {
-                if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).arg("--props").arg(&target).spawn();
-                }
-            }
-        });
-    }
-
-    fn compatibility(&mut self, ui: &mut egui::Ui) {
-        let pal = self.pal;
-        let exe = self.program.clone().unwrap_or_default();
-        let Some((_, c)) = &mut self.compat else { return };
-        ui.label(RichText::new(trf("These settings apply to {}", &[&exe.display()])).size(12.0).color(pal.dim));
-        ui.add_space(8.0);
-        section(ui, &pal, tr("Compatibility mode"), |ui| {
-            let mut on = c.mode.is_some();
-            if ui.checkbox(&mut on, tr("Run this program in compatibility mode for:")).changed() {
-                c.mode = on.then_some(c.mode.unwrap_or(2));
-            }
-            ui.add_enabled_ui(on, |ui| {
-                let sel = c.mode.unwrap_or(2);
-                egui::ComboBox::from_id_salt("mode").selected_text(MODES[sel].1).width(260.0).show_ui(ui, |ui| {
-                    for (i, (_, name)) in MODES.iter().enumerate() {
-                        if ui.selectable_label(sel == i, *name).clicked() {
-                            c.mode = Some(i);
-                        }
-                    }
-                });
-            });
-        });
-        section(ui, &pal, tr("Settings"), |ui| {
-            ui.checkbox(&mut c.admin, tr("Run this program as an administrator"));
-            ui.checkbox(&mut c.no_fso, tr("Disable fullscreen optimizations"));
-            ui.checkbox(&mut c.color16, tr("Reduced color mode (16-bit)"));
-            ui.checkbox(&mut c.res640, tr("Run in 640 × 480 screen resolution"));
-        });
-        section(ui, &pal, tr("High DPI scaling"), |ui| {
-            let names = [tr("Windows decides (default)"), tr("Application"), tr("System"), tr("System (Enhanced)")];
-            ui.label(RichText::new(tr("Override high DPI scaling, performed by:")).size(12.5));
-            egui::ComboBox::from_id_salt("dpi").selected_text(names[c.dpi]).width(260.0).show_ui(ui, |ui| {
-                for (i, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut c.dpi, i, *n);
-                }
-            });
-        });
-        if ui.button(tr("Reset all")).clicked() {
+    });
+    let p = props.clone();
+    ui.on_reset_compat(move || {
+        let mut p = p.borrow_mut();
+        if let Some((_, c)) = &mut p.compat {
             *c = Compat { other: c.other.clone(), ..Default::default() };
         }
-    }
+        p.show_edits();
+    });
+    let p = props.clone();
+    ui.on_apply(move || {
+        p.borrow_mut().apply();
+    });
+    let (p, weak) = (props.clone(), ui.as_weak());
+    ui.on_ok(move || {
+        let mut p = p.borrow_mut();
+        if !p.dirty() || p.apply() {
+            if let Some(ui) = weak.upgrade() {
+                let _ = ui.hide();
+            }
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_cancel(move || {
+        if let Some(ui) = weak.upgrade() {
+            let _ = ui.hide();
+        }
+    });
 
-    fn details(&mut self, ui: &mut egui::Ui) {
-        let pal = self.pal;
-        section(ui, &pal, tr("Program"), |ui| {
-            for (k, v) in &self.version {
-                row(ui, &pal, tr(k), |ui| value(ui, v));
-            }
-            if let Some(a) = self.arch {
-                row(ui, &pal, tr("Architecture"), |ui| value(ui, a));
-            }
-            if let Some(p) = &self.program {
-                row(ui, &pal, tr("Path"), |ui| value(ui, &p.display().to_string()));
-            }
-        });
-    }
+    ui.window().set_size(slint::LogicalSize::new(500.0, 620.0));
+    crate::ui::centre(ui.window(), 500.0, 620.0);
+    ui.show()?;
+    crate::ui::dark_title_bar(&title);
+    slint::run_event_loop()
 }
