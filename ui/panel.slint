@@ -87,11 +87,21 @@ export component Panel inherits Window {
     callback kbd-left();
     callback clock-left();
     callback desk-picked(int);
+    callback panel-right();          // right click on the panel itself
 
     Rectangle {
         y: 0;
         height: 1px;
         background: Breeze.line;
+    }
+
+    // Under the buttons: a right click where there is no button.
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                root.panel-right();
+            }
+        }
     }
 
     HorizontalLayout {
@@ -489,6 +499,241 @@ export component Launcher inherits Window {
                         clicked => { root.power-activated(i); }
                     }
                 }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ flyouts
+
+export struct MenuEntry {
+    text: string,
+    danger: bool,       // closes things: drawn in red
+}
+
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Breeze.text;
+    callback clicked();
+    height: 28px;
+    border-radius: 4px;
+    background: ta.pressed ? Breeze.pressed : ta.has-hover ? Breeze.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        text: root.text;
+        color: root.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The menu of a task, a pin or the panel. The Rust side sizes the window:
+// 39px + 30px for each entry.
+export component PanelMenu inherits Window {
+    title: "Delfin Menu (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Breeze.bg;
+    default-font-size: 10pt;
+
+    in property <string> heading;
+    in property <[MenuEntry]> entries;
+    callback picked(int);
+    callback close-requested();
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Breeze.line;
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            alignment: start;
+            Text {
+                height: 24px;
+                text: root.heading;
+                color: Breeze.dim;
+                font-size: 9pt;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { height: 1px; background: Breeze.line; }
+            for e[i] in root.entries: MenuRow {
+                text: e.text;
+                ink: e.danger ? #f08a94 : Breeze.text;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
+export struct DayCell {
+    day: int,
+    other: bool,        // belongs to the month before or after
+    today: bool,
+}
+
+component NavButton inherits Rectangle {
+    in property <string> text;
+    in property <string> tooltip;
+    callback clicked();
+    width: 30px;
+    height: 28px;
+    border-radius: 4px;
+    background: ta.pressed ? Breeze.pressed : ta.has-hover ? Breeze.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.tooltip;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Text {
+        text: root.text;
+        color: Breeze.text;
+        font-size: 12pt;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// The month calendar above the clock (300 x 388 logical pixels).
+export component Calendar inherits Window {
+    title: "Delfin Calendar (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Breeze.bg;
+    default-font-size: 10pt;
+
+    in property <string> weekday;       // "Monday"
+    in property <string> date;          // "14 December 2026"
+    in property <string> month-title;   // "December 2026"
+    in property <[string]> weekdays;    // "Mo" … "Su"
+    in property <[DayCell]> days;       // 6 weeks of 7 days
+    in property <string> today-text;
+    in property <string> prev-text;
+    in property <string> next-text;
+    in property <string> settings-text;
+    callback step(int);                 // -1 / +1 month, 0: back to today
+    callback settings();
+    callback close-requested();
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Breeze.line;
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            if e.text == Key.LeftArrow || e.text == Key.PageUp {
+                root.step(-1);
+                return accept;
+            }
+            if e.text == Key.RightArrow || e.text == Key.PageDown {
+                root.step(1);
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+            alignment: start;
+
+            Text {
+                height: 26px;
+                text: root.weekday;
+                color: Breeze.text;
+                font-size: 14pt;
+                vertical-alignment: center;
+            }
+            Text {
+                height: 20px;
+                text: root.date;
+                color: Breeze.dim;
+                vertical-alignment: center;
+            }
+            Rectangle { height: 1px; background: Breeze.line; }
+
+            HorizontalLayout {
+                height: 30px;
+                spacing: 2px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.month-title;
+                    color: Breeze.text;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                NavButton { text: "\u{2039}"; tooltip: root.prev-text; clicked => { root.step(-1); } }
+                NavButton { text: "\u{2022}"; tooltip: root.today-text; clicked => { root.step(0); } }
+                NavButton { text: "\u{203a}"; tooltip: root.next-text; clicked => { root.step(1); } }
+            }
+
+            HorizontalLayout {
+                height: 22px;
+                for w in root.weekdays: Text {
+                    horizontal-stretch: 1;
+                    text: w;
+                    color: Breeze.dim;
+                    font-size: 8.5pt;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 0px;
+                for r in 6: HorizontalLayout {
+                    height: 32px;
+                    for c in 7: Rectangle {
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            border-radius: 14px;
+                            background: root.days[r * 7 + c].today ? Breeze.accent : transparent;
+                        }
+                        Text {
+                            text: root.days[r * 7 + c].day;
+                            color: root.days[r * 7 + c].today ? #000000 : root.days[r * 7 + c].other ? Breeze.dim.with-alpha(0.55) : Breeze.text;
+                            font-weight: root.days[r * 7 + c].today ? 600 : 400;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Breeze.line; }
+            MenuRow {
+                height: 30px;
+                text: root.settings-text;
+                clicked => { root.settings(); }
             }
         }
     }

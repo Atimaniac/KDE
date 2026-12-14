@@ -84,6 +84,11 @@ impl Menu {
         m
     }
 
+    /// Everything the launcher lists (to find a Store app by its package).
+    pub fn apps(&self) -> &[AppEntry] {
+        &self.apps
+    }
+
     /// Read the icons of these apps on a background thread.
     fn load_icons(&self, apps: Vec<AppEntry>) {
         let inbox = self.icon_inbox.clone();

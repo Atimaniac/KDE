@@ -10,6 +10,7 @@
 //! `shell::pins`, …). Nothing redraws on a timer: the timers read the system
 //! and touch the models (which is what makes Slint draw) only on a change.
 
+mod flyouts;
 mod launcher;
 mod vdesk;
 
@@ -201,7 +202,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let menu = Rc::new(RefCell::new(launcher::Menu::new()));
     let launcher = launcher::setup_launcher(menu.clone())?;
 
-    build_panels(&state, &menu, &launcher)?;
+    let fly = flyouts::setup(&state)?;
+
+    build_panels(&state, &menu, &launcher, &fly)?;
 
     // Startup apps, once per sign-in (Explorer does this, and we may be the shell).
     if !win::explorer_running() && win::first_shell_start_this_session() {
@@ -214,12 +217,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
     {
         let st = state.clone();
         let menu = menu.clone();
+        let fly = fly.clone();
         let launcher_weak = launcher.as_weak();
         fast.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             let events = sysevents::take();
             if events & (sysevents::DISPLAY | sysevents::SESSION) != 0 {
                 if let Some(l) = launcher_weak.upgrade() {
-                    let _ = rebuild_if_monitors_changed(&st, &menu, &l);
+                    let _ = rebuild_if_monitors_changed(&st, &menu, &l, &fly);
                 }
                 for p in st.borrow_mut().panels.iter_mut() {
                     p.hwnd = 0; // place again (size, scale, work area)
@@ -230,8 +234,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             // Nobody sees the panel while the screen is locked or the PC sleeps.
             if sysevents::locked() {
+                fly.borrow_mut().close_all();
                 return;
             }
+            fly.borrow_mut().tick();
             if let Some(l) = launcher_weak.upgrade() {
                 launcher::tick_launcher(&l, &mut menu.borrow_mut());
             }
@@ -286,10 +292,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
         slow.start(TimerMode::Repeated, Duration::from_millis(1000), tick);
     }
 
-    // `--snap`: save pictures of the panel and the launcher in the current
-    // folder (to check the look without looking at the screen).
+    // `--snap`: save pictures of the panel, the launcher, a task's menu and
+    // the calendar in the current folder (to check the look without looking
+    // at the screen).
     let _snap_timer = std::env::args().any(|a| a == "--snap").then(|| {
         let st = state.clone();
+        let fly = fly.clone();
         let l_weak = launcher.as_weak();
         let m = menu.clone();
         let t = Timer::default();
@@ -315,6 +323,23 @@ pub fn run() -> Result<(), slint::PlatformError> {
                         save_snapshot(l.window(), "snap-launcher.png");
                         launcher::close_launcher(&l, &mut m.borrow_mut());
                     }
+                    // The menu of the last task of the first panel (a window, if any).
+                    let s = st.borrow();
+                    let Some(at) = flyouts::Anchor::of(&s, 0) else { return };
+                    let Some(slot) = s.panels[0].slots.last().cloned() else { return };
+                    let title = s.panels[0].last_rows.last().map(|r| r.1.clone()).unwrap_or_default();
+                    let (heading, items) = flyouts::task_menu(&s, &slot, &title, &m.borrow());
+                    drop(s);
+                    fly.borrow_mut().open_menu(at, &heading, items);
+                }
+                2 => {
+                    fly.borrow().snapshot_menu("snap-menu.png");
+                    let Some(at) = flyouts::Anchor::of(&st.borrow(), 0) else { return };
+                    fly.borrow_mut().toggle_calendar(at);
+                }
+                3 => {
+                    fly.borrow().snapshot_calendar("snap-calendar.png");
+                    fly.borrow_mut().close_all();
                 }
                 _ => {}
             }
@@ -339,7 +364,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
 // ---------------------------------------------------------------- panels
 
 /// One panel per monitor, with its callbacks.
-fn build_panels(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>, launcher: &Launcher) -> Result<(), slint::PlatformError> {
+fn build_panels(
+    state: &Rc<RefCell<State>>,
+    menu: &Rc<RefCell<launcher::Menu>>,
+    launcher: &Launcher,
+    fly: &Rc<RefCell<flyouts::Flyouts>>,
+) -> Result<(), slint::PlatformError> {
     let mons = monitors();
     let mut built = Vec::new();
     for (i, m) in mons.into_iter().enumerate() {
@@ -351,7 +381,7 @@ fn build_panels(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>, 
         ui.set_tray(ModelRc::from(tray_model.clone()));
         let names: Vec<SharedString> = (1..=vdesk::COUNT).map(|n| crate::i18n::trf("Desktop {}", &[&n]).into()).collect();
         ui.set_desk_names(ModelRc::new(VecModel::from(names)));
-        wire_panel(&ui, i, state, menu, launcher);
+        wire_panel(&ui, i, state, menu, launcher, fly);
         ui.show()?;
         built.push(PanelSlot {
             ui,
@@ -375,7 +405,12 @@ fn build_panels(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>, 
 }
 
 /// Monitors added, removed or moved: a new set of panels.
-fn rebuild_if_monitors_changed(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>, launcher: &Launcher) -> Result<(), slint::PlatformError> {
+fn rebuild_if_monitors_changed(
+    state: &Rc<RefCell<State>>,
+    menu: &Rc<RefCell<launcher::Menu>>,
+    launcher: &Launcher,
+    fly: &Rc<RefCell<flyouts::Flyouts>>,
+) -> Result<(), slint::PlatformError> {
     let now = monitors();
     let same = {
         let s = state.borrow();
@@ -393,15 +428,25 @@ fn rebuild_if_monitors_changed(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<lau
             }
         }
     }
-    build_panels(state, menu, launcher)
+    fly.borrow_mut().close_all();
+    build_panels(state, menu, launcher, fly)
 }
 
-fn wire_panel(ui: &Panel, index: usize, state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>, launcher: &Launcher) {
+fn wire_panel(
+    ui: &Panel,
+    index: usize,
+    state: &Rc<RefCell<State>>,
+    menu: &Rc<RefCell<launcher::Menu>>,
+    launcher: &Launcher,
+    fly: &Rc<RefCell<flyouts::Flyouts>>,
+) {
     {
         let st = state.clone();
         let m = menu.clone();
+        let f = fly.clone();
         let l_weak = launcher.as_weak();
         ui.on_launcher(move || {
+            f.borrow_mut().close_all();
             let Some(l) = l_weak.upgrade() else { return };
             let (corner, scale) = {
                 let s = st.borrow();
@@ -418,7 +463,9 @@ fn wire_panel(ui: &Panel, index: usize, state: &Rc<RefCell<State>>, menu: &Rc<Re
     }
     {
         let st = state.clone();
+        let f = fly.clone();
         ui.on_task_left(move |id| {
+            f.borrow_mut().close_all();
             let s = st.borrow();
             let Some(slot) = slot_of(&s, index, id) else { return };
             match slot {
@@ -437,7 +484,9 @@ fn wire_panel(ui: &Panel, index: usize, state: &Rc<RefCell<State>>, menu: &Rc<Re
     }
     {
         let st = state.clone();
+        let f = fly.clone();
         ui.on_task_middle(move |id| {
+            f.borrow_mut().close_all();
             let s = st.borrow();
             match slot_of(&s, index, id) {
                 Some(Slot::Window(h)) => win::close(h),
@@ -448,17 +497,28 @@ fn wire_panel(ui: &Panel, index: usize, state: &Rc<RefCell<State>>, menu: &Rc<Re
         });
     }
     {
-        // Right click on a window: put it on the next desktop (until the task menu exists).
+        // Right click on a task or a pin: its menu.
         let st = state.clone();
+        let m = menu.clone();
+        let f = fly.clone();
         ui.on_task_right(move |id| {
-            let mut s = st.borrow_mut();
-            if !vdesk::active() {
-                return;
-            }
-            if let Some(Slot::Window(h)) = slot_of(&s, index, id) {
-                let to = (s.desks.current + 1) % vdesk::COUNT;
-                s.desks.move_window(h, to, false);
-            }
+            let s = st.borrow();
+            let Some(slot) = slot_of(&s, index, id) else { return };
+            let Some(at) = flyouts::Anchor::of(&s, index) else { return };
+            let title = s.panels[index].last_rows.iter().find(|r| r.0 == id).map(|r| r.1.clone()).unwrap_or_default();
+            let (heading, items) = flyouts::task_menu(&s, &slot, &title, &m.borrow());
+            drop(s);
+            f.borrow_mut().open_menu(at, &heading, items);
+        });
+    }
+    {
+        // Right click on the panel itself.
+        let st = state.clone();
+        let f = fly.clone();
+        ui.on_panel_right(move || {
+            let Some(at) = flyouts::Anchor::of(&st.borrow(), index) else { return };
+            let (heading, items) = flyouts::panel_menu();
+            f.borrow_mut().open_menu(at, &heading, items);
         });
     }
     {
@@ -488,9 +548,14 @@ fn wire_panel(ui: &Panel, index: usize, state: &Rc<RefCell<State>>, menu: &Rc<Re
         let i = list.iter().position(|l| Some(l.hkl) == cur).map(|i| i + 1).unwrap_or(0);
         kbd::switch(list[i % list.len()].hkl);
     });
-    ui.on_clock_left(|| {
-        // The month calendar comes with the Slint flyouts.
-    });
+    {
+        let st = state.clone();
+        let f = fly.clone();
+        ui.on_clock_left(move || {
+            let Some(at) = flyouts::Anchor::of(&st.borrow(), index) else { return };
+            f.borrow_mut().toggle_calendar(at);
+        });
+    }
     {
         let st = state.clone();
         ui.on_desk_picked(move |d| {
