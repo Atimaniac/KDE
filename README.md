@@ -9,7 +9,7 @@ version; the egui one stays until every part has been ported, then it is removed
 
 | Part | Toolkit | Start with |
 | --- | --- | --- |
-| Panel, launcher, task and panel menus, calendar, virtual desktops | Slint | `delfin.exe --shell-slint` |
+| Panel, launcher, task and panel menus, calendar, volume mixer, Alt+Tab switcher, Windows-key shortcuts, virtual desktops | Slint | `delfin.exe --shell-slint` |
 | File manager, Settings, Task Manager, Device Manager, Properties, Recycle Bin | egui (to be ported) | `delfin.exe`, `--settings`, `--taskmgr`, … |
 | The complete desktop shell described below | egui (until the Slint shell has it all) | `delfin.exe --shell` |
 
