@@ -738,6 +738,9 @@ impl Extras {
                     let card = self.card(&t);
                     self.toast.set_card(card);
                     self.toast.window().set_size(slint::LogicalSize::new(TOAST_W, 120.0));
+                    // Its rows are only made when it is drawn, and without them it is too low:
+                    // draw it once, out of sight.
+                    let _ = self.toast.window().take_snapshot();
                     let h = self.toast.get_wanted_height();
                     let mut pos = at.place(TOAST_W, h, None);
                     let gap = (12.0 * at.scale) as i32;

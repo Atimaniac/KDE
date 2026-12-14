@@ -183,20 +183,30 @@ fn explorer_running() -> bool {
         .unwrap_or(false)
 }
 
-/// Close a running Delfin shell (the panel window), if any.
+/// End a running Delfin shell, if any.
 fn close_running_shell() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
-    // The panel of versions before 0.9 is closed like any window.
-    let mut any = crate::theme::quit_shell();
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    if crate::theme::quit_shell() {
+        return true;
+    }
+    // Versions before 0.9 can't be asked (they ignore being closed).
     let title: Vec<u16> = "Delfin Panel".encode_utf16().chain(Some(0)).collect();
     unsafe {
         let h = FindWindowW(std::ptr::null(), title.as_ptr());
-        if !h.is_null() {
-            PostMessageW(h, WM_CLOSE, 0, 0);
-            any = true;
+        if h.is_null() {
+            return false;
         }
+        let p = OpenProcess(PROCESS_TERMINATE | 0x0010_0000 /* SYNCHRONIZE */, 0, crate::shell::win::pid_of(h as isize));
+        if p.is_null() {
+            return false;
+        }
+        TerminateProcess(p, 0);
+        WaitForSingleObject(p, 2000);
+        CloseHandle(p);
     }
-    any
+    true
 }
 
 /// Swap Explorer for the Delfin shell right now, without signing out.

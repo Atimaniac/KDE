@@ -4,39 +4,34 @@ A Dolphin-style file manager **and** a full desktop shell that replaces `explore
 bottom panel like KDE Plasma, application launcher, desktop with your wallpaper.
 Breeze Dark / Breeze Light look, written in Rust.
 
-**The interface is moving from egui to [Slint](https://slint.dev).** New work goes into the Slint
-version; the egui one stays until every part has been ported, then it is removed.
+Every window is made with [Slint](https://slint.dev), drawn by the processor: no graphics memory is
+taken. (The desktop itself, the wallpaper with its icons, is a plain Windows window.)
 
-| Part | Toolkit | Start with |
-| --- | --- | --- |
-| Panel, launcher, task and panel menus, calendar, volume mixer, Alt+Tab switcher, Windows-key shortcuts, virtual desktops | Slint | `delfin.exe --shell-slint` |
-| File manager, Settings, Task Manager, Device Manager, Properties, Recycle Bin | egui (to be ported) | `delfin.exe`, `--settings`, `--taskmgr`, … |
-| The complete desktop shell described below | egui (until the Slint shell has it all) | `delfin.exe --shell` |
-
-Next to Explorer the Slint panel runs in a test mode: Explorer keeps the notification area, the
-work area and its virtual desktops. Without Explorer the panel takes them over.
+Next to Explorer the panel runs in a test mode: Explorer keeps the notification area, the work area, its
+virtual desktops and the Windows key. Without Explorer the panel takes them over.
 
 ## Desktop shell (no Windows Explorer)
 
 `delfin.exe --shell` runs:
 
-- **Panel** at the bottom: launcher button, pinned file manager + terminal, task list with real
-  window icons (click = switch / minimize, middle click = close), separate network and volume
-  buttons showing the real Wi-Fi signal and volume (mouse wheel over the speaker changes the
-  volume), and a clock that opens a month calendar. Maximized windows don't cover it.
-- **Launcher**: a search box; the list stays empty until you type or pick a category on the left
-  (Office, Graphics, Internet, Multimedia, System Tools, Games, Recently Used, All Applications).
-  Start Menu apps and Store apps, with descriptions. Enter runs the selected app, or the typed text
-  as a command (like the Run dialog). On the right: This PC, Documents, Downloads, Settings, Task
-  Manager, Run, **Delfin** settings, and Lock / Shut Down / Restart / Log Out (click twice).
-- **Delfin settings** (launcher → *Delfin*): English or Polish, updates from the latest GitHub
+- **Panel** at the bottom of every monitor: launcher button, pinned apps, the windows on that monitor with
+  their icons (click = switch / minimize, middle click = close or a new window, right click = menu, a preview
+  under the pointer), what is playing (cover, time, previous / play / next; a click goes to the player, also to
+  the right browser tab), network and volume (the wheel changes it, a click opens the mixer), the keyboard
+  language, notifications, and a clock that opens a calendar. Maximized windows don't cover it.
+- **Launcher**: all apps with descriptions, by category (Office, Graphics, Internet, Multimedia, System Tools,
+  Games, Recently Used) and a search box; Enter runs the selected app, or the typed text as a command (like
+  the Run dialog). A right click pins an app. *Places*: home, Documents, Downloads, Pictures, Settings, Task
+  Manager. Below: Lock / Log Out / Restart / Shut Down (click twice).
+- **Virtual desktops** of its own (`Ctrl+Win+arrows`, `Ctrl+Win+1…4`; with Shift the window comes along).
+- **Delfin settings** (Settings › *Delfin*): English or Polish, updates from the latest GitHub
   release (checked against the SHA-256 in its notes, installed in place, then a restart), and the
   shell options *Minimize to tray* and *Back to Explorer*.
-- **Quick settings** (the network and volume button, `Win+A`), joined to the panel: shortcuts (Files, Terminal,
-  System Monitor), tiles for the network, Do not disturb and a screenshot of a selected region (clipboard and
-  PicturesScreenshots), brightness (DDC/CI monitors and laptop screens) and volume. Chevrons lead to the network
-  page (Wi-Fi on/off, connect with a password), the sound page (output device, media keys, volume of each app) and
-  Settings; the pencil chooses what is shown; the power button locks, signs out, restarts or shuts down.
+- **Quick settings** (the network button, `Win+A`): tiles for the network, Do not disturb, Files, Terminal, a
+  screenshot of a selected region (clipboard and Pictures\Screenshots) and the Task Manager, brightness (DDC/CI
+  monitors and laptop screens), volume, and the player with shuffle, repeat and seeking. The pencil chooses the
+  tiles; the buttons at the bottom lock, sign out, restart or shut down (click twice). Wi-Fi networks and their
+  passwords are in Settings › Network.
 - **Desktop**: your Windows wallpaper, Desktop folder icons (double-click to open). Right-click an icon for
   Open With…, Run as administrator, Cut / Copy, Paste Into Folder, Copy Location, archives, Create Shortcut,
   Rename (F2), Trash and Properties; right-click the wallpaper for a new folder or text document and Paste.
@@ -44,7 +39,7 @@ work area and its virtual desktops. Without Explorer the panel takes them over.
 - **System tray** (notification area) (takes over as soon as Explorer is closed, also while the shell runs) that works like Explorer's: programs such as Steam,
   Discord or OneDrive show their icons, can hide to the tray when minimized, and get left / right /
   double / middle clicks and their context menus. Tooltips, balloon notifications; the icons sit behind a **^**
-  (*Customise…* keeps chosen ones on the panel). Already-running programs re-add their icons when the shell starts.
+  (a right click on it chooses the ones that stay on the panel). Already-running programs re-add their icons when the shell starts.
 - **Minimize to tray** (optional, Delfin settings → *Minimize to tray*): any minimized window is hidden
   into the tray (blue underline); click it to bring it back.
 - **Startup apps** from the registry *Run* keys and Startup folders (disabled entries in Task
@@ -74,8 +69,7 @@ work area and its virtual desktops. Without Explorer the panel takes them over.
   Do not disturb, `Win+N`), window snapping (`Win+arrows`, dragging to an edge or corner with a preview),
   `Win+X` menu, `Win+I` Settings, `Win+A` quick settings, `Win+1…9` pinned apps, the keyboard language
   indicator and safely removing USB drives. Sound devices are switched in Settings and quick settings.
-- **Looks** (optional, Settings › Personalization › Colors): round window buttons on a title bar of their own with fading
-  windows, a dock-like taskbar with large icons, softly coloured folders.
+- **Looks** (optional, Settings › Personalization › Colors): a dock-like taskbar with large icons, softly coloured folders.
 - **Full-screen start menu** (optional, Settings › Personalization › Colors): tiles (pinned, recently used, system), a grid of
   all apps and the search, on frosted glass; fades in and out.
 - **Frosted glass** (Settings › Personalization › Colors): the blurred wallpaper shows through every Delfin window,
@@ -96,7 +90,7 @@ work area and its virtual desktops. Without Explorer the panel takes them over.
 taskkill /f /im explorer.exe
 target\release\delfin.exe --shell
 ```
-To get Explorer back: Delfin settings → *Back to Explorer*, or Ctrl+Alt+Del → Task Manager →
+To get Explorer back: Settings › Delfin → *Back to Explorer*, or Ctrl+Alt+Del → Task Manager →
 *Run new task* → `explorer.exe`.
 
 ### Install
@@ -115,16 +109,9 @@ Running the installer again over an existing installation updates it, even while
 Without the installer: Delfin menu (☰) → *System* → **Use Delfin as Windows shell…**, or
 `delfin.exe --install-shell`, then sign out and back in.
 
-**Go back:** Delfin settings → *Back to Explorer* (click twice), or `delfin.exe --uninstall-shell`.
+**Go back:** Settings › Delfin → *Back to Explorer* (click twice), or `delfin.exe --uninstall-shell`.
 Emergency (black screen): Ctrl+Alt+Del → Task Manager → *Run new task* → `explorer.exe`,
 then run `%LOCALAPPDATA%\Programs\Delfin\delfin.exe --uninstall-shell`.
-
-### Not there yet
-
-- Windows 10/11 *toast* notifications (WinRT apps) aren't shown; classic tray balloons are.
-- Volume/network are shortcuts to Settings, not flyouts.
-- Apps that call `explorer.exe /select,…` ("Show in folder") still open an Explorer window.
-- Primary monitor only.
 
 ## File manager
 
@@ -182,9 +169,11 @@ Tip: install the **Noto Sans** font (KDE's font). Delfin uses it if it finds it.
 
 ## Project layout
 
-- `src/app.rs`: window, panels, views, actions, shortcuts
-- `src/theme.rs`: Breeze colours and fonts
-- `src/icons.rs`: vector-painted Breeze-style icons
+- `ui/`: the windows (Slint); `ui/theme.slint` has the colours
+- `src/slint_shell/`: the panel, start menus, quick settings, notifications, Alt+Tab
+- `src/shell/`: what the shell does with Windows: the notification area, shortcuts, snapping, the desktop
+- `src/files/`, `src/settings/`, `src/taskmgr/`, `src/devmgr/`, `src/props/`: the programs
+- `src/glass.rs`, `src/frost.rs`: light or dark, frosted glass
 - `src/fsops.rs`: listing, sorting, copy/move/delete
 - `src/shellops.rs`: file clipboard, Open With, Run as administrator, shortcuts, wallpaper
 - `src/renamebox.rs`: the small rename window the desktop uses
