@@ -1,0 +1,479 @@
+// `delfin.exe --devmgr`: every device by type, with its status, driver and IDs.
+
+import { ListView, Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, CheckBox, TextField } from "widgets.slint";
+import { Info } from "props.slint";
+
+export struct DevRow {
+    is-class: bool,
+    name: string,
+    extra: string,          // a type: how many devices (and how many with a problem)
+    icon: image,
+    has-icon: bool,
+    open: bool,             // a type: its devices are listed
+    selected: bool,
+    badge: int,             // 0 none, 1 problem, 2 disabled
+    faded: bool,            // unplugged or disabled
+    can-toggle: bool,       // a device: it can be enabled or disabled
+}
+
+export struct DevText {
+    title: string,
+    search: string,
+    scan: string,
+    show-hidden: string,
+    collapse: string,
+    expand: string,
+    select-hint: string,
+    enable: string,
+    disable: string,
+    uninstall: string,
+    uninstall-sure: string,
+    properties: string,
+    updates: string,
+    copy-path: string,
+    working: string,
+}
+
+// Yellow "!" for a problem, a grey arrow down for a disabled device.
+component Badge inherits Rectangle {
+    in property <int> kind;
+    width: 12px;
+    height: 12px;
+    if root.kind == 1: Path {
+        viewbox-width: 12;
+        viewbox-height: 12;
+        fill: #f67400;
+        stroke: #0000008c;
+        stroke-width: 1px;
+        commands: "M6 0.5 L11.5 11 L0.5 11 Z";
+    }
+    if root.kind == 1: Path {
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: #000000;
+        stroke-width: 1.4px;
+        commands: "M6 4 L6 7.6 M6 9.2 L6 9.6";
+    }
+    if root.kind == 2: Rectangle {
+        border-radius: 6px;
+        background: #5a5a5a;
+        border-width: 1px;
+        border-color: #dcdcdc;
+        Path {
+            viewbox-width: 12;
+            viewbox-height: 12;
+            stroke: #ffffff;
+            stroke-width: 1.4px;
+            fill: transparent;
+            commands: "M6 3 L6 8.6 M3.8 6.6 L6 8.8 L8.2 6.6";
+        }
+    }
+}
+
+export component DeviceManager inherits Window {
+    in property <DevText> texts;
+    in property <[DevRow]> rows;
+    in property <bool> loading;
+    in property <bool> busy;
+    in property <string> counts;        // status bar, left
+    in property <string> message;       // status bar, right
+    in property <bool> message-is-error;
+    in-out property <string> query;
+    in-out property <bool> show-hidden;
+
+    // The selected device.
+    in property <bool> has-selection;
+    in property <image> sel-icon;
+    in property <string> sel-name;
+    in property <string> sel-class;
+    in property <string> sel-status;
+    in property <int> sel-status-kind;  // 0 neutral, 1 problem, 2 working
+    in property <int> sel-badge;
+    in property <bool> sel-disabled;
+    in property <bool> sel-can-toggle;
+    in property <bool> uninstall-armed;
+    in property <[Info]> sel-fields;
+
+    callback query-edited(string);
+    callback hidden-toggled(bool);
+    callback scan();
+    callback collapse-all();
+    callback expand-all();
+    callback row-clicked(int);
+    callback row-opened(int);           // double click
+    callback row-action(int, int);      // row; 0 enable / disable, 1 uninstall, 2 scan, 3 properties, 4 copy the path
+    callback move(int);                 // Up / Down through the devices shown
+    callback toggle();
+    callback uninstall();
+    callback properties();
+    callback updates();
+    callback copy-field(int);
+
+    property <color> status-color: root.sel-status-kind == 1 ? #f67400 : root.sel-status-kind == 2 ? #27ae60 : Theme.dim;
+
+    title: root.texts.title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 1040px;
+    preferred-height: 680px;
+    min-width: 720px;
+    min-height: 440px;
+    forward-focus: keys;
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") {
+                search.focus-field();
+                return accept;
+            }
+            if e.text == Key.F5 {
+                root.scan();
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.move(-1);
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                root.move(1);
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // Title, search, and what acts on the whole list.
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 6px;
+                        background: Theme.accent;
+                        Path {
+                            width: 16px;
+                            height: 16px;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            stroke: Theme.bright;
+                            stroke-width: 1.6px;
+                            fill: transparent;
+                            commands: "M7 7 H17 V17 H7 Z M10 3 V7 M14 3 V7 M10 17 V21 M14 17 V21 M3 10 H7 M3 14 H7 M17 10 H21 M17 14 H21";
+                        }
+                    }
+                    Text {
+                        text: root.texts.title;
+                        color: Theme.text;
+                        font-size: 13pt;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { width: 14px; }
+                    search := TextField {
+                        max-width: 460px;
+                        horizontal-stretch: 1;
+                        placeholder: root.texts.search;
+                        text <=> root.query;
+                        edited(t) => { root.query-edited(t); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Button {
+                        text: root.texts.scan;
+                        enabled: !root.busy;
+                        clicked => { root.scan(); }
+                    }
+                    CheckBox {
+                        height: 30px;
+                        width: 220px;
+                        text: root.texts.show-hidden;
+                        checked <=> root.show-hidden;
+                        toggled(on) => { root.hidden-toggled(on); }
+                    }
+                    Button {
+                        text: root.texts.collapse;
+                        clicked => { root.collapse-all(); }
+                    }
+                    Button {
+                        text: root.texts.expand;
+                        clicked => { root.expand-all(); }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // The tree: types, and under an open type its devices.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.field;
+                    if root.loading: Text {
+                        text: root.texts.working;
+                        color: Theme.dim;
+                        font-size: 12pt;
+                    }
+                    ListView {
+                        x: 6px;
+                        y: 8px;
+                        width: parent.width - 12px;
+                        height: parent.height - 16px;
+                        for r[i] in root.rows: Rectangle {
+                            height: 26px;
+                            border-radius: 3px;
+                            background: r.selected ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
+                            ta := TouchArea {
+                                double-clicked => { root.row-opened(i); }
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                        root.row-clicked(i);
+                                    }
+                                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !r.is-class {
+                                        root.row-clicked(i);
+                                        menu.show({ x: self.mouse-x, y: self.mouse-y });
+                                    }
+                                }
+                            }
+                            menu := ContextMenuArea {
+                                enabled: false;     // opened by the touch area above, after selecting
+                                Menu {
+                                    MenuItem {
+                                        title: r.badge == 2 ? root.texts.enable : root.texts.disable;
+                                        enabled: r.can-toggle;
+                                        activated => { root.row-action(i, 0); }
+                                    }
+                                    MenuItem {
+                                        title: root.texts.uninstall;
+                                        activated => { root.row-action(i, 1); }
+                                    }
+                                    MenuItem {
+                                        title: root.texts.scan;
+                                        activated => { root.row-action(i, 2); }
+                                    }
+                                    MenuItem {
+                                        title: root.texts.properties;
+                                        activated => { root.row-action(i, 3); }
+                                    }
+                                    MenuItem {
+                                        title: root.texts.copy-path;
+                                        activated => { root.row-action(i, 4); }
+                                    }
+                                }
+                            }
+                            // The arrow of a type.
+                            if r.is-class: Path {
+                                x: 7px;
+                                width: 10px;
+                                height: 10px;
+                                viewbox-width: 10;
+                                viewbox-height: 10;
+                                fill: Theme.dim;
+                                commands: r.open ? "M1 3 L9 3 L5 8 Z" : "M3 1 L8 5 L3 9 Z";
+                            }
+                            Rectangle {
+                                x: r.is-class ? 25px : 49px;
+                                width: 18px;
+                                height: 18px;
+                                if r.has-icon: Image {
+                                    width: 18px;
+                                    height: 18px;
+                                    source: r.icon;
+                                    image-rendering: smooth;
+                                    opacity: r.faded && !r.is-class ? 0.45 : 1.0;
+                                }
+                                if r.badge != 0: Badge {
+                                    x: 9px;
+                                    y: 9px;
+                                    kind: r.badge;
+                                }
+                            }
+                            HorizontalLayout {
+                                x: r.is-class ? 51px : 75px;
+                                width: parent.width - self.x - 6px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text {
+                                    text: r.name;
+                                    color: r.selected ? Theme.bright : r.faded ? Theme.dim : Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if r.is-class: Text {
+                                    text: r.extra;
+                                    color: r.badge == 1 ? #f67400 : Theme.dim;
+                                    font-size: 8.5pt;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // The selected device.
+                Rectangle {
+                    width: 380px;
+                    if !root.has-selection: Text {
+                        y: 56px;
+                        height: 20px;
+                        text: root.texts.select-hint;
+                        color: Theme.dim;
+                        horizontal-alignment: center;
+                    }
+                    if root.has-selection: VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 48px;
+                                height: 48px;
+                                Image {
+                                    width: 48px;
+                                    height: 48px;
+                                    source: root.sel-icon;
+                                    image-rendering: smooth;
+                                }
+                                if root.sel-badge != 0: Badge {
+                                    x: 32px;
+                                    y: 32px;
+                                    width: 14px;
+                                    height: 14px;
+                                    kind: root.sel-badge;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: root.sel-name;
+                                    color: Theme.text;
+                                    font-size: 12.5pt;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: root.sel-class;
+                                    color: Theme.dim;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                        // Status, coloured like the badge.
+                        Rectangle {
+                            border-radius: 5px;
+                            border-width: 1px;
+                            border-color: root.status-color;
+                            height: status.preferred-height + 16px;
+                            status := Text {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                text: root.sel-status;
+                                color: root.sel-status-kind == 0 ? Theme.text : root.status-color;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                        }
+                        // Actions (two rows: they don't fit in one).
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            if root.sel-can-toggle: Button {
+                                text: root.sel-disabled ? root.texts.enable : root.texts.disable;
+                                enabled: !root.busy;
+                                clicked => { root.toggle(); }
+                            }
+                            Button {
+                                text: root.uninstall-armed ? root.texts.uninstall-sure : root.texts.uninstall;
+                                danger: root.uninstall-armed;
+                                enabled: !root.busy;
+                                clicked => { root.uninstall(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Button {
+                                text: root.texts.properties;
+                                clicked => { root.properties(); }
+                            }
+                            Button {
+                                text: root.texts.updates;
+                                clicked => { root.updates(); }
+                            }
+                        }
+                        // Everything known about it: click a value to copy it.
+                        Flickable {
+                            vertical-stretch: 1;
+                            viewport-width: self.width;
+                            viewport-height: fields.preferred-height;
+                            fields := VerticalLayout {
+                                width: parent.viewport-width;
+                                spacing: 2px;
+                                alignment: start;
+                                for f[i] in root.sel-fields: VerticalLayout {
+                                    padding-bottom: 6px;
+                                    Text {
+                                        text: f.label;
+                                        color: Theme.dim;
+                                        font-size: 8.5pt;
+                                    }
+                                    Rectangle {
+                                        border-radius: 3px;
+                                        background: copy.has-hover ? Theme.hover : transparent;
+                                        height: value.preferred-height + 4px;
+                                        copy := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.copy-field(i); }
+                                        }
+                                        value := Text {
+                                            x: 0px;
+                                            width: parent.width;
+                                            text: f.value;
+                                            color: Theme.text;
+                                            font-size: 9.5pt;
+                                            wrap: char-wrap;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Status.
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                height: 28px;
+                spacing: 10px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.counts;
+                    color: Theme.dim;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.busy ? root.texts.working : root.message;
+                    color: !root.busy && root.message-is-error ? Theme.danger : Theme.dim;
+                    font-size: 9pt;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

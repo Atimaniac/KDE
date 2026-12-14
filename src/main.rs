@@ -123,7 +123,10 @@ fn main() -> Result<(), eframe::Error> {
             return Ok(());
         }
         if has("--devmgr") {
-            return devmgr::run();
+            if let Err(e) = devmgr::run() {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
         if let Some(i) = args.iter().position(|a| a == "--devmgr-do") {
             std::process::exit(devmgr::run_action(&args[i + 1..]));
