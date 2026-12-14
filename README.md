@@ -1,8 +1,30 @@
-# Delfin — a KDE-style desktop for Windows (Rust)
+<p align="center">
+  <img src="assets/delfin.png" width="120" alt="Delfin logo">
+</p>
 
-A Dolphin-style file manager **and** a full desktop shell that replaces `explorer.exe`:
-bottom panel like KDE Plasma, application launcher, desktop with your wallpaper.
-Breeze Dark / Breeze Light look, written in Rust.
+<h1 align="center">Delfin</h1>
+
+<p align="center">A KDE-style desktop for Windows: panel, start menu, file manager, settings and task manager, written in Rust.</p>
+
+<p align="center">
+  <a href="https://github.com/Atimaniac/KDE/releases/latest"><img src="https://img.shields.io/github/v/release/Atimaniac/KDE?label=version&color=3daee9" alt="Latest version"></a>
+  <a href="https://github.com/Atimaniac/KDE/releases"><img src="https://img.shields.io/github/downloads/Atimaniac/KDE/total?label=downloads&color=3daee9" alt="Downloads of all versions"></a>
+  <a href="https://github.com/Atimaniac/KDE/stargazers"><img src="https://img.shields.io/github/stars/Atimaniac/KDE?style=flat&color=3daee9" alt="Stars"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-3daee9" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/made%20with-Rust%20%2B%20Slint-3daee9" alt="Made with Rust and Slint">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Atimaniac/KDE/releases/latest/download/delfin-setup.exe"><b>Download for Windows</b></a>
+  · <a href="https://github.com/Atimaniac/KDE/releases">All versions</a>
+  · <a href="#install">How to install</a>
+</p>
+
+![Delfin: the file manager, quick settings and the panel](assets/screenshot.png)
+
+Delfin is a Dolphin-style file manager **and** a full desktop shell that replaces `explorer.exe`: a panel like
+KDE Plasma's, an application launcher, and the desktop with your wallpaper, in light or dark, with frosted glass
+if you like. It is in English and Polish. Use the whole desktop, or only the file manager.
 
 Every window is made with [Slint](https://slint.dev), drawn by the processor: no graphics memory is
 taken. (The desktop itself, the wallpaper with its icons, is a plain Windows window.)
