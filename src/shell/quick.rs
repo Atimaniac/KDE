@@ -245,7 +245,7 @@ pub struct Net {
 
 impl Net {
     /// Profile <authentication>/<encryption> for networks we can join with a password.
-    fn security(&self) -> Option<(&'static str, &'static str)> {
+    pub fn security(&self) -> Option<(&'static str, &'static str)> {
         if !self.secured {
             return Some(("open", "none"));
         }

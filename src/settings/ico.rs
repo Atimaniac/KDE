@@ -1,0 +1,37 @@
+//! The icons of the settings, as path commands in a 24 x 24 box.
+
+pub const MONITOR: &str = "M3 5 H21 V17 H3 Z M12 17 V20.5 M7.5 20.5 H16.5";
+pub const SPEAKER: &str = "M3 9.5 H6.5 L11 5.5 V18.5 L6.5 14.5 H3 Z M14.5 9 A4.2 4.2 0 0 1 14.5 15 M17 6.2 A8.2 8.2 0 0 1 17 17.8";
+pub const POWER: &str = "M12 3 V11 M7.2 6.2 A8 8 0 1 0 16.8 6.2";
+pub const BATTERY: &str = "M3 7 H19 V17 H3 Z M21.5 10 V14 M6 10 V14 M9 10 V14 M12 10 V14";
+pub const DRIVE: &str = "M3 7 H21 V17 H3 Z M6 12 H13 M17 12 H17.5";
+pub const INFO: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 11 V17 M12 7 V7.8";
+pub const BLUETOOTH: &str = "M7 7.5 L17 16.5 L12 21 V3 L17 7.5 L7 16.5";
+pub const MOUSE: &str = "M12 3 A6 6 0 0 0 6 9 V15 A6 6 0 0 0 18 15 V9 A6 6 0 0 0 12 3 M12 3 V9";
+pub const KEYBOARD: &str = "M2 6 H22 V18 H2 Z M6 10 H6.6 M10 10 H10.6 M14 10 H14.6 M18 10 H18.6 M7 14.5 H17";
+pub const GLOBE: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 3 A4.5 9 0 0 0 12 21 A4.5 9 0 0 0 12 3 M3 12 H21";
+pub const WIFI: &str = "M2.5 9.5 A13.5 13.5 0 0 1 21.5 9.5 M5.5 12.8 A9.2 9.2 0 0 1 18.5 12.8 M8.5 16 A5 5 0 0 1 15.5 16 M12 19 V19.6";
+pub const ETHERNET: &str = "M3.5 5 H20.5 V15.5 H3.5 Z M8.5 19.5 H15.5 M12 15.5 V19.5";
+pub const BRUSH: &str = "M20 3 L11 13.5 M11.5 17 A4 4 0 1 1 8 13 A4 4 0 0 1 11.5 17";
+pub const IMAGE: &str = "M3 5 H21 V19 H3 Z M3 17 L9 11 L14 16 L17 13 L21 17 M16 8 V8.6";
+pub const APPS: &str = "M4 4 H11 V11 H4 Z M13 4 H20 V11 H13 Z M4 13 H11 V20 H4 Z M13 13 H20 V20 H13 Z";
+pub const LIST: &str = "M4 6 H4.6 M8 6 H21 M4 12 H4.6 M8 12 H21 M4 18 H4.6 M8 18 H21";
+pub const START: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M9.5 7.5 L17 12 L9.5 16.5 Z";
+pub const PERSON: &str = "M12 4 A4 4 0 1 0 12 12 A4 4 0 1 0 12 4 M4 21 A8.5 8.5 0 0 1 20 21";
+pub const CLOCK: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 6.5 V12 L16 14.5";
+pub const LANGUAGE: &str = "M2.5 18 L7.5 6 L12.5 18 M4.3 14 H10.7 M21 18 V11 M21 14.5 A3 3 0 1 0 21 14.6";
+pub const UPDATE: &str = "M15.8 4.9 A8 8 0 1 0 20 12 M15.8 4.9 L11.5 4 M15.8 4.9 L15 9.3";
+pub const DELFIN: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M6 14 L9 10.5 L12 14 L15 10.5 L18 14";
+pub const TRASH: &str = "M4 6 H20 M9 6 V3 H15 V6 M6 6 L7 21 H17 L18 6";
+pub const FOLDER: &str = "M3 19 V5 H9 L11 8 H21 V19 Z";
+pub const SHIELD: &str = "M12 3 L20 6 L19 14 L12 21 L5 14 L4 6 Z";
+pub const CHIP: &str = "M7 7 H17 V17 H7 Z M10 3 V7 M14 3 V7 M10 17 V21 M14 17 V21 M3 10 H7 M3 14 H7 M17 10 H21 M17 14 H21";
+pub const MIC: &str = "M12 3 A3.5 3.5 0 0 0 8.5 6.5 V11.5 A3.5 3.5 0 0 0 15.5 11.5 V6.5 A3.5 3.5 0 0 0 12 3 M5.5 11 A6.5 6.5 0 0 0 18.5 11 M12 17.5 V21";
+pub const SLIDERS: &str = "M3 7 H21 M15 5 V9 M3 12 H21 M9 10 V14 M3 17 H21 M13 15 V19";
+pub const PRINTER: &str = "M3 9 H21 V17 H3 Z M7 9 V3 H17 V9 M7 14 H17 V21 H7 Z";
+pub const CAMERA: &str = "M3 7 H21 V19 H3 Z M12 9.5 A3.5 3.5 0 1 0 12 16.5 A3.5 3.5 0 1 0 12 9.5 M8 7 L9.5 4 H14.5 L16 7";
+pub const CONTRAST: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 3 V21 M15 5 V19 M18 7.5 V16.5";
+pub const PLUS: &str = "M5 12 H19 M12 5 V19";
+pub const RESTART: &str = "M15.8 4.9 A8 8 0 1 0 20 12 M15.8 4.9 L11.5 4 M15.8 4.9 L15 9.3";
+pub const GLASS: &str = "M3 5 H21 V19 H3 Z M3 13 L8 5 M6 19 L15 5 M13 19 L21 7";
+pub const LOCK: &str = "M6 11 H18 V20 H6 Z M8.5 11 V8 A3.5 3.5 0 0 1 15.5 8 V11";

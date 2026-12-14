@@ -1,0 +1,788 @@
+// `delfin.exe --settings [page]`.
+//
+// Every page is a list of rows filled in by the Rust side (src/settings): a
+// heading, a card with a switch, a list of facts, pictures… What is done to a
+// row comes back through one callback, `event`.
+
+import { ListView } from "std-widgets.slint";
+import { Backdrop, Theme } from "theme.slint";
+import { Button, TextField, TitleBar } from "widgets.slint";
+import { Info } from "props.slint";
+
+export struct SetPicture {
+    image: image,
+    current: bool,
+}
+
+export struct SetRow {
+    kind: int,              // 0 heading, 1 card, 2 facts, 3 big heading with a picture, 4 text, 5 pictures, 6 text field
+    icon: string,           // path commands in a 24 x 24 box
+    tint: color,            // of the icon of a big heading
+    image: image,           // instead of the icon
+    has-image: bool,
+    title: string,
+    sub: string,
+    bad: bool,              // `sub` is an error
+    control: int,           // 0 none, 1 opens a page, 2 opens something outside, 3 switch, 4 list, 5 slider, 6 button(s), 7 bar, 8 just `value-text`
+    enabled: bool,
+    on: bool,               // switch; or the speaker of a slider is muted
+    speaker: bool,          // a slider with a mute button
+    options: [string],
+    value: int,             // list: which; slider: where; bar: percent
+    low: int,
+    high: int,
+    value-text: string,
+    button: string,
+    primary: bool,
+    button2: string,
+    lines: [Info],
+    pictures: [SetPicture],
+    password: bool,
+}
+
+export struct SideRow {
+    label: string,
+    trail: string,          // a search result: where it is
+    icon: string,
+    tint: color,
+    on: bool,
+}
+
+export struct SetText {
+    search: string,
+    on: string,
+    off: string,
+    copy: string,
+    back: string,
+}
+
+component Glyph inherits Path {
+    in property <color> ink: Theme.text;
+    width: 20px;
+    height: 20px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.ink;
+    stroke-width: 1.6px;
+    fill: transparent;
+}
+
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 40px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.on ? Theme.accent : Theme.dim.with-alpha(0.45);
+    opacity: root.enabled ? 1 : 0.5;
+    animate background { duration: 120ms; }
+    accessible-role: switch;
+    accessible-checked: root.on;
+    Rectangle {
+        x: root.on ? 23px : 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: #ffffff;
+        animate x { duration: 120ms; easing: ease-out; }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+// A slider that shows `value`, or where the mouse holds it.
+export component Slide inherits Rectangle {
+    in property <int> value;
+    in property <int> low: 0;
+    in property <int> high: 100;
+    callback moved(int);
+    callback released(int);
+    out property <int> shown: ta.pressed ? root.held : root.value;
+    property <int> held;
+    property <float> part: root.high > root.low ? (root.shown - root.low) / (root.high - root.low) : 0;
+    height: 24px;
+    function take(x: length) {
+        root.held = round(root.low + Math.clamp((x - 8px) / (root.width - 16px), 0, 1) * (root.high - root.low));
+        root.moved(root.held);
+    }
+    Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.dim.with-alpha(0.4);
+    }
+    Rectangle {
+        x: 8px;
+        width: (parent.width - 16px) * Math.clamp(root.part, 0, 1);
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    Rectangle {
+        x: (parent.width - 16px) * Math.clamp(root.part, 0, 1) + 8px - self.width / 2;
+        width: ta.has-hover || ta.pressed ? 16px : 14px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.accent;
+        border-width: 3px;
+        border-color: #ffffff;
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.take(self.mouse-x);
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.released(root.held);
+            }
+        }
+        moved => { root.take(self.mouse-x); }
+    }
+}
+
+// The choice in use, and a list that drops down from it.
+component Pick inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    in property <bool> enabled: true;
+    callback picked(int);
+    width: 260px;
+    height: 30px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: ta.has-hover && root.enabled ? Theme.accent : Theme.line;
+    background: Theme.faint;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: combobox;
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { drop.show(); }
+    }
+    Text {
+        x: 10px;
+        width: parent.width - 36px;
+        text: root.current >= 0 && root.current < root.options.length ? root.options[root.current] : "";
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Path {
+        x: parent.width - 22px;
+        width: 10px;
+        height: 6px;
+        viewbox-width: 10;
+        viewbox-height: 6;
+        stroke: Theme.dim;
+        stroke-width: 1.5px;
+        fill: transparent;
+        commands: "M1 1 L5 5 L9 1";
+    }
+    drop := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: root.width;
+        height: Math.min(340px, root.options.length * 28px + 8px);
+        Rectangle {
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.window;
+            ListView {
+                // With the one in use in sight.
+                init => { self.content-y = -Math.clamp(root.current * 28px - 150px, 0px, Math.max(0px, root.options.length * 28px - 332px)); }
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+                for o[i] in root.options: Rectangle {
+                    height: 28px;
+                    border-radius: 3px;
+                    background: i == root.current ? Theme.selected : row.has-hover ? Theme.hover : transparent;
+                    row := TouchArea { clicked => { root.picked(i); } }
+                    Text {
+                        x: 8px;
+                        width: parent.width - 20px;
+                        text: o;
+                        color: i == root.current ? Theme.on-selected : Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Speaker inherits Rectangle {
+    in property <bool> muted;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Glyph {
+        commands: root.muted ? "M3 9.5 H6.5 L11 5.5 V18.5 L6.5 14.5 H3 Z M15 9 L21 15 M21 9 L15 15"
+            : "M3 9.5 H6.5 L11 5.5 V18.5 L6.5 14.5 H3 Z M14.5 9 A4.2 4.2 0 0 1 14.5 15 M17 6.2 A8.2 8.2 0 0 1 17 17.8";
+    }
+}
+
+// Card, facts, heading: one row of a page.
+component RowView inherits Rectangle {
+    in property <SetRow> r;
+    in property <SetText> texts;
+    // What: 0 click, 1 switch, 2 list, 3 slider moves, 4 slider let go, 5 button, 6 second button, 7 mute, 8 text, 9 Enter, 10 a picture, 11 copy.
+    callback event(int, int, string);
+
+    property <int> columns: Math.max(1, floor((root.width - 36px + 8px) / 136px));
+    property <bool> clickable: root.r.kind == 1 && (root.r.control == 1 || root.r.control == 2 || root.r.control == 7);
+
+    height: root.r.kind == 0 ? 42px
+        : root.r.kind == 1 ? (root.r.sub == "" ? 56px : 68px) + 3px
+        : root.r.kind == 2 ? facts.preferred-height + 3px
+        : root.r.kind == 3 ? 112px
+        : root.r.kind == 4 ? words.preferred-height + 14px
+        : root.r.kind == 5 ? ceil(root.r.pictures.length / root.columns) * 80px + 56px
+        : 59px;
+
+    // ---- heading
+    if root.r.kind == 0: Text {
+        x: 2px;
+        y: 17px;
+        text: root.r.title;
+        color: Theme.text;
+        font-weight: 600;
+    }
+
+    // ---- text
+    words := Text {
+        visible: root.r.kind == 4;
+        x: 2px;
+        y: 6px;
+        width: parent.width - 4px;
+        text: root.r.kind == 4 ? root.r.title : "";
+        color: root.r.bad ? Theme.danger : Theme.dim;
+        wrap: word-wrap;
+    }
+
+    // ---- big heading: a picture, a name, what it is
+    if root.r.kind == 3: Rectangle {
+        if root.r.has-image: Image {
+            x: 2px;
+            width: Math.min(150px, 96px * (self.source.width / Math.max(1, self.source.height)));
+            height: 96px;
+            source: root.r.image;
+            image-fit: cover;
+            image-rendering: smooth;
+        }
+        if !root.r.has-image && root.r.icon != "": Glyph {
+            x: 14px;
+            width: 52px;
+            height: 52px;
+            stroke-width: 3px;
+            ink: root.r.tint;
+            commands: root.r.icon;
+        }
+        VerticalLayout {
+            x: root.r.has-image ? 172px : root.r.icon != "" ? 86px : 2px;
+            width: parent.width - self.x - (root.r.button != "" ? 200px : 0px);
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.r.title;
+                color: Theme.text;
+                font-size: 16pt;
+                font-weight: 600;
+                overflow: elide;
+            }
+            if root.r.sub != "": Text {
+                text: root.r.sub;
+                color: root.r.bad ? Theme.danger : Theme.dim;
+                wrap: word-wrap;
+            }
+        }
+        if root.r.button != "": Button {
+            x: parent.width - self.width - 2px;
+            text: root.r.button;
+            primary: root.r.primary;
+            enabled: root.r.enabled;
+            clicked => { root.event(5, 0, ""); }
+        }
+    }
+
+    // ---- card
+    if root.r.kind == 1 || root.r.kind == 6: Rectangle {
+        y: 0;
+        height: parent.height - 3px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: root.clickable && card.has-hover ? Theme.hover : transparent;
+        Rectangle {
+            border-radius: 6px;
+            background: Theme.tile;
+            opacity: 0.6;
+        }
+        card := TouchArea {
+            enabled: root.clickable;
+            mouse-cursor: root.clickable ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { root.event(0, 0, ""); }
+        }
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 16px;
+            spacing: 16px;
+            if root.r.has-image || root.r.icon != "": Rectangle {
+                width: 24px;
+                if root.r.has-image: Image {
+                    width: 24px;
+                    height: 24px;
+                    source: root.r.image;
+                    image-fit: contain;
+                    image-rendering: smooth;
+                }
+                if !root.r.has-image: Glyph { commands: root.r.icon; }
+            }
+            if root.r.kind == 1: VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 80px;
+                preferred-width: 100px;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.r.title;
+                    color: Theme.text;
+                    font-size: 10.5pt;
+                    overflow: elide;
+                }
+                if root.r.sub != "": Text {
+                    text: root.r.sub;
+                    color: root.r.bad ? Theme.danger : Theme.dim;
+                    font-size: 9pt;
+                    overflow: elide;
+                }
+            }
+            if root.r.value-text != "" && root.r.control != 5: Text {
+                text: root.r.value-text;
+                color: Theme.dim;
+                vertical-alignment: center;
+            }
+            if root.r.control == 1 || root.r.control == 2: Rectangle {
+                width: 18px;
+                Glyph {
+                    width: 16px;
+                    height: 16px;
+                    ink: Theme.dim;
+                    commands: root.r.control == 1 ? "M8 4 L16 12 L8 20" : "M13 4 H20 V11 M20 4 L11 13 M10 6 H4 V20 H18 V14";
+                }
+            }
+            if root.r.control == 3: Text {
+                text: root.r.on ? root.texts.on : root.texts.off;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            if root.r.control == 3: Rectangle {
+                width: 40px;
+                Switch {
+                    on: root.r.on;
+                    enabled: root.r.enabled;
+                    toggled(v) => { root.event(1, v ? 1 : 0, ""); }
+                }
+            }
+            if root.r.control == 4: Rectangle {
+                width: Math.min(380px, Math.max(200px, root.width * 0.34));
+                Pick {
+                    width: parent.width;
+                    options: root.r.options;
+                    current: root.r.value;
+                    enabled: root.r.enabled;
+                    picked(i) => { root.event(2, i, ""); }
+                }
+            }
+            if root.r.control == 5 && root.r.speaker: Rectangle {
+                width: 32px;
+                Speaker {
+                    muted: root.r.on;
+                    clicked => { root.event(7, 0, ""); }
+                }
+            }
+            if root.r.control == 5: Rectangle {
+                width: 250px;
+                slide := Slide {
+                    value: root.r.value;
+                    low: root.r.low;
+                    high: root.r.high;
+                    moved(v) => { root.event(3, v, ""); }
+                    released(v) => { root.event(4, v, ""); }
+                }
+                Text {
+                    x: parent.width + 6px;
+                    width: 44px;
+                    text: slide.shown + root.r.value-text;
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+            if root.r.control == 5: Rectangle { width: 36px; }
+            if root.r.control == 7: Rectangle {
+                width: 180px;
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.dim.with-alpha(0.35);
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * Math.clamp(root.r.value / 100, 0, 1);
+                        border-radius: 3px;
+                        background: root.r.value > 90 ? Theme.danger : Theme.accent;
+                    }
+                }
+            }
+            if root.r.kind == 6: VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                field := TextField {
+                    placeholder: root.r.title;
+                    secret: root.r.password;
+                    init => { self.text = root.r.value-text; }
+                    edited(t) => { root.event(8, 0, t); }
+                    accepted(t) => { root.event(9, 0, t); }
+                }
+            }
+            if root.r.button2 != "": VerticalLayout {
+                alignment: center;
+                Button {
+                    text: root.r.button2;
+                    clicked => { root.event(6, 0, ""); }
+                }
+            }
+            if root.r.button != "": VerticalLayout {
+                alignment: center;
+                Button {
+                    text: root.r.button;
+                    primary: root.r.primary;
+                    enabled: root.r.enabled;
+                    clicked => { root.event(5, 0, ""); }
+                }
+            }
+        }
+    }
+
+    // ---- facts
+    facts := VerticalLayout {
+        visible: root.r.kind == 2;
+        y: 0;
+        width: parent.width;
+        padding: 14px;
+        padding-left: 18px;
+        spacing: 6px;
+        for l in root.r.lines: HorizontalLayout {
+            spacing: 12px;
+            padding-right: root.r.on ? 110px : 0px;
+            Text {
+                width: 190px;
+                text: l.label;
+                color: Theme.dim;
+                overflow: elide;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: l.value;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if root.r.kind == 2: Rectangle {
+        y: 0;
+        height: parent.height - 3px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.line;
+        if root.r.on: Button {
+            x: parent.width - self.width - 14px;
+            y: 12px;
+            text: root.texts.copy;
+            clicked => { root.event(11, 0, ""); }
+        }
+    }
+
+    // ---- pictures
+    if root.r.kind == 5: Rectangle {
+        y: 0;
+        height: parent.height - 3px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.line;
+        Text {
+            x: 18px;
+            y: 12px;
+            text: root.r.title;
+            color: Theme.text;
+        }
+        for p[i] in root.r.pictures: Rectangle {
+            x: 18px + mod(i, root.columns) * 136px;
+            y: 40px + floor(i / root.columns) * 80px;
+            width: 128px;
+            height: 72px;
+            border-radius: 4px;
+            clip: true;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: p.image;
+                image-fit: cover;
+                image-rendering: smooth;
+            }
+            Rectangle {
+                border-width: p.current || pic.has-hover ? 2px : 0px;
+                border-color: Theme.accent;
+            }
+            pic := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.event(10, i, ""); }
+            }
+        }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    in property <SetText> texts;
+    in property <string> window-title;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> initial;
+    in property <string> user;
+    in property <string> account;
+    in property <[SideRow]> side;
+    in-out property <string> query;
+    in property <string> no-results;        // "" = there are some
+    in property <bool> can-back;
+    in property <string> parent-title;      // "" = a page of the first level
+    in property <string> page-title;
+    in property <[SetRow]> rows;
+    in property <string> toast;
+    in property <bool> toast-bad;
+
+    callback side-clicked(int);
+    callback query-edited(string);
+    callback query-entered();
+    callback account-clicked();
+    callback back();
+    callback to-parent();
+    callback event(int, int, int, string);
+
+    public function to-top() {
+        list.content-y = 0px;
+    }
+
+    title: root.window-title;
+    icon: @image-url("../assets/delfin.png");
+    background: Theme.window;
+    default-font-size: 10pt;
+    preferred-width: 1120px;
+    preferred-height: 760px;
+    min-width: 780px;
+    min-height: 520px;
+    forward-focus: keys;
+
+    Backdrop { }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") {
+                search.focus-field();
+                return accept;
+            }
+            if e.modifiers.alt && e.text == Key.LeftArrow {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            TitleBar { title: root.window-title; }
+            HorizontalLayout {
+                // ---- side bar
+                VerticalLayout {
+                    width: 290px;
+                    padding: 12px;
+                    padding-top: 2px;
+                    spacing: 10px;
+                    Rectangle {
+                        height: 72px;
+                        border-radius: 6px;
+                        background: who.has-hover ? Theme.hover : transparent;
+                        who := TouchArea { clicked => { root.account-clicked(); } }
+                        Rectangle {
+                            x: 8px;
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 28px;
+                            background: root.has-avatar ? transparent : Theme.accent;
+                            if root.has-avatar: Image {
+                                width: 56px;
+                                height: 56px;
+                                source: root.avatar;
+                                image-rendering: smooth;
+                            }
+                            if !root.has-avatar: Text {
+                                text: root.initial;
+                                color: #ffffff;
+                                font-size: 18pt;
+                            }
+                        }
+                        VerticalLayout {
+                            x: 76px;
+                            width: parent.width - 84px;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: root.user;
+                                color: Theme.text;
+                                font-size: 11pt;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.account;
+                                color: Theme.dim;
+                                font-size: 9pt;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    search := TextField {
+                        placeholder: root.texts.search;
+                        text <=> root.query;
+                        edited(t) => { root.query-edited(t); }
+                        accepted => { root.query-entered(); }
+                    }
+                    if root.no-results != "": Text {
+                        text: root.no-results;
+                        color: Theme.dim;
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for p[i] in root.side: Rectangle {
+                            height: p.trail != "" ? 46px : 40px;
+                            Rectangle {
+                                y: 0;
+                                height: parent.height - 2px;
+                                border-radius: 6px;
+                                background: p.on ? Theme.selected.with-alpha(0.35) : item.has-hover ? Theme.hover : transparent;
+                            }
+                            if p.on: Rectangle {
+                                x: 0;
+                                y: (parent.height - 2px - self.height) / 2;
+                                width: 3px;
+                                height: 16px;
+                                border-radius: 1.5px;
+                                background: Theme.accent;
+                            }
+                            item := TouchArea { clicked => { root.side-clicked(i); } }
+                            Glyph {
+                                x: 13px;
+                                ink: p.tint;
+                                commands: p.icon;
+                            }
+                            VerticalLayout {
+                                x: 46px;
+                                width: parent.width - 52px;
+                                alignment: center;
+                                Text {
+                                    text: p.label;
+                                    color: Theme.text;
+                                    font-size: 10.5pt;
+                                    overflow: elide;
+                                }
+                                if p.trail != "": Text {
+                                    text: p.trail;
+                                    color: Theme.dim;
+                                    font-size: 8.5pt;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- page
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    padding-top: 4px;
+                    HorizontalLayout {
+                        height: 44px;
+                        spacing: 8px;
+                        if root.can-back: Rectangle {
+                            width: 34px;
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 6px;
+                                background: back-area.has-hover ? Theme.hover : transparent;
+                                accessible-role: button;
+                                accessible-label: root.texts.back;
+                                back-area := TouchArea { clicked => { root.back(); } }
+                                Glyph { commands: "M15 5 L8 12 L15 19"; }
+                            }
+                        }
+                        if root.parent-title != "": Text {
+                            text: root.parent-title + "  ›";
+                            color: up-area.has-hover ? Theme.text : Theme.dim;
+                            font-size: 19pt;
+                            vertical-alignment: center;
+                            up-area := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.to-parent(); }
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.page-title;
+                            color: Theme.text;
+                            font-size: 19pt;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    list := ListView {
+                        vertical-stretch: 1;
+                        for r[i] in root.rows: RowView {
+                            width: Math.min(1040px, list.width - 18px);
+                            r: r;
+                            texts: root.texts;
+                            event(what, value, text) => { root.event(i, what, value, text); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.toast != "": Rectangle {
+        x: root.width - self.width - 24px;
+        y: root.height - self.height - 24px;
+        width: Math.min(440px, toast-text.preferred-width + 36px);
+        height: toast-text.preferred-height + 24px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: root.toast-bad ? Theme.danger : Theme.accent;
+        background: Theme.window;
+        toast-text := Text {
+            x: 18px;
+            width: parent.width - 36px;
+            text: root.toast;
+            color: root.toast-bad ? Theme.danger : Theme.text;
+            wrap: word-wrap;
+        }
+    }
+}

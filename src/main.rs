@@ -140,10 +140,16 @@ fn main() -> Result<(), eframe::Error> {
             std::process::exit(devmgr::run_action(&args[i + 1..]));
         }
         if let Some(i) = args.iter().position(|a| a == "--settings") {
-            return settings::run(args.get(i + 1).filter(|a| !a.starts_with("--")).cloned());
+            if let Err(e) = settings::run(args.get(i + 1).filter(|a| !a.starts_with("--")).cloned()) {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
         if has("--display") {
-            return settings::run(Some("display".into()));
+            if let Err(e) = settings::run(Some("display".into())) {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
         if has("--uninstall") {
             return setup::run_uninstall();

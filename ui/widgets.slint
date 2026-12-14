@@ -39,6 +39,7 @@ export component Button inherits Rectangle {
 export component TextField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;       // shown while the field is empty
+    in property <bool> secret;              // a password
     out property <bool> has-focus: input.has-focus;
     callback accepted(string);
     callback edited(string);
@@ -74,6 +75,7 @@ export component TextField inherits Rectangle {
         height: parent.height;
         vertical-alignment: center;
         single-line: true;
+        input-type: root.secret ? InputType.password : InputType.text;
         color: Theme.text;
         selection-background-color: Theme.accent.with-alpha(0.55);
         selection-foreground-color: Theme.bright;

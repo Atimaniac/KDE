@@ -1115,4 +1115,9 @@ const PL: &[(&str, &str)] = &[
     ("To go back: Launcher → Back to Explorer. In an emergency: Ctrl+Alt+Del → Task Manager → Run new task → explorer.exe, then run delfin.exe --uninstall-shell.", "Powrót: menu programów → Wróć do Eksploratora. Awaryjnie: Ctrl+Alt+Del → Menedżer zadań → Uruchom nowe zadanie → explorer.exe, a potem delfin.exe --uninstall-shell."),
     ("A KDE Dolphin-style file manager and desktop for Windows.", "Menedżer plików i pulpit dla Windows w stylu KDE Dolphin."),
     ("Places panel", "Panel miejsc"),
+    ("For support requests and forums", "Do zgłoszeń i na fora"),
+    ("How much colour covers the glass", "Ile koloru zakrywa szkło"),
+    ("Taskbar and start menu", "Pasek zadań i menu Start"),
+    ("Effects", "Efekty"),
+    ("Speed of the effects", "Szybkość efektów"),
 ];
