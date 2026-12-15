@@ -339,6 +339,10 @@ const PL: &[(&str, &str)] = &[
     ("Moved", "Przeniesiono"),
     ("Open in Delfin", "Otwórz w Delfinie"),
     ("Windows Explorer is the shell again. Sign out and back in to switch.", "Eksplorator Windows znów jest powłoką. Wyloguj się i zaloguj ponownie, aby przełączyć."),
+    (
+        "Windows did not keep the setting that makes Delfin the shell: writing it was reported as done, but it is not there. A security program usually does this. Allow delfin.exe in it, or switch its protection off while installing, and install again. Delfin itself is installed and works; until then Windows Explorer stays the shell.",
+        "Windows nie zachował ustawienia, które czyni Delfina powłoką: zapis zgłosił powodzenie, ale ustawienia nie ma. Zwykle robi to program zabezpieczający. Zezwól w nim na delfin.exe albo wyłącz jego ochronę na czas instalacji i zainstaluj ponownie. Sam Delfin jest zainstalowany i działa; do tego czasu powłoką pozostaje Eksplorator Windows.",
+    ),
     // ---- shell: launcher
     ("All Applications", "Wszystkie aplikacje"),
     ("Office", "Biuro"),

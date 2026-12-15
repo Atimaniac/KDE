@@ -45,8 +45,18 @@ pub fn install_shell() -> Result<String, String> {
     let exe = installed_exe()?;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let (k, _) = hkcu.create_subkey(WINLOGON).map_err(e)?;
-    k.set_value("Shell", &format!("\"{}\" --shell", exe.display()))
-        .map_err(e)?;
+    let shell = format!("\"{}\" --shell", exe.display());
+    k.set_value("Shell", &shell).map_err(e)?;
+    // Some security programs drop this one write without an error: the value
+    // just isn't there afterwards. Saying "done" then would be a lie, and at
+    // the next sign-in Explorer would be back with no word why.
+    let kept = hkcu.open_subkey(WINLOGON).and_then(|k| k.get_value::<String, _>("Shell")).is_ok_and(|v| v == shell);
+    if !kept {
+        return Err(crate::i18n::tr(
+            "Windows did not keep the setting that makes Delfin the shell: writing it was reported as done, but it is not there. A security program usually does this. Allow delfin.exe in it, or switch its protection off while installing, and install again. Delfin itself is installed and works; until then Windows Explorer stays the shell.",
+        )
+        .to_string());
+    }
     set_folder_handler(true)?;
     Ok(format!(
         "Delfin is now your Windows shell.\n\n\
