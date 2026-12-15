@@ -249,9 +249,10 @@ unsafe fn play(s: &Shot, r: RECT, e: Effect, opening: bool) {
         }
         // One picture for every frame Windows puts on the screen: wait for
         // its compositor rather than a fixed time, which skipped frames on
-        // some screens and drew ones nobody saw on others. (Where it has
-        // nothing to wait for, e.g. a desktop that isn't shown, it returns
-        // at once or fails.)
+        // some screens and drew ones nobody saw on others. (Should it fail
+        // or return at once, e.g. with composition off, the fixed wait is
+        // back. On a desktop that isn't shown it waits as usual: measured,
+        // about 16 ms at 60 Hz.)
         let waited = Instant::now();
         if windows_sys::Win32::Graphics::Dwm::DwmFlush() != 0 || waited.elapsed() < Duration::from_millis(1) {
             std::thread::sleep(Duration::from_millis(7));

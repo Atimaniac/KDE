@@ -197,7 +197,7 @@ fn still_covers(h: isize, m: &Monitor) -> bool {
 
 thread_local! {
     /// The panels' state, for `foreground_changed` (the thread of the panels only).
-    static FOR_FOREGROUND: RefCell<std::rc::Weak<RefCell<State>>> = RefCell::new(std::rc::Weak::new());
+    static FOR_FOREGROUND: RefCell<std::rc::Weak<RefCell<State>>> = const { RefCell::new(std::rc::Weak::new()) };
 }
 
 /// Another window came to the front (Windows told the shell, see `tray`):
