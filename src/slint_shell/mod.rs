@@ -264,6 +264,9 @@ struct State {
     work_areas_set: bool,
     /// Running as EcoQoS while something covers a screen.
     eco: bool,
+    /// What was shown above a full-screen window when last looked (for the log), and when.
+    over_game: Vec<String>,
+    over_game_at: Instant,
     /// The default speakers (opened again now and then: the device can change).
     volume: Option<quick::Volume>,
     wifi: quick::Wifi,
@@ -445,6 +448,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         desks_shown: false,
         work_areas_set: false,
         eco: false,
+        over_game: Vec::new(),
+        over_game_at: Instant::now(),
         volume: quick::Volume::open(),
         wifi: quick::Wifi::start(),
         seconds: 0,
@@ -1171,6 +1176,69 @@ fn keep_on_top(s: &mut State) {
         win::eco(eco);
         crate::shell::shell_log(if eco { "full screen: Delfin on efficient cores" } else { "full screen ended: Delfin as usual" });
     }
+    // Anything shown above a full-screen window (an overlay, a pop-up) makes
+    // Windows draw the game through the compositor, a frame later. Which
+    // frames really went that way only a trace tells (PresentMon); this names
+    // the windows that may be the cause, in the log, when they change.
+    if s.over_game_at.elapsed() >= Duration::from_secs(1) {
+        s.over_game_at = Instant::now();
+        let mut over: Vec<String> = Vec::new();
+        for p in s.panels.iter().filter(|p| p.cover != 0) {
+            for name in windows_above(p.cover, &p.monitor) {
+                if !over.contains(&name) {
+                    over.push(name);
+                }
+            }
+        }
+        if over != s.over_game {
+            if !over.is_empty() {
+                crate::shell::shell_log(&format!("full screen: shown above it (the compositor may draw it now): {}", over.join(", ")));
+            } else if s.panels.iter().any(|p| p.cover != 0) {
+                crate::shell::shell_log("full screen: nothing above it any more");
+            }
+            s.over_game = over;
+        }
+    }
+}
+
+/// The windows shown above a full-screen one on its monitor, by program
+/// (or by window class where the program can't be read).
+fn windows_above(cover: isize, m: &Monitor) -> Vec<String> {
+    use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindow, GetWindowRect, IsIconic, IsWindowVisible};
+    let mut names: Vec<String> = Vec::new();
+    unsafe {
+        let mut next = GetWindow(cover as _, 3 /* GW_HWNDPREV */);
+        // (The order can change while we walk it: not forever.)
+        let mut left = 500;
+        while !next.is_null() && left > 0 {
+            left -= 1;
+            let h = next;
+            next = GetWindow(h, 3);
+            if IsWindowVisible(h) == 0 || IsIconic(h) != 0 {
+                continue;
+            }
+            let mut cloaked = 0u32;
+            DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, &mut cloaked as *mut u32 as *mut std::ffi::c_void, 4);
+            if cloaked != 0 {
+                continue;
+            }
+            let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(h, &mut r);
+            if r.left.max(m.rect[0]) >= r.right.min(m.rect[2]) || r.top.max(m.rect[1]) >= r.bottom.min(m.rect[3]) {
+                continue; // not on this monitor (or empty)
+            }
+            let name = win::window_exe(h as isize).and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())).unwrap_or_else(|| {
+                let mut cls = [0u16; 64];
+                let n = GetClassNameW(h, cls.as_mut_ptr(), cls.len() as i32);
+                String::from_utf16_lossy(&cls[..n.max(0) as usize])
+            });
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
 }
 
 fn run_desktop_commands(s: &mut State) {

@@ -733,7 +733,12 @@ impl Extras {
             }
         }
         if self.toast_now.is_none() {
-            match (self.queue.pop_front(), Anchor::of(s, 0)) {
+            // While a game or video fills the screen they appear on, they wait:
+            // a window above a full-screen one makes Windows draw it through
+            // the compositor, a frame later. (They are in the notifications
+            // list meanwhile and come up when the game is left.)
+            let held = s.panels.first().is_some_and(|p| p.cover != 0);
+            match (if held { None } else { self.queue.pop_front() }, Anchor::of(s, 0)) {
                 (Some(t), Some(at)) => {
                     let card = self.card(&t);
                     self.toast.set_card(card);
