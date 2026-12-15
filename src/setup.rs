@@ -219,8 +219,17 @@ fn switch_now() {
         run_hidden("taskkill /f /im explorer.exe");
     }
     // Give the old shell / Explorer a moment to go away (only one shell runs).
+    // Meanwhile Windows starts Explorer by itself: a shell whose window went
+    // away counts as one that crashed (AutoRestartShell), and that happens
+    // about a second after the old Delfin shell was closed, after the look
+    // above. So Explorer is ended once more right before the new shell starts
+    // (ended by taskkill, it isn't started again), with a moment for its
+    // taskbar to go: a shell that finds one runs beside Explorer instead.
     let wait = if old_shell { 3 } else { 2 };
-    run_hidden(&format!("ping -n {wait} 127.0.0.1 >nul & start \"\" \"{}\" --shell", exe.display()));
+    run_hidden(&format!(
+        "ping -n {wait} 127.0.0.1 >nul & taskkill /f /im explorer.exe >nul 2>&1 & ping -n 2 127.0.0.1 >nul & start \"\" \"{}\" --shell",
+        exe.display()
+    ));
 }
 
 /// Explorer is the shell again, now and at the next sign-in.
