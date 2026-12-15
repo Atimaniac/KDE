@@ -170,6 +170,9 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(i) = args.iter().position(|a| a == "--devmgr-do") {
             std::process::exit(devmgr::run_action(&args[i + 1..]));
         }
+        if let Some(i) = args.iter().position(|a| a == "--settings-do") {
+            std::process::exit(settings::run_do(&args[i + 1..]));
+        }
         if let Some(i) = args.iter().position(|a| a == "--settings") {
             if let Err(e) = settings::run(args.get(i + 1).filter(|a| !a.starts_with("--")).cloned()) {
                 platform::message("Delfin", &e.to_string());

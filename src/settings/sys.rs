@@ -214,7 +214,7 @@ fn guid(v: u128) -> windows_sys::core::GUID {
     windows_sys::core::GUID::from_u128(v)
 }
 
-fn active_scheme() -> Option<windows_sys::core::GUID> {
+pub fn active_scheme() -> Option<windows_sys::core::GUID> {
     use windows_sys::Win32::System::Power::PowerGetActiveScheme;
     unsafe {
         let mut p: *mut windows_sys::core::GUID = null_mut();
@@ -385,6 +385,9 @@ pub struct Adapter {
     pub speed: u64,
     pub gateway: Vec<String>,
     pub dns: Vec<String>,
+    /// Gets its address by itself; the length of the network part of the first one.
+    pub dhcp: bool,
+    pub prefix: u8,
 }
 
 unsafe fn sockaddr_text(sa: *const windows_sys::Win32::Networking::WinSock::SOCKADDR) -> Option<String> {
@@ -460,6 +463,8 @@ pub fn adapters() -> Vec<Adapter> {
                 speed: a.TransmitLinkSpeed,
                 gateway: Vec::new(),
                 dns: Vec::new(),
+                dhcp: a.Anonymous2.Flags & 0x4 != 0,
+                prefix: 24,
             };
             let mut u = a.FirstUnicastAddress;
             while !u.is_null() {
@@ -467,6 +472,9 @@ pub fn adapters() -> Vec<Adapter> {
                     if t.contains(':') {
                         ad.ipv6.push(t);
                     } else {
+                        if ad.ipv4.is_empty() {
+                            ad.prefix = (*u).OnLinkPrefixLength;
+                        }
                         ad.ipv4.push(t);
                     }
                 }
@@ -508,7 +516,7 @@ fn set_personalize(name: &str, v: u32) {
     }
 }
 
-fn broadcast(what: &str) {
+pub fn broadcast(what: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
     let w = wide(what);
     unsafe {

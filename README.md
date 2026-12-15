@@ -87,6 +87,22 @@ virtual desktops and the Windows key. Without Explorer the panel takes them over
   sleep, storage and cleanup, about / rename PC), Bluetooth & devices, mouse, network & Wi-Fi,
   personalization (wallpaper, dark mode), installed apps (uninstall), startup apps, accounts, time zone and
   language, Windows Update (check, install, history) and Delfin's own options. Search with Ctrl+F.
+  What used to open old Control Panel windows is in Delfin too: keyboard layouts and key repeat, mouse
+  pointers, trails and double-click speed, power and sleep buttons and the lid, setting the clock by hand,
+  date and number formats, IP address and DNS of an adapter (DHCP or your own), proxy, Windows Firewall,
+  printers (default printer, waiting documents), saved passwords (never shown, only removed) and environment
+  variables. What needs administrator rights asks Windows first.
+- **Picture viewer** (`delfin.exe --view <picture>`): fit or actual size, zoom at the pointer, drag, turn,
+  full screen, moving GIF and WebP, photos from phones the right way up, HEIC/AVIF/RAW through Windows'
+  codecs, the next and previous picture of the folder, delete to the Recycle Bin, set as wallpaper.
+- **Text editor** (`delfin.exe --edit [file]`): find and replace (`:120` goes to line 120), undo, wrapping,
+  keeps the file's encoding (UTF-8, with or without BOM, UTF-16, ANSI) and line ends, asks before closing
+  with unsaved changes. Very large files are shown to read only.
+- **Calculator** (`delfin.exe --calc`): whole expressions such as `200+10%` or `sqrt(2)*3`, with a history.
+- **Archives as folders**: double-click a .zip, .7z, .rar, .tar… and browse it in the file manager; files
+  opened from it open a copy, *Extract the selected* / *Extract everything* take files out.
+  Pictures, texts and archives open in Delfin (Settings › Delfin › *Open pictures, texts and archives in
+  Delfin*); Windows asks once whether Delfin should be the default for them.
 - **What Explorer used to do**: app notifications (pop-ups and a notification centre behind the bell,
   Do not disturb, `Win+N`), window snapping (`Win+arrows`, dragging to an edge or corner with a preview),
   `Win+X` menu, `Win+I` Settings, `Win+A` quick settings, `Win+1…9` pinned apps, the keyboard language
@@ -199,6 +215,7 @@ Tip: install the **Noto Sans** font (KDE's font). Delfin uses it if it finds it.
 - `src/slint_shell/`: the panel, start menus, quick settings, notifications, Alt+Tab
 - `src/shell/`: what the shell does with Windows: the notification area, shortcuts, snapping, the desktop
 - `src/files/`, `src/settings/`, `src/taskmgr/`, `src/devmgr/`, `src/props/`: the programs
+- `src/view.rs`, `src/edit.rs`, `src/calc.rs`: picture viewer, text editor, calculator; `src/inside.rs`: archives as folders; `src/viewers.rs`: Delfin as the program for pictures, texts and archives
 - `src/glass.rs`, `src/frost.rs`: light or dark, frosted glass
 - `src/fsops.rs`: listing, sorting, copy/move/delete
 - `src/shellops.rs`: file clipboard, Open With, Run as administrator, shortcuts, wallpaper

@@ -197,7 +197,9 @@ impl Menu {
             .iter()
             .map(|&i| {
                 let a = &self.apps[i];
-                let icon = self.icons.get(&a.name).cloned();
+                // (A drawn one for Delfin's own: a program of the same name may have left its icon.)
+                let own = matches!(&a.target, Launch::Cmd(c) if c != "delfin");
+                let icon = if own { None } else { self.icons.get(&a.name).cloned() };
                 AppItem {
                     name: a.name.clone().into(),
                     desc: a.desc.clone().into(),

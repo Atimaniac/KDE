@@ -8,6 +8,7 @@
 //! values in `Settings`; the window (`ui/settings.slint`) shows any such list.
 
 pub(crate) mod ico;
+mod more;
 mod rows;
 pub(crate) mod sys;
 
@@ -57,12 +58,16 @@ pub enum Page {
     About,
     Devices,
     Mouse,
+    Keyboard,
+    Printers,
     Network,
     Personalization,
     Apps,
     Installed,
     Startup,
     Accounts,
+    Passwords,
+    Variables,
     Time,
     Update,
     Delfin,
@@ -71,7 +76,7 @@ pub enum Page {
 const TOP: [Page; 9] =
     [Page::System, Page::Devices, Page::Network, Page::Personalization, Page::Apps, Page::Accounts, Page::Time, Page::Update, Page::Delfin];
 
-const ALL: [Page; 17] = [
+const ALL: [Page; 21] = [
     Page::System,
     Page::Display,
     Page::Sound,
@@ -80,12 +85,16 @@ const ALL: [Page; 17] = [
     Page::About,
     Page::Devices,
     Page::Mouse,
+    Page::Keyboard,
+    Page::Printers,
     Page::Network,
     Page::Personalization,
     Page::Apps,
     Page::Installed,
     Page::Startup,
     Page::Accounts,
+    Page::Passwords,
+    Page::Variables,
     Page::Time,
     Page::Update,
     Page::Delfin,
@@ -95,7 +104,8 @@ impl Page {
     fn parent(self) -> Page {
         match self {
             Page::Display | Page::Sound | Page::Power | Page::Storage | Page::About => Page::System,
-            Page::Mouse => Page::Devices,
+            Page::Mouse | Page::Keyboard | Page::Printers => Page::Devices,
+            Page::Passwords | Page::Variables => Page::Accounts,
             Page::Installed | Page::Startup => Page::Apps,
             p => p,
         }
@@ -111,6 +121,10 @@ impl Page {
             Page::About => tr("About"),
             Page::Devices => tr("Bluetooth & devices"),
             Page::Mouse => tr("Mouse"),
+            Page::Keyboard => tr("Keyboard"),
+            Page::Printers => tr("Printers"),
+            Page::Passwords => tr("Saved passwords"),
+            Page::Variables => tr("Environment variables"),
             Page::Network => tr("Network & internet"),
             Page::Personalization => tr("Personalization"),
             Page::Apps => tr("Apps"),
@@ -133,6 +147,10 @@ impl Page {
             Page::About => ico::INFO,
             Page::Devices => ico::BLUETOOTH,
             Page::Mouse => ico::MOUSE,
+            Page::Keyboard => ico::KEYBOARD,
+            Page::Printers => ico::PRINTER,
+            Page::Passwords => ico::LOCK,
+            Page::Variables => ico::SLIDERS,
             Page::Network => ico::GLOBE,
             Page::Personalization => ico::BRUSH,
             Page::Apps => ico::APPS,
@@ -171,6 +189,10 @@ impl Page {
             Page::About => "about",
             Page::Devices => "devices",
             Page::Mouse => "mouse",
+            Page::Keyboard => "keyboard",
+            Page::Printers => "printers",
+            Page::Passwords => "passwords",
+            Page::Variables => "variables",
             Page::Network => "network",
             Page::Personalization => "personalization",
             Page::Apps => "apps",
@@ -204,7 +226,9 @@ pub fn page_for(uri: &str) -> Option<Page> {
         _ if starts("storage") => Page::Storage,
         _ if starts("about") || starts("deviceencryption") => Page::About,
         _ if starts("mousetouchpad") || starts("devices-touchpad") => Page::Mouse,
-        _ if starts("bluetooth") || starts("connecteddevices") || starts("printers") || starts("usb") || starts("camera") || starts("autoplay") => {
+        _ if starts("printers") => Page::Printers,
+        _ if starts("keyboard") || starts("typing") || starts("regionlanguage-keyboard") => Page::Keyboard,
+        _ if starts("bluetooth") || starts("connecteddevices") || starts("usb") || starts("camera") || starts("autoplay") => {
             Page::Devices
         }
         _ if starts("network") || starts("wifi") || starts("ethernet") || starts("proxy") || starts("airplanemode") || starts("datausage") => {
@@ -216,7 +240,7 @@ pub fn page_for(uri: &str) -> Option<Page> {
         _ if starts("yourinfo") || starts("accounts") || starts("emailandaccounts") || starts("otherusers") || starts("signinoptions") => {
             Page::Accounts
         }
-        _ if starts("dateandtime") || starts("region") || starts("keyboard") || starts("typing") => Page::Time,
+        _ if starts("dateandtime") || starts("region") => Page::Time,
         _ if starts("windowsupdate") => Page::Update,
         _ => return None,
     })
@@ -242,7 +266,16 @@ const SEARCH: &[(&str, Page)] = &[
     ("Processor", Page::About),
     ("Device Manager", Page::About),
     ("Bluetooth", Page::Devices),
-    ("Printers", Page::Devices),
+    ("Printers", Page::Printers),
+    ("Keyboard layouts", Page::Keyboard),
+    ("Mouse pointers", Page::Mouse),
+    ("Double-click speed", Page::Mouse),
+    ("Proxy", Page::Network),
+    ("DNS servers", Page::Network),
+    ("Windows Firewall", Page::Network),
+    ("Power button", Page::Power),
+    ("Saved passwords", Page::Passwords),
+    ("Environment variables", Page::Variables),
     ("Pointer speed", Page::Mouse),
     ("Primary mouse button", Page::Mouse),
     ("Wi-Fi", Page::Network),
@@ -265,6 +298,8 @@ const SEARCH: &[(&str, Page)] = &[
     ("Delfin updates", Page::Delfin),
     ("Replace Windows Task Manager", Page::Delfin),
 ];
+
+pub use more::run_do;
 
 // ------------------------------------------------------------------ start
 
@@ -461,6 +496,7 @@ pub struct Settings {
     app_query: String,
     app_sort: usize,
     startup: Vec<StartupItem>,
+    more: more::More,
     zones: Vec<(String, String)>,
     zone: String,
     wu: Arc<Mutex<Wu>>,
@@ -564,6 +600,7 @@ impl Settings {
             self.wifi_open = None;
         }
         self.page = page;
+        self.more.enter(page);
         match page {
             Page::Display => {
                 let monitors = crate::display::monitors();
@@ -778,6 +815,7 @@ impl Settings {
         if let Some(list) = take(&self.gallery) {
             self.gallery_v = Some(list.into_iter().filter_map(|(p, (w, h, px))| Some((p, picture(w, h, &px)?))).collect());
         }
+        self.more.poll();
         if let Some(v) = take(&self.temp) {
             self.temp_v = Some(v);
         }
@@ -872,6 +910,10 @@ impl Settings {
             Page::About => self.about_page(&mut b),
             Page::Devices => self.devices_page(&mut b),
             Page::Mouse => self.mouse_page(&mut b),
+            Page::Keyboard => self.keyboard_page(&mut b),
+            Page::Printers => self.printers_page(&mut b),
+            Page::Passwords => self.passwords_page(&mut b),
+            Page::Variables => self.variables_page(&mut b),
             Page::Network => self.network_page(&mut b),
             Page::Personalization => self.personalization_page(&mut b),
             Page::Apps => self.apps_page(&mut b),
@@ -1217,11 +1259,7 @@ impl Settings {
                 s.timeouts = sys::timeouts();
             });
         }
-        b.section(tr("Related settings"));
-        b.outside(ico::POWER, tr("Power button and lid"), tr("What the power and sleep buttons do"), |_| {
-            sys::start("control.exe /name Microsoft.PowerOptions /page pageGlobalSettings")
-        });
-        b.outside(ico::SLIDERS, tr("Additional power settings"), tr("Edit power plans"), |_| sys::start("control.exe powercfg.cpl"));
+        self.button_rows(b, battery.is_some());
     }
 
     // ---------------------------------------------------------- Storage
@@ -1283,7 +1321,7 @@ impl Settings {
         });
         b.outside(ico::DRIVE, tr("Disk Cleanup"), tr("System files, update leftovers, thumbnails"), |_| sys::start("cleanmgr.exe"));
         b.outside(ico::DRIVE, tr("Disks & volumes"), tr("Partitions and drive letters"), |_| sys::start("diskmgmt.msc"));
-        b.outside(ico::SLIDERS, tr("Drive optimization"), tr("Defragment and optimize drives"), |_| sys::start("dfrgui.exe"));
+        self.optimize_row(b);
     }
 
     // ---------------------------------------------------------- About
@@ -1538,8 +1576,8 @@ impl Settings {
 
         b.section(tr("Related settings"));
         b.link(ico::MOUSE, tr("Mouse"), tr("Buttons, pointer speed, scrolling"), |s| s.go(Page::Mouse));
-        b.outside(ico::KEYBOARD, tr("Keyboard"), tr("Repeat delay and rate"), |_| sys::start("control.exe keyboard"));
-        b.outside(ico::PRINTER, tr("Add a printer"), "", |_| sys::start("rundll32.exe printui.dll,PrintUIEntry /il"));
+        b.link(ico::KEYBOARD, tr("Keyboard"), tr("Layouts, keys held down"), |s| s.go(Page::Keyboard));
+        b.link(ico::PRINTER, tr("Printers"), tr("Default printer, waiting documents"), |s| s.go(Page::Printers));
         b.outside(ico::CHIP, tr("Device Manager"), tr("Hardware and drivers"), |_| spawn_self(&["--devmgr"]));
     }
 
@@ -1559,8 +1597,7 @@ impl Settings {
         b.switch(ico::MOUSE, tr("Enhance pointer precision"), tr("The pointer moves farther when you move the mouse faster"), m.precision, |s, on| s.change_mouse(|m| m.precision = on));
         b.section(tr("Scrolling"));
         b.slider(ico::SLIDERS, tr("Lines to scroll at a time"), "", m.wheel_lines as i32, (1, 100), "", |s, v, _| s.change_mouse(|m| m.wheel_lines = v as u32));
-        b.section(tr("Related settings"));
-        b.outside(ico::MOUSE, tr("Additional mouse settings"), tr("Pointers, double-click speed, pointer trails"), |_| sys::start("control.exe main.cpl"));
+        self.pointer_rows(b);
     }
 
     // ---------------------------------------------------------- Network
@@ -1624,13 +1661,11 @@ impl Settings {
                     line(tr("Link speed"), speed.unwrap_or_default()),
                 ];
                 b.lines(lines, true);
+                self.ip_rows(b, a);
             }
         }
-
-        b.section(tr("Related settings"));
-        b.outside(ico::ETHERNET, tr("Network connections"), tr("Adapters, IP settings, sharing"), |_| sys::start("control.exe ncpa.cpl"));
-        b.outside(ico::GLOBE, tr("Proxy and internet options"), "", |_| sys::start("control.exe inetcpl.cpl,,4"));
-        b.outside(ico::SHIELD, tr("Windows Firewall"), "", |_| sys::start("control.exe firewall.cpl"));
+        self.proxy_rows(b);
+        self.firewall_rows(b);
     }
 
     fn wifi_row(&mut self, b: &mut Rows, net: quick::Net) {
@@ -1769,7 +1804,7 @@ impl Settings {
 
         b.section(tr("Related settings"));
         b.link(ico::MONITOR, tr("Display"), tr("Resolution, orientation, brightness"), |s| s.go(Page::Display));
-        b.outside(ico::MOUSE, tr("Mouse pointers"), "", |_| sys::start("control.exe main.cpl,,1"));
+        b.link(ico::MOUSE, tr("Mouse pointers"), "", |s| s.go(Page::Mouse));
         b.outside(ico::LANGUAGE, tr("Fonts"), "", |_| spawn_self(&["C:\\Windows\\Fonts"]));
     }
 
@@ -1779,7 +1814,6 @@ impl Settings {
         b.link(ico::LIST, tr("Installed apps"), tr("Uninstall and modify your apps"), |s| s.go(Page::Installed));
         b.link(ico::START, tr("Startup"), tr("Apps that start automatically when you sign in"), |s| s.go(Page::Startup));
         b.outside(ico::PLUS, tr("Optional features"), tr("Turn Windows features on or off"), |_| sys::start("optionalfeatures.exe"));
-        b.outside(ico::APPS, tr("Programs and Features"), tr("The classic list of installed programs"), |_| sys::start("control.exe appwiz.cpl"));
     }
 
     fn installed_page(&mut self, b: &mut Rows) {
@@ -1886,13 +1920,13 @@ impl Settings {
         );
         b.section(tr("Account settings"));
         b.outside(ico::PERSON, tr("User accounts"), tr("Add users, change account types and passwords"), |_| sys::start("netplwiz.exe"));
-        b.outside(ico::SHIELD, tr("Credential Manager"), tr("Saved passwords for websites and networks"), |_| sys::start("control.exe /name Microsoft.CredentialManager"));
+        b.link(ico::LOCK, tr("Saved passwords"), tr("For programs, websites and other computers"), |s| s.go(Page::Passwords));
         b.outside(ico::FOLDER, tr("Your user folder"), &std::env::var("USERPROFILE").unwrap_or_default(), |_| {
             if let Some(h) = dirs::home_dir() {
                 spawn_self(&[h.to_string_lossy().as_ref()]);
             }
         });
-        b.outside(ico::SLIDERS, tr("Environment variables"), "", |_| sys::start("rundll32.exe sysdm.cpl,EditEnvironmentVariables"));
+        b.link(ico::SLIDERS, tr("Environment variables"), tr("PATH and others"), |s| s.go(Page::Variables));
     }
 
     // ---------------------------------------------------------- Time & language
@@ -1939,11 +1973,11 @@ impl Settings {
                 }
             });
         }
-        b.outside(ico::CLOCK, tr("Set the date and time manually"), "", |_| sys::start("control.exe timedate.cpl"));
+        self.clock_rows(b);
         b.section(tr("Language & region"));
         self.language(b, tr("Delfin display language"));
-        b.outside(ico::GLOBE, tr("Region"), tr("Date, time and number formats"), |_| sys::start("control.exe intl.cpl"));
-        b.outside(ico::KEYBOARD, tr("Keyboard layouts"), tr("Input languages and keyboards"), |_| sys::start("rundll32.exe shell32.dll,Control_RunDLL input.dll"));
+        self.format_rows(b);
+        b.link(ico::KEYBOARD, tr("Keyboard layouts"), "", |s| s.go(Page::Keyboard));
     }
 
     // ---------------------------------------------------------- Windows Update
@@ -2079,6 +2113,8 @@ impl Settings {
         }
         b.section(tr("Language"));
         self.language(b, tr("Language"));
+        b.section(tr("Files"));
+        b.switch(ico::IMAGE, tr("Open pictures, texts and archives in Delfin"), tr("From the file manager and the desktop"), self.cached.look.own_viewers, |s, on| s.change_look(|c| c.own_viewers = on));
         b.section(tr("Shell"));
         b.switch(
             ico::SLIDERS,
@@ -2184,6 +2220,7 @@ pub fn run(page: Option<String>) -> Result<(), slint::PlatformError> {
         app_query: String::new(),
         app_sort: 0,
         startup: Vec::new(),
+        more: Default::default(),
         zones: Vec::new(),
         zone: String::new(),
         wu: Arc::default(),

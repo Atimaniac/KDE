@@ -17,8 +17,17 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
 - `delfin.exe --shell --snap [--snap-quit]` obok Explorera zapisuje zrzuty okien
   powłoki do bieżącego folderu.
 
+- Własne programy zamiast Windows: `--view` (`src/view.rs`), `--edit` (`src/edit.rs`),
+  `--calc` (`src/calc.rs`), archiwa jak foldery (`src/inside.rs`), rejestracja Delfina
+  dla tych plików (`src/viewers.rs`). Strony Ustawień, które zastąpiły stare okna Panelu
+  sterowania: `src/settings/more.rs`; co wymaga praw administratora, robi
+  `delfin.exe --settings-do <argumenty w hex>` (tylko znane polecenia).
+- Testy na osobnym, ukrytym pulpicie Windows; powłoka testowa zawsze z `--apart`.
+
 ## Nie sprawdzone w działaniu
 
 Powłoka bez Explorera po przeniesieniu na Slint: zasobnik, przejęcie klawisza Windows,
 wirtualne pulpity, pulpit z ikonami, programy startowe. Także: przeciąganie plików,
 kończenie procesów w Menedżerze zadań, instalacja i odinstalowanie.
+Nowe strony Ustawień oglądane, ale nic w nich nie było zmieniane na prawdziwym systemie
+(adresy IP, zapora, zegar, formaty, układy klawiatury, drukarki, usuwanie haseł).

@@ -366,7 +366,7 @@ component RowView inherits Rectangle {
                     overflow: elide;
                 }
             }
-            if root.r.value-text != "" && root.r.control != 5: Text {
+            if root.r.kind == 1 && root.r.value-text != "" && root.r.control != 5: Text {
                 text: root.r.value-text;
                 color: Theme.dim;
                 vertical-alignment: center;
