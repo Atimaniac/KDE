@@ -19,6 +19,7 @@ pub(crate) mod source;
 pub(crate) mod startmenu;
 pub(crate) mod startup;
 pub(crate) mod sysevents;
+pub(crate) mod tabs;
 pub(crate) mod toast_activate;
 pub(crate) mod tray;
 pub(crate) mod usb;

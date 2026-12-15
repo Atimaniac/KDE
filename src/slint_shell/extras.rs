@@ -8,13 +8,13 @@
 //! start, outside the screen, and only moved in and out of sight.
 
 use super::flyouts::{Anchor, Fly, Flyouts};
-use super::{image_from_rgba, launch, panel_h, NotifCard, NotificationCentre, Preview, QuickSettings, QuickTile, Slot, State, ToastPopup, Tooltip, VolumeDisplay};
+use super::{image_from_rgba, launch, panel_h, NotifCard, NotificationCentre, Preview, PreviewTab, PreviewWindow, QuickSettings, QuickTile, Slot, State, ToastPopup, Tooltip, VolumeDisplay};
 use crate::i18n::{tr, trf};
 use crate::settings::ico;
 use crate::shell::panelcfg::PanelCfg;
 use crate::shell::startmenu::Launch;
-use crate::shell::{media, notify, quick, source, toast_activate, tray, usb, win};
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use crate::shell::{media, notify, quick, source, tabs, toast_activate, tray, usb, win};
+use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -30,7 +30,18 @@ const TOAST_W: f32 = 380.0;
 const TOAST_TIME: Duration = Duration::from_secs(6);
 const OSD_SIZE: (f32, f32) = (300.0, 56.0);
 const OSD_TIME: Duration = Duration::from_millis(1600);
-const PREVIEW_SIZE: (f32, f32) = (300.0, 214.0);
+/// The previews, as `Preview` in `ui/quick.slint` lays them out (logical
+/// pixels): the edge, a window's column and the gap after it, the title, the
+/// picture under it, a row of the list of tabs and how many rows show.
+const PREVIEW_EDGE: f32 = 8.0;
+const PREVIEW_COLUMN: f32 = 232.0;
+const PREVIEW_STEP: f32 = 240.0;
+const PREVIEW_HEAD: f32 = 30.0;
+const PREVIEW_PICTURE: f32 = 132.0;
+const PREVIEW_ROW: f32 = 26.0;
+const PREVIEW_ROWS: usize = 12;
+/// The pointer rests this long on a preview before the desktop shows it.
+const PEEK_DELAY: Duration = Duration::from_millis(150);
 const HOVER_DELAY: Duration = Duration::from_millis(450);
 
 pub const POWER: [&str; 4] = ["Lock", "Log Out", "Restart", "Shut Down"];
@@ -92,8 +103,34 @@ impl Ghost {
 /// What the pointer rests on.
 #[derive(Clone, PartialEq)]
 enum Over {
-    Window(isize),
+    /// A task: its windows.
+    Windows(Vec<isize>),
     Text(String),
+}
+
+/// A window in the previews.
+struct Shown {
+    hwnd: isize,
+    thumb: Option<isize>,
+    title: String,
+    minimized: bool,
+    /// A browser: its tabs, the one that was in front when the previews
+    /// opened, and the one that is now (the pointer resting on a tab shows it).
+    browser: bool,
+    tabs: Vec<tabs::Tab>,
+    original: Option<usize>,
+    current: Option<usize>,
+}
+
+/// The windows of the task `id` on a panel, always in the same order.
+fn windows_of(s: &State, panel: usize, id: i32) -> Vec<isize> {
+    let mut list = match super::slot_of(s, panel, id) {
+        Some(Slot::Window(h)) => vec![h],
+        Some(Slot::Pin { windows, .. }) => windows,
+        None => Vec::new(),
+    };
+    list.sort_by_key(|h| s.task_order.iter().position(|o| o == h).unwrap_or(usize::MAX));
+    list
 }
 
 /// How much of a track was played, 0 to 1.
@@ -142,7 +179,19 @@ pub struct Extras {
     tip_ghost: Ghost,
     preview: Preview,
     preview_ghost: Ghost,
-    thumb: Option<isize>,
+    preview_rows: Rc<VecModel<PreviewWindow>>,
+    preview_at: Option<Anchor>,
+    shown: Vec<Shown>,
+    tabs: tabs::Tabs,
+    /// The tabs each browser window had when last asked (shown at once the next time).
+    tabs_known: HashMap<isize, Vec<tabs::Tab>>,
+    /// What the pointer came to rest on in the previews: the window, its tab.
+    resting: Option<(usize, Option<usize>)>,
+    rest_timer: Timer,
+    /// While previews show: answers about tabs, and whether the pointer is still there.
+    watch_timer: Timer,
+    peeking: bool,
+    me: std::rc::Weak<RefCell<Extras>>,
     /// Where the pointer is on the panel, since when, and the place above it.
     over: Option<(Over, Instant, Anchor)>,
     /// When it left (the preview waits a moment, so the pointer can go into it).
@@ -227,7 +276,16 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
         tip,
         preview_ghost: Ghost::new("Delfin Preview (Slint)", preview.window(), || preview.show()),
         preview,
-        thumb: None,
+        preview_rows: Rc::new(VecModel::default()),
+        preview_at: None,
+        shown: Vec::new(),
+        tabs: tabs::Tabs::start(),
+        tabs_known: HashMap::new(),
+        resting: None,
+        rest_timer: Timer::default(),
+        watch_timer: Timer::default(),
+        peeking: false,
+        me: std::rc::Weak::new(),
         over: None,
         left: None,
         pointer_in_preview: false,
@@ -235,6 +293,11 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
         usb_drives: Vec::new(),
         eject: None,
     }));
+    {
+        let mut e = x.borrow_mut();
+        e.me = Rc::downgrade(&x);
+        e.preview.set_windows(ModelRc::from(e.preview_rows.clone()));
+    }
     wire(&x, state, fly);
     Ok(x)
 }
@@ -363,19 +426,38 @@ fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Fl
     on!(toast.on_action, |x, s, i| if let Some((t, _)) = x.toast_now.take() {
         x.open_notification(&s, &t, Some(i.max(0) as usize));
     });
-    on!(preview.on_picked, |x, s| if let Some((Over::Window(h), ..)) = x.over.take() {
+    on!(preview.on_picked, |x, s, i, tab| {
+        let x = &mut *x;
+        let Some(w) = x.shown.get_mut(i.max(0) as usize) else { return };
+        let h = w.hwnd;
+        if let Some(t) = usize::try_from(tab).ok().filter(|_| w.browser) {
+            if w.current != Some(t) {
+                x.tabs.select(h, t);
+            }
+            // (It stays: nothing to put back.)
+            w.current = Some(t);
+            w.original = Some(t);
+        } else {
+            w.original = w.current;
+        }
+        x.tabs_known.remove(&h);
+        x.over = None;
         x.hide_preview();
         win::switch_to(h);
     });
-    on!(preview.on_closed, |x, s| if let Some((Over::Window(h), ..)) = x.over.take() {
+    on!(preview.on_closed, |x, s, i| if let Some(h) = x.shown.get(i.max(0) as usize).map(|w| w.hwnd) {
+        x.over = None;
         x.hide_preview();
         win::close(h);
     });
-    on!(preview.on_pointer, |x, s, inside| {
-        x.pointer_in_preview = inside;
-        if !inside {
-            x.left = Some(Instant::now());
-        }
+    on!(preview.on_over, |x, s, i, tab| {
+        x.resting = Some((i.max(0) as usize, usize::try_from(tab).ok()));
+        let me = x.me.clone();
+        x.rest_timer.start(slint::TimerMode::SingleShot, PEEK_DELAY, move || {
+            if let Some(mut x) = me.upgrade().as_ref().and_then(|x| x.try_borrow_mut().ok()) {
+                x.peek();
+            }
+        });
     });
     // Closed by the system (Alt+F4): Slint hides the window, we note it.
     let weak = Rc::downgrade(x);
@@ -784,11 +866,9 @@ impl Extras {
         let Some(mut at) = Anchor::of(s, panel) else { return };
         at.x = at.monitor[0] + (x * at.scale) as i32;
         let over = match super::slot_of(s, panel, id).filter(|_| text.is_empty()) {
-            Some(Slot::Window(h)) => Over::Window(h),
-            Some(Slot::Pin { index, windows }) => match windows.iter().find(|&&h| h == s.last_fg).or(windows.first()) {
-                Some(&h) => Over::Window(h),
-                None => Over::Text(s.pins.get(index).map(|p| p.name.clone()).unwrap_or_default()),
-            },
+            Some(Slot::Window(h)) => Over::Windows(vec![h]),
+            Some(Slot::Pin { index, .. }) if windows_of(s, panel, id).is_empty() => Over::Text(s.pins.get(index).map(|p| p.name.clone()).unwrap_or_default()),
+            Some(Slot::Pin { .. }) => Over::Windows(windows_of(s, panel, id)),
             None => Over::Text(text.to_string()),
         };
         self.left = None;
@@ -813,18 +893,32 @@ impl Extras {
     }
 
     fn hide_preview(&mut self) {
-        if let Some(id) = self.thumb.take() {
-            win::thumb_unregister(id);
+        self.rest_timer.stop();
+        self.watch_timer.stop();
+        self.resting = None;
+        self.end_peek();
+        for w in self.shown.drain(..) {
+            if let Some(id) = w.thumb {
+                win::thumb_unregister(id);
+            }
         }
         self.pointer_in_preview = false;
         self.preview_ghost.away(self.preview.window());
     }
 
-    fn tick_hover(&mut self, s: &State) {
+    /// The pointer left the panel and the previews a moment ago: away with them.
+    fn tick_leave(&mut self) -> bool {
         let gone = self.left.is_some_and(|t| t.elapsed() > Duration::from_millis(300)) && !self.pointer_in_preview;
         if gone {
             self.left = None;
-            return self.forget_hover();
+            self.forget_hover();
+        }
+        gone
+    }
+
+    fn tick_hover(&mut self, s: &State) {
+        if self.tick_leave() {
+            return;
         }
         let Some((over, since, at)) = self.over.clone() else { return };
         if since.elapsed() < HOVER_DELAY || self.left.is_some() || self.preview_ghost.seen || self.tip_ghost.seen {
@@ -839,33 +933,153 @@ impl Extras {
                 pos.y -= (6.0 * at.scale) as i32;
                 self.tip_ghost.at(self.tip.window(), w, h, pos);
             }
-            Over::Window(h) => self.show_preview(s, h, at),
+            Over::Windows(list) => self.show_preview(s, &list, at),
         }
     }
 
-    fn show_preview(&mut self, s: &State, hwnd: isize, at: Anchor) {
+    fn show_preview(&mut self, s: &State, list: &[isize], at: Anchor) {
         let windows = win::task_windows(s.own_pid);
-        let Some(w) = windows.iter().find(|w| w.hwnd == hwnd) else { return };
-        self.preview.set_heading(w.title.as_str().into());
-        let (pw, ph) = PREVIEW_SIZE;
+        // As many as fit side by side on the monitor.
+        let fit = ((((at.monitor[2] - at.monitor[0]) as f32 / at.scale) - PREVIEW_EDGE) / PREVIEW_STEP).floor().max(1.0) as usize;
+        self.shown = list
+            .iter()
+            .filter_map(|h| windows.iter().find(|w| w.hwnd == *h))
+            .take(fit)
+            .map(|w| {
+                let browser = s.win_exe.get(&w.hwnd).is_some_and(|e| tabs::has_tabs(e));
+                let tabs = self.tabs_known.get(&w.hwnd).filter(|_| browser).cloned().unwrap_or_default();
+                let front = tabs.iter().position(|t| t.selected);
+                Shown { hwnd: w.hwnd, thumb: None, title: w.title.clone(), minimized: w.minimized, browser, tabs, original: front, current: front }
+            })
+            .collect();
+        if self.shown.is_empty() {
+            return;
+        }
+        for w in self.shown.iter().filter(|w| w.browser) {
+            self.tabs.list(w.hwnd);
+        }
+        self.preview_at = Some(at);
+        self.lay_out_preview();
+        let me = self.me.clone();
+        self.watch_timer.start(slint::TimerMode::Repeated, Duration::from_millis(50), move || {
+            if let Some(mut x) = me.upgrade().as_ref().and_then(|x| x.try_borrow_mut().ok()) {
+                x.watch_preview();
+            }
+        });
+    }
+
+    /// The previews as `shown` says: what they say, how large the window is,
+    /// where the live pictures go.
+    fn lay_out_preview(&mut self) {
+        let Some(at) = self.preview_at else { return };
+        let rows: Vec<PreviewWindow> = self
+            .shown
+            .iter()
+            .map(|w| PreviewWindow {
+                title: w.title.as_str().into(),
+                note: if w.minimized { tr("Minimized").into() } else { "".into() },
+                tabs: ModelRc::new(VecModel::from(
+                    w.tabs.iter().enumerate().map(|(i, t)| PreviewTab { title: t.name.as_str().into(), selected: w.current == Some(i) }).collect::<Vec<_>>(),
+                )),
+            })
+            .collect();
+        self.preview_rows.set_vec(rows);
+        let listed = self.shown.iter().map(|w| if w.tabs.len() > 1 { w.tabs.len().min(PREVIEW_ROWS) } else { 0 }).max().unwrap_or(0);
+        let pw = PREVIEW_EDGE + self.shown.len() as f32 * PREVIEW_STEP;
+        let ph = PREVIEW_EDGE * 2.0 + PREVIEW_HEAD + PREVIEW_PICTURE + if listed > 0 { 6.0 + listed as f32 * PREVIEW_ROW } else { 0.0 };
         let mut pos = at.place(pw, ph, Some(at.x));
         pos.y -= (6.0 * at.scale) as i32;
         self.preview_ghost.at(self.preview.window(), pw, ph, pos);
-        // The live picture, fitted under the title.
+        // The live pictures, each fitted under its title.
         let dest = self.preview_ghost.hwnd;
-        self.thumb = (dest != 0 && !w.minimized).then(|| win::thumb_register(dest, hwnd)).flatten();
-        if let Some(id) = self.thumb {
+        for (i, w) in self.shown.iter_mut().enumerate() {
+            if w.thumb.is_none() && dest != 0 && !w.minimized {
+                w.thumb = win::thumb_register(dest, w.hwnd);
+            }
+            let Some(id) = w.thumb else { continue };
             let (sw, sh) = win::thumb_source_size(id);
             if sw > 0 && sh > 0 {
-                let (bw, bh) = (pw - 20.0, ph - 46.0);
+                let (bw, bh) = (PREVIEW_COLUMN - 12.0, PREVIEW_PICTURE - 6.0);
                 let fit = (bw / sw as f32).min(bh / sh as f32);
                 let (tw, th) = (sw as f32 * fit, sh as f32 * fit);
-                let (l, t) = (10.0 + (bw - tw) / 2.0, 36.0 + (bh - th) / 2.0);
+                let l = PREVIEW_EDGE + i as f32 * PREVIEW_STEP + 6.0 + (bw - tw) / 2.0;
+                let t = PREVIEW_EDGE + PREVIEW_HEAD + (bh - th) / 2.0;
                 let px = |v: f32| (v * at.scale).round() as i32;
                 win::thumb_update(id, [px(l), px(t), px(l + tw), px(t + th)], 255, true);
             }
         }
-        self.preview.set_note(if self.thumb.is_none() { tr("Minimized").into() } else { "".into() });
+    }
+
+    /// Twenty times a second while previews show: the tabs the browsers
+    /// answered with, and whether the pointer is still on the previews.
+    fn watch_preview(&mut self) {
+        let mut news = false;
+        while let Ok((h, tabs)) = self.tabs.answers.try_recv() {
+            if let Some(w) = self.shown.iter_mut().find(|w| w.hwnd == h) {
+                // (Not while the pointer has moved another tab to the front.)
+                if w.current == w.original && w.tabs != tabs {
+                    w.original = tabs.iter().position(|t| t.selected);
+                    w.current = w.original;
+                    w.tabs = tabs.clone();
+                    news = true;
+                }
+            }
+            self.tabs_known.insert(h, tabs);
+        }
+        if news {
+            self.lay_out_preview();
+        }
+        if !self.preview_ghost.seen {
+            self.watch_timer.stop();
+            return;
+        }
+        let inside = win::rect_of(self.preview_ghost.hwnd).is_some_and(|r| {
+            let (x, y) = super::cursor();
+            x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
+        });
+        if inside != self.pointer_in_preview {
+            self.pointer_in_preview = inside;
+            if inside {
+                self.left = None;
+            } else {
+                // Off the previews: the desktop is as it was, at once.
+                self.left = Some(Instant::now());
+                self.rest_timer.stop();
+                self.resting = None;
+                self.end_peek();
+            }
+        }
+        self.tick_leave();
+    }
+
+    /// The pointer rests on a preview: the desktop shows that window, and of
+    /// a browser that tab.
+    fn peek(&mut self) {
+        let Some((i, tab)) = self.resting else { return };
+        let dest = self.preview_ghost.hwnd;
+        let Some(w) = self.shown.get_mut(i) else { return };
+        let want = tab.or(w.original);
+        if w.browser && want.is_some() && want != w.current {
+            if let Some(t) = want {
+                self.tabs.select(w.hwnd, t);
+            }
+            w.current = want;
+        }
+        win::peek(Some(w.hwnd), dest);
+        self.peeking = true;
+    }
+
+    /// The desktop as it was: all windows, each browser's own tab in front.
+    fn end_peek(&mut self) {
+        if std::mem::take(&mut self.peeking) {
+            win::peek(None, self.preview_ghost.hwnd);
+        }
+        for w in self.shown.iter_mut().filter(|w| w.browser && w.current != w.original) {
+            if let Some(t) = w.original {
+                self.tabs.select(w.hwnd, t);
+            }
+            w.current = w.original;
+        }
     }
 
     // ------------------------------------------------------------- USB drives

@@ -1087,6 +1087,12 @@ pub fn switch_to(h: isize) {
     }
 }
 
+/// Where a window is on the screen: left, top, right, bottom.
+pub fn rect_of(h: isize) -> Option<[i32; 4]> {
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    (h != 0 && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(h as HWND, &mut r) } != 0).then_some([r.left, r.top, r.right, r.bottom])
+}
+
 /// Live preview of `src` drawn by DWM into our window `dest` (no copying).
 pub fn thumb_register(dest: isize, src: isize) -> Option<isize> {
     use windows_sys::Win32::Graphics::Dwm::DwmRegisterThumbnail;
@@ -1116,6 +1122,27 @@ pub fn thumb_update(id: isize, rect: [i32; 4], opacity: u8, visible: bool) {
         fSourceClientAreaOnly: 0,
     };
     unsafe { DwmUpdateThumbnailProperties(id, &p) };
+}
+
+/// Show the window `target` alone on the desktop, the others as outlines
+/// ("peek"), without bringing it to the front; `None` ends it. `caller` is the
+/// window that stays in view above it. (What Explorer's taskbar does; the
+/// function has no name in dwmapi.dll, only the number 113.)
+pub fn peek(target: Option<isize>, caller: isize) {
+    type Peek = unsafe extern "system" fn(BOOL, HWND, HWND, u32, isize) -> i32;
+    static PEEK: std::sync::OnceLock<Option<Peek>> = std::sync::OnceLock::new();
+    let f = PEEK.get_or_init(|| unsafe {
+        let lib = windows_sys::Win32::System::LibraryLoader::LoadLibraryW(wide("dwmapi.dll").as_ptr());
+        if lib.is_null() {
+            return None;
+        }
+        windows_sys::Win32::System::LibraryLoader::GetProcAddress(lib, 113 as *const u8).map(|f| std::mem::transmute::<_, Peek>(f))
+    });
+    if let Some(f) = f {
+        unsafe {
+            f(target.is_some() as BOOL, target.unwrap_or(0) as HWND, caller as HWND, 1, 0);
+        }
+    }
 }
 
 pub fn thumb_unregister(id: isize) {

@@ -626,54 +626,129 @@ export component Tooltip inherits Window {
 }
 
 // A window's title over a live picture of it (a DWM thumbnail laid on top).
+export struct PreviewTab {
+    title: string,
+    selected: bool,
+}
+
+export struct PreviewWindow {
+    title: string,
+    note: string,           // instead of a picture
+    tabs: [PreviewTab],     // of a browser
+}
+
+// The windows of the task the pointer rests on, side by side: the title, a
+// live picture (drawn by Windows into the gap under the title), and under a
+// browser's window its tabs. Resting on one shows it on the desktop; a click
+// goes to it.
 export component Preview inherits Window {
     title: "Delfin Preview (Slint)";
     no-frame: true;
     always-on-top: true;
     background: Theme.window;
     default-font-size: 9.5pt;
-    in property <string> heading;
-    in property <string> note;              // instead of a picture
-    callback picked();
-    callback closed();
-    callback pointer(bool);                 // inside
+    in property <[PreviewWindow]> windows;
+    callback picked(int, int);              // the window, its tab or -1
+    callback closed(int);
+    callback over(int, int);                // the pointer rests on: the window, its tab or -1
     Backdrop { }
     Edge { }
-    area := TouchArea {
-        clicked => { root.picked(); }
-        changed has-hover => { root.pointer(self.has-hover || shut.hovered); }
-    }
-    Text {
-        x: 12px;
+    for w[i] in root.windows: Rectangle {
+        x: 8px + i * 240px;
         y: 8px;
-        width: parent.width - 52px;
-        height: 20px;
-        text: root.heading;
-        color: Theme.text;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    shut := Rectangle {
-        out property <bool> hovered: shut-area.has-hover;
-        x: parent.width - 34px;
-        y: 5px;
-        width: 26px;
-        height: 26px;
-        border-radius: 4px;
-        background: shut-area.has-hover ? #da4453 : transparent;
-        shut-area := TouchArea {
-            clicked => { root.closed(); }
-            changed has-hover => { root.pointer(self.has-hover || area.has-hover); }
+        width: 232px;
+        height: parent.height - 16px;
+        Rectangle {
+            height: 162px;
+            y: 0;
+            border-radius: 4px;
+            background: head.has-hover || shut-area.has-hover ? Theme.hover : transparent;
         }
-        Glyph {
-            width: 14px;
-            height: 14px;
-            commands: "M5 5 L19 19 M19 5 L5 19";
+        head := TouchArea {
+            y: 0;
+            height: 162px;
+            clicked => { root.picked(i, -1); }
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.over(i, -1);
+                }
+            }
         }
-    }
-    Text {
-        y: 36px + (parent.height - 46px - self.height) / 2;
-        text: root.note;
-        color: Theme.dim;
+        Text {
+            x: 8px;
+            y: 5px;
+            width: parent.width - 42px;
+            height: 20px;
+            text: w.title;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            x: parent.width - 28px;
+            y: 2px;
+            width: 26px;
+            height: 26px;
+            border-radius: 4px;
+            background: shut-area.has-hover ? #da4453 : transparent;
+            shut-area := TouchArea {
+                clicked => { root.closed(i); }
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.over(i, -1);
+                    }
+                }
+            }
+            Glyph {
+                width: 14px;
+                height: 14px;
+                commands: "M5 5 L19 19 M19 5 L5 19";
+            }
+        }
+        Text {
+            y: 30px + (132px - self.height) / 2;
+            text: w.note;
+            color: Theme.dim;
+        }
+        if w.tabs.length > 1: Flickable {
+            x: 0;
+            y: 168px;
+            width: parent.width;
+            height: parent.height - 168px;
+            viewport-height: w.tabs.length * 26px;
+            for t[j] in w.tabs: Rectangle {
+                x: 0;
+                y: j * 26px;
+                width: parent.width;
+                height: 26px;
+                border-radius: 3px;
+                background: row.has-hover ? Theme.selected : t.selected ? Theme.faint : transparent;
+                row := TouchArea {
+                    clicked => { root.picked(i, j); }
+                    changed has-hover => {
+                        if (self.has-hover) {
+                            root.over(i, j);
+                        }
+                    }
+                }
+                Rectangle {
+                    x: 5px;
+                    y: 6px;
+                    width: 3px;
+                    height: 14px;
+                    border-radius: 1.5px;
+                    background: t.selected ? Theme.accent : transparent;
+                }
+                Text {
+                    x: 16px;
+                    width: parent.width - 22px;
+                    height: parent.height;
+                    text: t.title;
+                    color: row.has-hover ? Theme.on-selected : Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
     }
 }
