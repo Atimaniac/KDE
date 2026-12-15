@@ -998,6 +998,10 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
 /// last listed them. Windows tells the shell (`tray` has the window that hears it).
 pub static WINDOWS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// Run when Windows tells the shell that another window came to the front
+/// (the panels set it; called on the thread of `tray`'s window).
+pub static FOREGROUND_CHANGED: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
 /// Windows tells when a window starts and stops being dragged or resized:
 /// snapping to the edges of the screen (see `snap`).
 pub fn spawn_window_events() {

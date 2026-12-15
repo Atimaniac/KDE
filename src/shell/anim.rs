@@ -247,7 +247,15 @@ unsafe fn play(s: &Shot, r: RECT, e: Effect, opening: bool) {
         while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
             DispatchMessageW(&msg);
         }
-        std::thread::sleep(Duration::from_millis(7));
+        // One picture for every frame Windows puts on the screen: wait for
+        // its compositor rather than a fixed time, which skipped frames on
+        // some screens and drew ones nobody saw on others. (Where it has
+        // nothing to wait for, e.g. a desktop that isn't shown, it returns
+        // at once or fails.)
+        let waited = Instant::now();
+        if windows_sys::Win32::Graphics::Dwm::DwmFlush() != 0 || waited.elapsed() < Duration::from_millis(1) {
+            std::thread::sleep(Duration::from_millis(7));
+        }
     }
     DestroyWindow(ghost);
 }

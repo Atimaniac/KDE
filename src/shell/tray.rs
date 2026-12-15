@@ -319,6 +319,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     let shellhook = *SHELLHOOK.get_or_init(|| RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()));
     if msg == shellhook && wparam != 12 {
         super::win::WINDOWS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+        // HSHELL_WINDOWACTIVATED (4), HSHELL_RUDEAPPACTIVATED (0x8004: a
+        // full-screen window): the panels make way at once.
+        if wparam == 4 || wparam == 0x8004 {
+            if let Some(f) = super::win::FOREGROUND_CHANGED.get() {
+                f();
+            }
+        }
     }
     if msg == shellhook && wparam == 12 {
         // HSHELL_APPCOMMAND: the command is in the high word of lParam.

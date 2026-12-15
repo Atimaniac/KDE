@@ -174,6 +174,45 @@ fn covers(h: isize, m: &Monitor) -> bool {
     }
 }
 
+/// The window a panel went below is still in its way: it is there, shown (not
+/// minimised, not on another virtual desktop) and still fills the screen.
+fn still_covers(h: isize, m: &Monitor) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible};
+    if h == 0 {
+        return false;
+    }
+    unsafe {
+        if IsWindow(h as _) == 0 || IsWindowVisible(h as _) == 0 || IsIconic(h as _) != 0 {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        DwmGetWindowAttribute(h as _, 14 /* DWMWA_CLOAKED */, &mut cloaked as *mut u32 as *mut std::ffi::c_void, 4);
+        if cloaked != 0 {
+            return false;
+        }
+    }
+    covers(h, m)
+}
+
+thread_local! {
+    /// The panels' state, for `foreground_changed` (the thread of the panels only).
+    static FOR_FOREGROUND: RefCell<std::rc::Weak<RefCell<State>>> = RefCell::new(std::rc::Weak::new());
+}
+
+/// Another window came to the front (Windows told the shell, see `tray`):
+/// let a full-screen one cover its panel now rather than at the next tick.
+/// Called on any thread.
+fn foreground_changed() {
+    let _ = slint::invoke_from_event_loop(|| {
+        let Some(state) = FOR_FOREGROUND.with(|w| w.borrow().upgrade()) else { return };
+        // Busy (we are inside a tick): that tick or the next one does it.
+        if let Ok(mut s) = state.try_borrow_mut() {
+            keep_on_top(&mut s);
+        };
+    });
+}
+
 // ---------------------------------------------------------------- state
 
 /// What a panel shows in one slot: a pin (maybe with windows) or a window.
@@ -193,7 +232,8 @@ struct PanelSlot {
     tray: Rc<VecModel<TrayItem>>,
     slots: Vec<Slot>,
     last_rows: Vec<Row>,
-    covered: bool,
+    /// The full-screen window this panel went below (0: the panel is on top).
+    cover: isize,
 }
 
 struct State {
@@ -418,6 +458,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         desktop_started: false,
     }));
     apply_look(&mut state.borrow_mut());
+    FOR_FOREGROUND.with(|w| *w.borrow_mut() = Rc::downgrade(&state));
+    let _ = win::FOREGROUND_CHANGED.set(foreground_changed);
 
     let menu = Rc::new(RefCell::new(launcher::Menu::new()));
     let launcher = launcher::setup_launcher(menu.clone())?;
@@ -709,7 +751,7 @@ fn build_panels(
             tray: tray_model,
             slots: Vec::new(),
             last_rows: Vec::new(),
-            covered: false,
+            cover: 0,
         });
     }
     let mut s = state.borrow_mut();
@@ -1064,7 +1106,7 @@ fn place(p: &mut PanelSlot, own_pid: u32) {
     p.hwnd = h;
     tool_window(h, true);
     win::panel_on_top(h);
-    p.covered = false;
+    p.cover = 0;
 }
 
 /// Maximised windows stop above the panels (only when we are the shell:
@@ -1085,18 +1127,33 @@ fn apply_work_areas(s: &mut State) {
 }
 
 /// Let a full-screen window (a game, a video) cover the panel of its monitor.
+///
+/// The panel stays below that window for as long as it fills the screen, also
+/// while a window on another monitor (or one of ours) is in front: a panel
+/// that came back on top of a game would make Windows draw the game through
+/// the compositor again, a frame later. A window in front on the panel's own
+/// monitor decides anew.
 fn keep_on_top(s: &mut State) {
     let fg = win::foreground();
-    if fg == 0 || win::pid_of(fg) == s.own_pid {
-        return;
-    }
-    let fg_monitor = monitor_of(fg);
+    let other = fg != 0 && win::pid_of(fg) != s.own_pid;
+    let fg_monitor = if other { monitor_of(fg) } else { 0 };
     for p in s.panels.iter_mut().filter(|p| p.hwnd != 0) {
-        let full = (p.monitor.handle == 0 || p.monitor.handle == fg_monitor) && covers(fg, &p.monitor);
-        if full != p.covered {
-            p.covered = full;
-            if full {
-                win::panel_below(p.hwnd, fg);
+        let here = other && (p.monitor.handle == 0 || p.monitor.handle == fg_monitor);
+        let cover = if here {
+            if covers(fg, &p.monitor) {
+                fg
+            } else {
+                0
+            }
+        } else if still_covers(p.cover, &p.monitor) {
+            p.cover
+        } else {
+            0
+        };
+        if cover != p.cover {
+            p.cover = cover;
+            if cover != 0 {
+                win::panel_below(p.hwnd, cover);
             } else {
                 win::panel_on_top(p.hwnd);
             }
@@ -1105,7 +1162,7 @@ fn keep_on_top(s: &mut State) {
     // While a game or video fills a screen, Delfin shows nothing: let it run
     // on the efficient cores, out of the game's way.
     // (The setting is read only then: it changes rarely.)
-    let mut eco = s.panels.iter().any(|p| p.covered);
+    let mut eco = s.panels.iter().any(|p| p.cover != 0);
     if eco && !s.eco {
         eco = crate::config::Config::load().eco_games;
     }
