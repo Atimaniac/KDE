@@ -2116,6 +2116,7 @@ impl Settings {
         b.section(tr("Files"));
         b.switch(ico::IMAGE, tr("Open pictures, texts and archives in Delfin"), tr("From the file manager and the desktop"), self.cached.look.own_viewers, |s, on| s.change_look(|c| c.own_viewers = on));
         b.section(tr("Shell"));
+        b.switch(ico::CHIP, tr("Efficient cores during games"), tr("While a game or video fills the screen, Delfin runs slower on the efficient cores of the processor"), self.cached.look.eco_games, |s, on| s.change_look(|c| c.eco_games = on));
         b.switch(
             ico::SLIDERS,
             tr("Replace Windows Task Manager"),

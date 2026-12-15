@@ -927,6 +927,8 @@ const PL: &[(&str, &str)] = &[
     ("Private networks", "Sieci prywatne"),
     ("Public networks", "Sieci publiczne"),
     ("Work networks (domain)", "Sieci firmowe (domena)"),
+    ("Efficient cores during games", "Rdzenie energooszczędne podczas gier"),
+    ("While a game or video fills the screen, Delfin runs slower on the efficient cores of the processor", "Gdy gra lub film zajmuje cały ekran, Delfin działa wolniej, na energooszczędnych rdzeniach procesora"),
     ("Click again to confirm", "Kliknij ponownie, aby potwierdzić"),
     ("Click the tiles you want to see, then the pencil again.", "Kliknij kafelki, które chcesz widzieć, a potem znowu ołówek."),
     ("Minimized windows leave the taskbar and wait in the notification area", "Zminimalizowane okna znikają z paska zadań i czekają w obszarze powiadomień"),

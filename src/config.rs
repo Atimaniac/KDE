@@ -46,6 +46,8 @@ pub struct Config {
     /// Pictures, texts and archives open in Delfin's own windows (from the file
     /// manager and the desktop).
     pub own_viewers: bool,
+    /// The shell runs on the efficient cores while a game fills the screen.
+    pub eco_games: bool,
     /// The text editor: wrap long lines, and the size of its letters.
     pub edit_wrap: bool,
     pub edit_size: f32,
@@ -76,6 +78,7 @@ impl Default for Config {
             chrome: false,
             soft_icons: false,
             own_viewers: true,
+            eco_games: true,
             edit_wrap: true,
             edit_size: 14.0,
         }
@@ -139,6 +142,7 @@ impl Config {
                 "chrome" => c.chrome = v == "1",
                 "soft_icons" => c.soft_icons = v == "1",
                 "own_viewers" => c.own_viewers = v == "1",
+                "eco_games" => c.eco_games = v == "1",
                 "edit_wrap" => c.edit_wrap = v == "1",
                 "edit_size" => c.edit_size = v.parse::<f32>().unwrap_or(14.0).clamp(9.0, 48.0),
                 "frost_strength" => c.frost_strength = v.parse::<u8>().unwrap_or(45).min(100),
@@ -207,6 +211,7 @@ impl Config {
         s += &format!("tm_update_ms={}\n", self.tm_update_ms);
         s += &format!("frost={}\nfrost_strength={}\n", b(self.frost), self.frost_strength);
         s += &format!("chrome={}\nsoft_icons={}\n", b(self.chrome), b(self.soft_icons));
+        s += &format!("eco_games={}\n", b(self.eco_games));
         s += &format!("own_viewers={}\nedit_wrap={}\nedit_size={}\n", b(self.own_viewers), b(self.edit_wrap), self.edit_size);
         for p in &self.places {
             s += &format!("place={}\n", p.display());

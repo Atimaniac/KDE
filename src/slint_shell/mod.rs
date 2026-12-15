@@ -1104,7 +1104,11 @@ fn keep_on_top(s: &mut State) {
     }
     // While a game or video fills a screen, Delfin shows nothing: let it run
     // on the efficient cores, out of the game's way.
-    let eco = s.panels.iter().any(|p| p.covered);
+    // (The setting is read only then: it changes rarely.)
+    let mut eco = s.panels.iter().any(|p| p.covered);
+    if eco && !s.eco {
+        eco = crate::config::Config::load().eco_games;
+    }
     if eco != s.eco {
         s.eco = eco;
         win::eco(eco);
