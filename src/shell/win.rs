@@ -208,6 +208,23 @@ pub fn panel_below(panel: isize, fullscreen: isize) {
     }
 }
 
+/// Ask Windows to run this process slowly and on the efficient cores (EcoQoS),
+/// or as usual again.
+pub fn eco(on: bool) {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    };
+    let s = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: if on { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+    };
+    unsafe {
+        SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s as *const _ as *const _, std::mem::size_of_val(&s) as u32);
+    }
+}
+
 pub fn panel_on_top(panel: isize) {
     use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos;
     unsafe {
@@ -1221,5 +1238,22 @@ mod tests {
         assert_eq!(at(48, 5)[3], 0);
         // Nothing in it: left alone.
         assert_eq!(fit_icon(8, 8, vec![0; 256]).0, 8);
+    }
+}
+
+#[cfg(test)]
+mod eco_tests {
+    #[test]
+    fn eco_switches() {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessInformation, ProcessPowerThrottling, PROCESS_POWER_THROTTLING_STATE};
+        let read = || unsafe {
+            let mut s = PROCESS_POWER_THROTTLING_STATE { Version: 1, ControlMask: 0, StateMask: 0 };
+            GetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &mut s as *mut _ as *mut _, std::mem::size_of_val(&s) as u32);
+            s.StateMask
+        };
+        super::eco(true);
+        assert_eq!(read(), 1);
+        super::eco(false);
+        assert_eq!(read(), 0);
     }
 }

@@ -222,6 +222,8 @@ struct State {
     desks_shown: bool,
     /// The work areas we set (to give back on exit).
     work_areas_set: bool,
+    /// Running as EcoQoS while something covers a screen.
+    eco: bool,
     /// The default speakers (opened again now and then: the device can change).
     volume: Option<quick::Volume>,
     wifi: quick::Wifi,
@@ -402,6 +404,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         desks: vdesk::Desks::new(),
         desks_shown: false,
         work_areas_set: false,
+        eco: false,
         volume: quick::Volume::open(),
         wifi: quick::Wifi::start(),
         seconds: 0,
@@ -1098,6 +1101,14 @@ fn keep_on_top(s: &mut State) {
                 win::panel_on_top(p.hwnd);
             }
         }
+    }
+    // While a game or video fills a screen, Delfin shows nothing: let it run
+    // on the efficient cores, out of the game's way.
+    let eco = s.panels.iter().any(|p| p.covered);
+    if eco != s.eco {
+        s.eco = eco;
+        win::eco(eco);
+        crate::shell::shell_log(if eco { "full screen: Delfin on efficient cores" } else { "full screen ended: Delfin as usual" });
     }
 }
 
