@@ -998,6 +998,12 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
 /// last listed them. Windows tells the shell (`tray` has the window that hears it).
 pub static WINDOWS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// Where the button of each window is on the panels (screen pixels: left,
+/// top, right, bottom). Windows asks for it when a window is minimised or
+/// restored (`tray` has the window that hears it), to draw the window
+/// shrinking into its button or growing out of it.
+pub static MIN_RECTS: std::sync::Mutex<Vec<(isize, [i32; 4])>> = std::sync::Mutex::new(Vec::new());
+
 /// Run when Windows tells the shell that another window came to the front
 /// (the panels set it; called on the thread of `tray`'s window).
 pub static FOREGROUND_CHANGED: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();

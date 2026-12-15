@@ -317,6 +317,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     // doesn't handle them. Explorer reacts to them; without it, Delfin does.
     static SHELLHOOK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     let shellhook = *SHELLHOOK.get_or_init(|| RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()));
+    if msg == shellhook && wparam == 5 {
+        // HSHELL_GETMINRECT: Windows is about to draw a window going down
+        // to the taskbar or coming up from it, and asks where its button is.
+        // lParam points at the window and a rectangle of four 16-bit numbers
+        // (not a RECT) to fill in. Without an answer the window flies to a
+        // corner of the screen, or far off it.
+        #[repr(C)]
+        struct MinRect {
+            hwnd: HWND,
+            rc: [i16; 4],
+        }
+        let info = lparam as *mut MinRect;
+        if writable(info as *const c_void, std::mem::size_of::<MinRect>()) {
+            let h = (*info).hwnd as isize;
+            let rect = super::win::MIN_RECTS.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(w, _)| *w == h).map(|(_, r)| *r);
+            if let Some(r) = rect {
+                (*info).rc = [r[0] as i16, r[1] as i16, r[2] as i16, r[3] as i16];
+                return 1;
+            }
+        }
+        return 0;
+    }
     if msg == shellhook && wparam != 12 {
         super::win::WINDOWS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
         // HSHELL_WINDOWACTIVATED (4), HSHELL_RUDEAPPACTIVATED (0x8004: a
@@ -351,6 +373,35 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 #[link(name = "user32")]
 extern "system" {
     fn RegisterShellHookWindow(hwnd: HWND) -> i32;
+}
+
+/// Is this memory ours to write (a pointer handed to us in a message)?
+unsafe fn writable(p: *const c_void, len: usize) -> bool {
+    #[repr(C)]
+    struct MemoryInfo {
+        base: *mut c_void,
+        allocation_base: *mut c_void,
+        allocation_protect: u32,
+        partition: u16,
+        region_size: usize,
+        state: u32,
+        protect: u32,
+        kind: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn VirtualQuery(address: *const c_void, info: *mut MemoryInfo, len: usize) -> usize;
+    }
+    if p.is_null() {
+        return false;
+    }
+    let mut mi: MemoryInfo = std::mem::zeroed();
+    if VirtualQuery(p, &mut mi, std::mem::size_of::<MemoryInfo>()) == 0 {
+        return false;
+    }
+    // MEM_COMMIT; PAGE_READWRITE, PAGE_WRITECOPY or their EXECUTE kinds; no PAGE_GUARD.
+    let end = (mi.base as usize).saturating_add(mi.region_size);
+    mi.state == 0x1000 && mi.protect & (0x04 | 0x08 | 0x40 | 0x80) != 0 && mi.protect & 0x100 == 0 && (p as usize).saturating_add(len) <= end
 }
 
 /// SetTaskmanWindow is exported by user32 but missing from the SDK import

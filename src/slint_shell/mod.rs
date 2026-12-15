@@ -234,6 +234,12 @@ struct PanelSlot {
     last_rows: Vec<Row>,
     /// The full-screen window this panel went below (0: the panel is on top).
     cover: isize,
+    /// Where the panel says its task buttons are: slot id -> (left edge, width), logical pixels.
+    places: Rc<RefCell<HashMap<i32, (f32, f32)>>>,
+    /// The buttons the places were asked for, and how many more ticks to ask
+    /// again (a new button is laid out a moment after it is made).
+    placed: Vec<i32>,
+    ask_places: u8,
 }
 
 struct State {
@@ -260,6 +266,10 @@ struct State {
     desks: vdesk::Desks,
     /// Our desktops were in use on the last tick (Explorer wasn't running).
     desks_shown: bool,
+    /// The windows in the order their buttons stand on the panels: the order
+    /// they appeared in. (Windows lists them front to back, which changes
+    /// with every click: buttons must not jump about.)
+    task_order: Vec<isize>,
     /// The work areas we set (to give back on exit).
     work_areas_set: bool,
     /// Running as EcoQoS while something covers a screen.
@@ -446,6 +456,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         last_tray: Vec::new(),
         desks: vdesk::Desks::new(),
         desks_shown: false,
+        task_order: Vec::new(),
         work_areas_set: false,
         eco: false,
         over_game: Vec::new(),
@@ -557,6 +568,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             if tasks_due(&mut s) {
                 refresh_tasks(&mut s);
+                tell_min_rects(&mut s);
             }
             adopt_tray(&mut s);
             if TRAY_DIRTY.swap(false, Ordering::Relaxed) {
@@ -739,6 +751,14 @@ fn build_panels(
         ui.set_tasks(ModelRc::from(tasks.clone()));
         ui.set_tray(ModelRc::from(tray_model.clone()));
         wire_panel(&ui, i, state, menus, fly, extra);
+        let places: Rc<RefCell<HashMap<i32, (f32, f32)>>> = Rc::new(RefCell::new(HashMap::new()));
+        {
+            // (Only this map is touched: the panel may say it at any moment.)
+            let places = places.clone();
+            ui.on_task_placed(move |id, x, w| {
+                places.borrow_mut().insert(id, (x, w));
+            });
+        }
         {
             let s = state.borrow();
             ui.set_slim(s.look.slim);
@@ -757,6 +777,9 @@ fn build_panels(
             slots: Vec::new(),
             last_rows: Vec::new(),
             cover: 0,
+            places,
+            placed: Vec::new(),
+            ask_places: 0,
         });
     }
     let mut s = state.borrow_mut();
@@ -1368,6 +1391,42 @@ fn slot_of(s: &State, panel: usize, id: i32) -> Option<Slot> {
 
 /// The model id of a slot: the window handle, or -(pin index + 1).
 /// (Window handles fit in 32 bits on Windows.)
+/// Tell Windows (through `win::MIN_RECTS`) where the button of every window
+/// is, so that minimising and restoring are drawn into and out of it.
+fn tell_min_rects(s: &mut State) {
+    let mut rects: Vec<(isize, [i32; 4])> = Vec::new();
+    for p in s.panels.iter_mut().filter(|p| p.hwnd != 0) {
+        // Other buttons than last time: they move, and new ones are only laid
+        // out when the panel is next drawn. Ask where they are on the next ticks.
+        let ids: Vec<i32> = p.slots.iter().map(slot_id).collect();
+        if ids != p.placed {
+            p.placed = ids;
+            p.ask_places = 3;
+        } else if p.ask_places > 0 {
+            p.ask_places -= 1;
+            p.ui.set_pulse(p.ui.get_pulse().wrapping_add(1));
+        }
+        let scale = p.ui.window().scale_factor();
+        let m = p.monitor.rect;
+        let top = m[3] - (panel_h() * scale).round() as i32;
+        let mut places = p.places.borrow_mut();
+        // (Buttons that are gone.)
+        places.retain(|id, _| p.slots.iter().any(|slot| slot_id(slot) == *id));
+        for slot in &p.slots {
+            let Some(&(x, w)) = places.get(&slot_id(slot)) else { continue };
+            let rect = [m[0] + (x * scale).round() as i32, top, m[0] + ((x + w) * scale).round() as i32, m[3]];
+            match slot {
+                Slot::Window(h) => rects.push((*h, rect)),
+                Slot::Pin { windows, .. } => rects.extend(windows.iter().map(|h| (*h, rect))),
+            }
+        }
+    }
+    let mut shared = win::MIN_RECTS.lock().unwrap_or_else(|p| p.into_inner());
+    if *shared != rects {
+        *shared = rects;
+    }
+}
+
 fn slot_id(slot: &Slot) -> i32 {
     match slot {
         Slot::Window(h) => *h as i32,
@@ -1447,6 +1506,14 @@ fn refresh_tasks(s: &mut State) {
 
     let mut windows = win::task_windows(s.own_pid);
     shelve_minimized(s, &mut windows);
+    // Buttons keep their places: new windows go to the end.
+    s.task_order.retain(|h| windows.iter().any(|w| w.hwnd == *h));
+    for w in &windows {
+        if !s.task_order.contains(&w.hwnd) {
+            s.task_order.push(w.hwnd);
+        }
+    }
+    windows.sort_by_key(|w| s.task_order.iter().position(|h| *h == w.hwnd));
     let mut alive: HashSet<isize> = windows.iter().map(|w| w.hwnd).collect();
     alive.extend(&s.shelved);
     if s.big_icons.poll() {

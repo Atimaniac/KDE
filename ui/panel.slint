@@ -141,6 +141,7 @@ export component Panel inherits Window {
     default-font-size: 10pt;
 
     in property <bool> slim;            // a dock: large icons, no titles
+    in property <int> pulse;            // changed by the Rust side to be told again where the task buttons are
     in property <bool> centre;          // tasks in the middle
     in property <bool> tray-more;       // some icons of the notification area are hidden
     in property <bool> tray-open;       // all of them are shown now
@@ -183,6 +184,7 @@ export component Panel inherits Window {
     callback task-left(int);
     callback task-middle(int);
     callback task-right(int);
+    callback task-placed(int, length, length);  // a task's button: its id, left edge and width
     callback tray-click(int, int);   // id, kind: 0 left, 1 right, 2 double, 3 middle
     callback kbd-left();
     callback net-left();
@@ -237,6 +239,17 @@ export component Panel inherits Window {
 
         // Pinned apps (the icon alone) and open windows (icon and title).
         for t in root.tasks: button := PanelButton {
+            // Where the button is, for Windows: a window is minimised into
+            // its button and restored out of it.
+            property <int> task: t.id;
+            property <int> beat: root.pulse;
+            init => { root.task-placed(t.id, self.absolute-position.x, self.width); }
+            changed task => { root.task-placed(t.id, self.absolute-position.x, self.width); }
+            // (A button made a moment ago isn't laid out yet when it says
+            // where it is; the Rust side asks again once it is.)
+            changed beat => { root.task-placed(t.id, self.absolute-position.x, self.width); }
+            changed absolute-position => { root.task-placed(t.id, self.absolute-position.x, self.width); }
+            changed width => { root.task-placed(t.id, self.absolute-position.x, self.width); }
             min-width: root.slim ? 48px : 36px;
             preferred-width: root.slim ? 48px : t.running ? 172px : 36px;
             max-width: root.slim ? 48px : t.running ? 172px : 36px;
