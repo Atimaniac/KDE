@@ -2,11 +2,15 @@
 //! settings, calendar, notifications, menus…), chosen in Settings next to
 //! Aero.
 //!
-//! The pop-up itself is an OpenGL window, so it isn't moved or scaled frame
-//! by frame. Instead a picture of it is animated in a light layered GDI
-//! window on its own thread: when it opens, the real window waits invisible
-//! (alpha 0) until the animation ends; when it closes, its last frame fades
-//! / slides / shrinks away after the real window is gone.
+//! Opening: effects that keep the window's size (fade, slide, glide) move
+//! and fade the window itself, from a thread of their own, so what is in it
+//! shows from the first frame and nothing waits for a picture of it. Effects
+//! that scale (grow, spring) can't resize a window sixty times a second:
+//! they animate a picture of it in a light layered window while the real one
+//! waits invisible (alpha 0).
+//!
+//! Closing: the window goes at once; its last picture fades / slides /
+//! shrinks away in the layered window.
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -75,6 +79,7 @@ struct Shot {
     dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
+    bits: *const u32,
     w: i32,
     h: i32,
 }
@@ -82,18 +87,10 @@ struct Shot {
 impl Shot {
     /// Nothing drawn yet: every sampled pixel has the same colour.
     fn blank(&self) -> bool {
-        unsafe {
-            let first = GetPixel(self.dc, 0, 0);
-            let step = 7;
-            for y in (0..self.h).step_by((self.h / step).max(1) as usize) {
-                for x in (0..self.w).step_by((self.w / step).max(1) as usize) {
-                    if GetPixel(self.dc, x, y) != first {
-                        return false;
-                    }
-                }
-            }
-            true
-        }
+        let px = unsafe { std::slice::from_raw_parts(self.bits, (self.w * self.h) as usize) };
+        let first = px[0];
+        let (sx, sy) = ((self.w / 7).max(1) as usize, (self.h / 7).max(1) as usize);
+        (0..self.h as usize).step_by(sy).all(|y| (0..self.w as usize).step_by(sx).all(|x| px[y * self.w as usize + x] == first))
     }
 }
 
@@ -131,14 +128,28 @@ unsafe fn shot(h: HWND) -> Option<Shot> {
         return None;
     }
     let old = SelectObject(dc, bmp);
-    // PW_RENDERFULLCONTENT: what DWM shows, OpenGL included.
-    windows_sys::Win32::Storage::Xps::PrintWindow(h, dc, 2);
-    // Opaque everywhere (UpdateLayeredWindow wants premultiplied alpha).
     let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * hh) as usize);
+    let s = Shot { dc, bmp, old, bits: bits as *const u32, w, h: hh };
+    // Our windows draw with GDI, so their picture can be copied straight from
+    // them: a millisecond or two. Asking Windows to draw the window into the
+    // bitmap (PW_RENDERFULLCONTENT) takes ten times that; it is what is left
+    // when the copy shows nothing.
+    let from = GetWindowDC(h);
+    let copied = !from.is_null() && BitBlt(dc, 0, 0, w, hh, from, 0, 0, SRCCOPY) != 0;
+    if !from.is_null() {
+        ReleaseDC(h, from);
+    }
     for p in px.iter_mut() {
         *p |= 0xff00_0000;
     }
-    Some(Shot { dc, bmp, old, w, h: hh })
+    if !copied || s.blank() {
+        windows_sys::Win32::Storage::Xps::PrintWindow(h, dc, 2);
+        // Opaque everywhere (UpdateLayeredWindow wants premultiplied alpha).
+        for p in px.iter_mut() {
+            *p |= 0xff00_0000;
+        }
+    }
+    Some(s)
 }
 
 // ------------------------------------------------------------------ the animation
@@ -193,37 +204,103 @@ unsafe fn ghost_window(r: RECT) -> HWND {
     )
 }
 
-/// Draw the picture at `dst` with `alpha` into the ghost window.
-unsafe fn present(ghost: HWND, s: &Shot, dst: RECT, alpha: u8) {
-    let (w, h) = ((dst.right - dst.left).max(1), (dst.bottom - dst.top).max(1));
-    let screen = GetDC(null_mut());
-    let mem = CreateCompatibleDC(screen);
-    let mut bi: BITMAPINFO = std::mem::zeroed();
-    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    let mut bits: *mut c_void = null_mut();
-    let bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-    let old = SelectObject(mem, bmp);
-    SetStretchBltMode(mem, HALFTONE);
-    StretchBlt(mem, 0, 0, w, h, s.dc, 0, 0, s.w, s.h, SRCCOPY);
-    if !bits.is_null() {
-        let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-        for p in px.iter_mut() {
-            *p |= 0xff00_0000;
+/// What draws the frames of one effect into the ghost window.
+///
+/// A picture that keeps its size (fade, slide, glide) is handed to Windows
+/// once; every further frame only says where it is and how see-through, which
+/// costs next to nothing. (It used to be copied and smoothed afresh for every
+/// frame: on a full-screen menu that is two million pixels a frame, and the
+/// effect showed a handful of frames instead of sixty a second.) A picture
+/// that is scaled (grow, spring) is scaled into one bitmap made at the start.
+struct Painter {
+    ghost: HWND,
+    /// The picture is in the ghost window at its own size.
+    placed: bool,
+    /// For scaled frames: a bitmap as large as the largest frame.
+    scratch: Option<Scratch>,
+}
+
+struct Scratch {
+    dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u32,
+    w: i32,
+    h: i32,
+}
+
+impl Drop for Painter {
+    fn drop(&mut self) {
+        if let Some(sc) = self.scratch.take() {
+            unsafe {
+                SelectObject(sc.dc, sc.old);
+                DeleteObject(sc.bmp);
+                DeleteDC(sc.dc);
+            }
         }
     }
-    let src = POINT { x: 0, y: 0 };
-    let pos = POINT { x: dst.left, y: dst.top };
-    let size = SIZE { cx: w, cy: h };
-    let blend = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: 1 /* AC_SRC_ALPHA */ };
-    UpdateLayeredWindow(ghost, screen, &pos, &size, mem, &src, 0, &blend, ULW_ALPHA);
-    SelectObject(mem, old);
-    DeleteObject(bmp);
-    DeleteDC(mem);
-    ReleaseDC(null_mut(), screen);
+}
+
+impl Painter {
+    fn new(ghost: HWND) -> Self {
+        Painter { ghost, placed: false, scratch: None }
+    }
+
+    /// Draw the picture at `dst` with `alpha`.
+    unsafe fn present(&mut self, s: &Shot, dst: RECT, alpha: u8) {
+        let (w, h) = ((dst.right - dst.left).max(1), (dst.bottom - dst.top).max(1));
+        let pos = POINT { x: dst.left, y: dst.top };
+        let src = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: 1 /* AC_SRC_ALPHA */ };
+        if w == s.w && h == s.h {
+            if self.placed {
+                // Only where and how see-through: the picture is there already.
+                UpdateLayeredWindow(self.ghost, null_mut(), &pos, null(), null_mut(), null(), 0, &blend, ULW_ALPHA);
+            } else {
+                let size = SIZE { cx: w, cy: h };
+                UpdateLayeredWindow(self.ghost, null_mut(), &pos, &size, s.dc, &src, 0, &blend, ULW_ALPHA);
+                self.placed = true;
+            }
+            return;
+        }
+        // Scaled: into the scratch bitmap (made once, a little larger than the
+        // picture: "spring" overshoots).
+        self.placed = false;
+        if self.scratch.as_ref().is_none_or(|sc| sc.w < w || sc.h < h) {
+            self.scratch = None;
+            let (sw, sh) = ((s.w * 11 / 10).max(w), (s.h * 11 / 10).max(h));
+            let screen = GetDC(null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let mut bi: BITMAPINFO = std::mem::zeroed();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = sw;
+            bi.bmiHeader.biHeight = -sh;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            let mut bits: *mut c_void = null_mut();
+            let bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            ReleaseDC(null_mut(), screen);
+            if bmp.is_null() || bits.is_null() {
+                DeleteDC(dc);
+                return;
+            }
+            let old = SelectObject(dc, bmp);
+            // Fast scaling: each frame is on screen for a sixtieth of a second.
+            SetStretchBltMode(dc, COLORONCOLOR);
+            self.scratch = Some(Scratch { dc, bmp, old, bits: bits as *mut u32, w: sw, h: sh });
+        }
+        let Some(sc) = &self.scratch else { return };
+        StretchBlt(sc.dc, 0, 0, w, h, s.dc, 0, 0, s.w, s.h, SRCCOPY);
+        // Opaque (UpdateLayeredWindow wants premultiplied alpha): the part drawn.
+        for y in 0..h {
+            let row = std::slice::from_raw_parts_mut(sc.bits.add((y * sc.w) as usize), w as usize);
+            for p in row.iter_mut() {
+                *p |= 0xff00_0000;
+            }
+        }
+        let size = SIZE { cx: w, cy: h };
+        UpdateLayeredWindow(self.ghost, null_mut(), &pos, &size, sc.dc, &src, 0, &blend, ULW_ALPHA);
+    }
 }
 
 /// Run the effect with the picture; `opening` plays it forward.
@@ -232,13 +309,14 @@ unsafe fn play(s: &Shot, r: RECT, e: Effect, opening: bool) {
     if ghost.is_null() {
         return;
     }
+    let mut painter = Painter::new(ghost);
     let d = duration();
     let start = Instant::now();
     loop {
         let k = (start.elapsed().as_secs_f32() / d.as_secs_f32()).min(1.0);
         let t = if opening { k } else { 1.0 - k };
         let (dst, a) = frame(e, t, r);
-        present(ghost, s, dst, a);
+        painter.present(s, dst, a);
         if k == 1.0 {
             break;
         }
@@ -261,6 +339,66 @@ unsafe fn play(s: &Shot, r: RECT, e: Effect, opening: bool) {
     DestroyWindow(ghost);
 }
 
+/// Which opening of a window is the current one: a pop-up closed or opened
+/// again while its opening still plays must not be moved by the old one.
+static TURNS: std::sync::Mutex<Vec<(isize, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// A new opening or closing of the window begins; its number.
+fn next_turn(h: HWND) -> u64 {
+    let mut t = TURNS.lock().unwrap_or_else(|p| p.into_inner());
+    t.retain(|(w, _)| unsafe { IsWindow(*w as HWND) != 0 });
+    match t.iter_mut().find(|(w, _)| *w == h as isize) {
+        Some((_, n)) => {
+            *n += 1;
+            *n
+        }
+        None => {
+            t.push((h as isize, 1));
+            1
+        }
+    }
+}
+
+fn turn_is(h: HWND, turn: u64) -> bool {
+    TURNS.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|(w, n)| *w == h as isize && *n == turn)
+}
+
+/// The effect on the window itself: where it is and how see-through, frame by
+/// frame. For effects that keep its size. False: overtaken, it stopped.
+unsafe fn play_live(h: HWND, r: RECT, e: Effect, turn: u64) -> bool {
+    let d = duration();
+    let start = Instant::now();
+    loop {
+        if IsWindow(h) == 0 || !turn_is(h, turn) {
+            return false;
+        }
+        let k = (start.elapsed().as_secs_f32() / d.as_secs_f32()).min(1.0);
+        let (dst, a) = frame(e, k, r);
+        SetLayeredWindowAttributes(h, 0, a, LWA_ALPHA);
+        // (Asked of the window's own thread without waiting for it: it may be
+        // busy drawing the window for the first time.)
+        SetWindowPos(h, null_mut(), dst.left, dst.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        if k == 1.0 {
+            break;
+        }
+        let waited = Instant::now();
+        if windows_sys::Win32::Graphics::Dwm::DwmFlush() != 0 || waited.elapsed() < Duration::from_millis(1) {
+            std::thread::sleep(Duration::from_millis(7));
+        }
+    }
+    true
+}
+
+/// The opening is over: the window is an ordinary, opaque one again.
+unsafe fn settle(h: HWND) {
+    if IsWindow(h) != 0 {
+        SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
+        RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+    }
+}
+
 /// A pop-up is about to be shown: start it invisible and play the opening.
 /// Called by `win::reveal_popup` just before ShowWindow.
 pub fn prepare_open(h: HWND) {
@@ -268,22 +406,39 @@ pub fn prepare_open(h: HWND) {
     if e == Effect::None {
         return;
     }
+    let mut r: RECT = unsafe { std::mem::zeroed() };
     unsafe {
+        // Where it is to end up (before anything moves it).
+        GetWindowRect(h, &mut r);
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
         SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED as isize);
         SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
     }
     let hw = h as isize;
+    let turn = next_turn(h);
+    if matches!(e, Effect::Fade | Effect::Slide | Effect::Glide) {
+        std::thread::spawn(move || unsafe {
+            let h = hw as HWND;
+            // (Opened again meanwhile: that opening has the window now.)
+            if !play_live(h, r, e, turn) && IsWindow(h) != 0 && IsWindowVisible(h) != 0 {
+                return;
+            }
+            if IsWindow(h) != 0 {
+                // Exactly where it belongs, whatever the last frame said.
+                SetWindowPos(h, null_mut(), r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+            settle(h);
+        });
+        return;
+    }
     std::thread::spawn(move || unsafe {
         let h = hw as HWND;
-        // Take its picture as soon as it has drawn something (a frame takes
-        // ~8 ms); a fixed wait used to hold every pop-up back by 45 ms.
-        let mut r: RECT = std::mem::zeroed();
+        // Take its picture as soon as it has drawn something.
         let mut pic = None;
         let begin = Instant::now();
         while begin.elapsed() < Duration::from_millis(50) {
-            std::thread::sleep(Duration::from_millis(10));
-            GetWindowRect(h, &mut r);
+            // (The window draws itself when its thread is next free: soon.)
+            std::thread::sleep(Duration::from_millis(3));
             pic = shot(h);
             if pic.as_ref().is_some_and(|s| !s.blank()) {
                 break;
@@ -292,12 +447,7 @@ pub fn prepare_open(h: HWND) {
         if let Some(s) = pic {
             play(&s, r, e, true);
         }
-        if IsWindow(h) != 0 {
-            SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
-            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
-            RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
-        }
+        settle(h);
     });
 }
 
@@ -318,6 +468,8 @@ pub fn play_close(title: &str) {
         GetWindowRect(h, &mut r);
         let Some(s) = shot(h) else { return };
         // The real window disappears at once; the picture plays the effect.
+        // (An opening still playing stops.)
+        next_turn(h);
         ShowWindow(h, SW_HIDE);
         let s = SendShot(s);
         std::thread::spawn(move || {

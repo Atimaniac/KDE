@@ -200,17 +200,31 @@ thread_local! {
     static FOR_FOREGROUND: RefCell<std::rc::Weak<RefCell<State>>> = const { RefCell::new(std::rc::Weak::new()) };
 }
 
-/// Another window came to the front (Windows told the shell, see `tray`):
-/// let a full-screen one cover its panel now rather than at the next tick.
-/// Called on any thread.
+/// A window was made, is gone or came to the front (Windows told the shell,
+/// see `tray`): let a full-screen one cover its panel, and show the task
+/// buttons as they are, now rather than at the next tick (a quarter of a
+/// second is a delay one sees). Called on any thread.
 fn foreground_changed() {
-    let _ = slint::invoke_from_event_loop(|| {
+    // (Several messages in a row: one look.)
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let asked = slint::invoke_from_event_loop(|| {
+        ASKED.store(false, Ordering::Relaxed);
         let Some(state) = FOR_FOREGROUND.with(|w| w.borrow().upgrade()) else { return };
         // Busy (we are inside a tick): that tick or the next one does it.
         if let Ok(mut s) = state.try_borrow_mut() {
             keep_on_top(&mut s);
+            if tasks_due(&mut s) {
+                refresh_tasks(&mut s);
+                tell_min_rects(&mut s);
+            }
         };
     });
+    if asked.is_err() {
+        ASKED.store(false, Ordering::Relaxed);
+    }
 }
 
 // ---------------------------------------------------------------- state

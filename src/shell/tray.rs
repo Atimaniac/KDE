@@ -341,9 +341,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     if msg == shellhook && wparam != 12 {
         super::win::WINDOWS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
-        // HSHELL_WINDOWACTIVATED (4), HSHELL_RUDEAPPACTIVATED (0x8004: a
-        // full-screen window): the panels make way at once.
-        if wparam == 4 || wparam == 0x8004 {
+        // A window was made (1), is gone (2), came to the front (4, 0x8004: a
+        // full-screen one): the panels show it, and make way, at once.
+        if matches!(wparam, 1 | 2 | 4 | 0x8004) {
             if let Some(f) = super::win::FOREGROUND_CHANGED.get() {
                 f();
             }
