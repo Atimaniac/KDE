@@ -1523,7 +1523,9 @@ fn refresh_tasks(s: &mut State) {
 
     let fg = win::foreground();
     if fg != 0 && win::pid_of(fg) != s.own_pid {
-        s.last_fg = fg;
+        // (A dialog of a program in front: the window it belongs to is the
+        // one with the button.)
+        s.last_fg = win::root_owner(fg);
     }
 
     let mut windows = win::task_windows(s.own_pid);

@@ -128,11 +128,29 @@ pub fn pid_of(h: isize) -> u32 {
     pid
 }
 
+/// Restore a minimised window, or minimise one. Windows refuses that for a
+/// window of a program that runs as administrator (the shell doesn't): such a
+/// window stayed down however often its button was clicked. It is asked to
+/// do it itself then, as its own title bar would ask it.
+unsafe fn show_state(hwnd: HWND, minimised: bool) {
+    ShowWindow(hwnd, if minimised { 6 /* SW_MINIMIZE */ } else { 9 /* SW_RESTORE */ });
+    if (IsIconic(hwnd) != 0) != minimised {
+        // WM_SYSCOMMAND: SC_MINIMIZE, SC_RESTORE
+        PostMessageW(hwnd, 0x0112, if minimised { 0xF020 } else { 0xF120 }, 0);
+    }
+}
+
+/// The window a dialog or another owned window belongs to (itself, if none).
+pub fn root_owner(h: isize) -> isize {
+    let owner = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetAncestor(h as HWND, 3 /* GA_ROOTOWNER */) };
+    if owner.is_null() { h } else { owner as isize }
+}
+
 pub fn activate(h: isize) {
     let hwnd = h as HWND;
     unsafe {
         if IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, 9 /* SW_RESTORE */);
+            show_state(hwnd, false);
         }
         SetForegroundWindow(hwnd);
     }
@@ -140,13 +158,13 @@ pub fn activate(h: isize) {
 
 pub fn minimize(h: isize) {
     unsafe {
-        ShowWindow(h as HWND, 6 /* SW_MINIMIZE */);
+        show_state(h as HWND, true);
     }
 }
 
 pub fn restore(h: isize) {
     unsafe {
-        ShowWindow(h as HWND, 9 /* SW_RESTORE */);
+        show_state(h as HWND, false);
     }
 }
 
@@ -1071,7 +1089,7 @@ pub fn switch_to(h: isize) {
     unsafe {
         mask_alt_menu();
         if IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, 9 /* SW_RESTORE */);
+            show_state(hwnd, false);
         }
         SetForegroundWindow(hwnd);
         if GetForegroundWindow() != hwnd {
