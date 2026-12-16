@@ -126,6 +126,14 @@ fn item_of(p: &Path) -> Option<IShellItem> {
     children(&parent).ok()?.into_iter().find(|c| shown_name(c, devices).is_some_and(|n| n.to_lowercase() == wanted))
 }
 
+/// The name the shell knows something under `::PC` by (to drag it, or drop onto it).
+pub fn shell_name(p: &Path) -> Option<String> {
+    if let Some((name, _)) = known(p) {
+        return Some(name);
+    }
+    name_of(&item_of(p)?, SIGDN_DESKTOPABSOLUTEPARSING)
+}
+
 fn size_text(bytes: u64) -> String {
     crate::fsops::fmt_size(bytes)
 }

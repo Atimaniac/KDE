@@ -254,7 +254,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
                 let (from, to) = (PathBuf::from(from.as_str()), PathBuf::from(to.as_str()));
-                let result = if device::is_device(&from) || device::is_device(&to) { device::copy_to(&[from], &to) } else { fsops::paste(&[from], &to, false) };
+                // (On a thread of its own, as the window does it.)
+                let result = std::thread::spawn(move || if device::is_device(&from) || device::is_device(&to) { device::copy_to(&[from], &to) } else { fsops::paste(&[from], &to, false) })
+                    .join()
+                    .unwrap_or_else(|_| Err("the copying thread failed".into()));
                 watching.store(false, std::sync::atomic::Ordering::Relaxed);
                 let _ = watcher.join();
                 format!("{result:?}\n{}\n", seen.lock().unwrap().join("\n"))

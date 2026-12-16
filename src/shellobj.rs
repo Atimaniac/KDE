@@ -21,7 +21,9 @@ impl Drop for Pidl {
 
 pub fn pidl(path: &Path) -> Option<Pidl> {
     let mut p: *mut ITEMIDLIST = std::ptr::null_mut();
-    unsafe { SHParseDisplayName(&HSTRING::from(path.as_os_str()), None, &mut p, 0, None).ok()? };
+    // (On a phone or the like: by the name the shell knows it under.)
+    let name = if crate::device::is_device(path) { HSTRING::from(crate::device::shell_name(path)?) } else { HSTRING::from(path.as_os_str()) };
+    unsafe { SHParseDisplayName(&name, None, &mut p, 0, None).ok()? };
     (!p.is_null()).then_some(Pidl(p))
 }
 

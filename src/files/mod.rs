@@ -389,7 +389,7 @@ impl Files {
                 let paths: Vec<PathBuf> = text
                     .lines()
                     .map(|l| PathBuf::from(l.trim().trim_matches('"')))
-                    .filter(|p| p.is_absolute() && p.exists())
+                    .filter(|p| p.is_absolute() && p.exists() || crate::device::is_device(p) && !crate::device::is_root(p))
                     .collect();
                 (paths, false)
             }
@@ -477,8 +477,9 @@ impl Files {
             let devices_only = sel.iter().all(|p| crate::device::is_device(p));
             match &a {
                 Action::Copy if !sel.is_empty() && !on_root => {
-                    // Kept here, not on the Windows clipboard: other programs can't read a device's path.
-                    shellops::clear_clipboard();
+                    // On the Windows clipboard as text (other programs can't take files
+                    // from a device's path): another Delfin window pastes from it.
+                    shellops::set_text(&joined(&sel));
                     let n = sel.len();
                     self.clip = Some(Clip { paths: sel, cut: false });
                     return self.info(format!("{}: {n}", tr("Copied")));
