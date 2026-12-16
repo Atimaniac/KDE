@@ -72,6 +72,17 @@ fn we_are_shell() -> bool {
     super::win::find_class("Shell_TrayWnd").is_some_and(|h| super::win::pid_of(h) == std::process::id())
 }
 
+static WATCHER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+static WINDOW_MADE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Windows told the shell that a window was made: look now.
+pub fn window_made() {
+    WINDOW_MADE.store(true, Ordering::Relaxed);
+    if let Some(t) = WATCHER.get() {
+        t.unpark();
+    }
+}
+
 /// Start watching (once per process; it does nothing while Explorer is the shell).
 pub fn start() {
     if STARTED.swap(true, Ordering::Relaxed) {
@@ -87,8 +98,20 @@ pub fn start() {
             let mut known: Vec<isize> = explorer_windows();
             // New windows wait a moment: Explorer navigates and selects after it shows.
             let mut pending: Vec<(isize, Instant)> = Vec::new();
+            let _ = WATCHER.set(std::thread::current());
+            let mut busy = Instant::now();
             loop {
-                std::thread::sleep(Duration::from_millis(250));
+                // Four looks a second for a while after a window was made
+                // (Windows tells the shell, see `tray`), or while one waits;
+                // else asleep, with a look now and then should a message be lost.
+                if pending.is_empty() && busy.elapsed() > Duration::from_secs(3) {
+                    std::thread::park_timeout(Duration::from_secs(5));
+                    if WINDOW_MADE.swap(false, Ordering::Relaxed) {
+                        busy = Instant::now();
+                    }
+                } else {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
                 let now = explorer_windows();
                 known.retain(|h| now.contains(h));
                 if pending.is_empty() && now.iter().all(|h| known.contains(h)) {

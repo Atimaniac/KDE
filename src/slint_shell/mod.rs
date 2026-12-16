@@ -436,6 +436,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     crate::shell::shell_log("started");
+    // A fault in the program ends the shell without a word (and Windows
+    // starts Explorer): the log says what it was and where.
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        crate::shell::shell_log(&format!("PANIC on thread {:?}: {info}", thread.name().unwrap_or("?")));
+        before(info);
+    }));
     crate::glass::still();
     sysevents::start();
     explorer_catch::start();
@@ -1541,16 +1549,19 @@ fn refresh_tasks(s: &mut State) {
         s.desks.track(&visible);
     }
 
-    // Window icons: new windows at once; the others every 2 s (asking a
-    // window for its icon is a message round trip), re-read only when the
-    // window's HICON changed.
+    // Window icons: new windows at once; the others when Windows says they
+    // changed. Asking a window for its icon is a message to its program and
+    // back: it wakes a program that sleeps in the background, and waits for
+    // one that is busy. (All of them were asked every 2 s.) Beside Explorer
+    // nobody tells us: every 10 s there.
     s.win_icons.retain(|h, _| alive.contains(h));
-    let recheck = s.icons_at.elapsed() >= Duration::from_secs(2);
+    let redrawn = std::mem::take(&mut *win::REDRAWN.lock().unwrap_or_else(|p| p.into_inner()));
+    let recheck = s.tray_shared.is_none() && s.icons_at.elapsed() >= Duration::from_secs(10);
     if recheck {
         s.icons_at = Instant::now();
     }
     for w in &windows {
-        if !recheck && s.win_icons.contains_key(&w.hwnd) {
+        if !recheck && !redrawn.contains(&w.hwnd) && s.win_icons.contains_key(&w.hwnd) {
             continue;
         }
         let hicon = win::window_icon(w.hwnd);

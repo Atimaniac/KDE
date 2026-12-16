@@ -944,6 +944,9 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::UI::WindowsAndMessaging::{SetTimer, SetWindowsHookExW, UnhookWindowsHookEx};
         let install = || SetWindowsHookExW(13 /* WH_KEYBOARD_LL */, Some(switch_hook), GetModuleHandleW(null()), 0);
+        // Every key pressed anywhere waits for this thread to answer: it goes
+        // ahead of everything else, so a busy processor doesn't delay typing.
+        windows_sys::Win32::System::Threading::SetThreadPriority(windows_sys::Win32::System::Threading::GetCurrentThread(), 15 /* THREAD_PRIORITY_TIME_CRITICAL */);
         let mut hook = install();
         // Windows removes a low-level hook without telling anyone if it was ever
         // too slow; put it back every 5 s to be safe.
@@ -997,6 +1000,10 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
 /// A window came, went, came to the front or changed its title since the panel
 /// last listed them. Windows tells the shell (`tray` has the window that hears it).
 pub static WINDOWS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Windows that changed their title or icon, or flash, since the panel last
+/// looked (Windows tells the shell): only these are asked for their icon again.
+pub static REDRAWN: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
 
 /// Where the button of each window is on the panels (screen pixels: left,
 /// top, right, bottom). Windows asks for it when a window is minimised or

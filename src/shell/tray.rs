@@ -341,8 +341,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     if msg == shellhook && wparam != 12 {
         super::win::WINDOWS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+        // HSHELL_REDRAW (6), HSHELL_FLASH (0x8006): the title or the icon of
+        // the window in lParam changed.
+        if matches!(wparam, 6 | 0x8006) {
+            let mut list = super::win::REDRAWN.lock().unwrap_or_else(|p| p.into_inner());
+            if !list.contains(&lparam) && list.len() < 256 {
+                list.push(lparam);
+            }
+        }
         // A window was made (1), is gone (2), came to the front (4, 0x8004: a
         // full-screen one): the panels show it, and make way, at once.
+        if wparam == 1 {
+            super::explorer_catch::window_made();
+        }
         if matches!(wparam, 1 | 2 | 4 | 0x8004) {
             if let Some(f) = super::win::FOREGROUND_CHANGED.get() {
                 f();
