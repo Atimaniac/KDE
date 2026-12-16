@@ -459,6 +459,10 @@ export component FileManager inherits Window {
     in property <string> message;
     in property <bool> message-is-error;
     in property <bool> busy;
+    // Copying or moving: how far (0..1; below 0: none), and what is said about it.
+    in property <float> progress: -1;
+    in property <string> progress-text;
+    callback stop-copying();
     in property <bool> has-space;
     in property <float> used;
     in property <string> free;
@@ -924,13 +928,56 @@ export component FileManager inherits Window {
                     font-size: 9pt;
                     vertical-alignment: center;
                 }
-                Text {
+                if root.progress < 0: Text {
                     horizontal-stretch: 1;
                     text: root.busy ? root.texts.working : root.message;
                     color: !root.busy && root.message-is-error ? Theme.danger : Theme.accent;
                     font-size: 9pt;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+                // Copying: a bar with what is being copied on it, and a cross to stop it.
+                if root.progress >= 0: Rectangle {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width - 28px;
+                        height: 18px;
+                        border-radius: 4px;
+                        background: Theme.field;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * Math.clamp(root.progress, 0, 1);
+                            background: Theme.accent.with-alpha(0.6);
+                        }
+                        Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            text: root.progress-text;
+                            color: Theme.text;
+                            font-size: 8.5pt;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        x: parent.width - 22px;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 4px;
+                        background: stop.has-hover ? #da4453 : transparent;
+                        stop := TouchArea { clicked => { root.stop-copying(); } }
+                        Path {
+                            width: 10px;
+                            height: 10px;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            stroke: Theme.text;
+                            stroke-width: 2px;
+                            commands: "M4 4 L20 20 M20 4 L4 20";
+                        }
+                    }
                 }
                 if root.has-space: Rectangle {
                     width: 160px;

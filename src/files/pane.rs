@@ -164,6 +164,16 @@ impl Pane {
         self.load_seq += 1;
         let (seq, dir, tx) = (self.load_seq, self.cwd.clone(), self.load_tx.clone());
         std::thread::spawn(move || {
+            // "This PC", or a phone or the like: the shell lists it.
+            if crate::device::is_device(&dir) {
+                // (What is found so far is shown while the rest is read.)
+                let part = tx.clone();
+                let entries = crate::device::list_with(&dir, &mut |found| {
+                    let _ = part.send(Loaded { seq, entries: Ok(found.to_vec()), space: None });
+                });
+                let _ = tx.send(Loaded { seq, entries, space: None });
+                return;
+            }
             // An archive, or a folder in one.
             let inside = if dir.is_dir() { None } else { crate::inside::split(&dir) };
             let space = crate::platform::space(inside.as_ref().and_then(|i| i.0.parent()).unwrap_or(&dir));
@@ -320,6 +330,13 @@ impl Pane {
     }
 
     pub fn up(&mut self, cfg: &Config) {
+        // (Above a drive is "This PC"; above that, nothing.)
+        if crate::device::is_root(&self.cwd) {
+            return;
+        }
+        if self.cwd.parent().is_none() && self.cwd.is_dir() {
+            return self.navigate(PathBuf::from(crate::device::ROOT), cfg);
+        }
         if let Some(parent) = self.cwd.parent().map(Path::to_path_buf) {
             self.navigate(parent, cfg);
         }

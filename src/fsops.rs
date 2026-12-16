@@ -15,6 +15,7 @@ pub enum SortBy {
     Type,
 }
 
+#[derive(Clone)]
 pub struct Entry {
     pub name: String,
     pub path: PathBuf,
@@ -23,6 +24,8 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
     pub hidden: bool,
     pub ext: String,
+    /// Said about it beside its name ("12 GB free of 64 GB" of a drive).
+    pub note: String,
 }
 
 pub fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
@@ -54,6 +57,7 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
             modified: md.modified().ok(),
             hidden,
             ext,
+            note: String::new(),
         });
     }
     Ok(out)
@@ -189,7 +193,117 @@ pub fn unique_dest(dir: &Path, name: &OsStr) -> PathBuf {
     }
 }
 
+/// How far the copying and moving of this window has come, for the bar at
+/// the bottom of it. (Each window is a program of its own.)
+pub mod progress {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Mutex;
+
+    static TOTAL: AtomicU64 = AtomicU64::new(0);
+    static DONE: AtomicU64 = AtomicU64::new(0);
+    static STOP: AtomicBool = AtomicBool::new(false);
+    /// The numbers are steps of the shell's work, not bytes (a copy from or to a phone).
+    static STEPS: AtomicBool = AtomicBool::new(false);
+    static NAME: Mutex<String> = Mutex::new(String::new());
+
+    /// So many bytes more are going to be copied.
+    pub fn expect(bytes: u64) {
+        TOTAL.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub fn add(bytes: u64) {
+        DONE.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// The shell says how far its copying is: so many steps of so many.
+    pub fn steps(done: u64, total: u64) {
+        STEPS.store(true, Ordering::Relaxed);
+        DONE.store(done, Ordering::Relaxed);
+        TOTAL.store(total.max(1), Ordering::Relaxed);
+    }
+
+    /// The numbers are bytes.
+    pub fn in_bytes() -> bool {
+        !STEPS.load(Ordering::Relaxed)
+    }
+
+    pub fn file(name: &str) {
+        *NAME.lock().unwrap_or_else(|p| p.into_inner()) = name.to_string();
+    }
+
+    /// Bytes copied, bytes in all, the file being copied. `None`: nothing is being copied.
+    pub fn now() -> Option<(u64, u64, String)> {
+        let total = TOTAL.load(Ordering::Relaxed);
+        (total > 0).then(|| (DONE.load(Ordering::Relaxed).min(total), total, NAME.lock().unwrap_or_else(|p| p.into_inner()).clone()))
+    }
+
+    /// The user wants it to end: the file being copied is given up, no more are begun.
+    pub fn stop() {
+        STOP.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stopped() -> bool {
+        STOP.load(Ordering::Relaxed)
+    }
+
+    /// All of it is over.
+    pub fn clear() {
+        TOTAL.store(0, Ordering::Relaxed);
+        DONE.store(0, Ordering::Relaxed);
+        STOP.store(false, Ordering::Relaxed);
+        STEPS.store(false, Ordering::Relaxed);
+        NAME.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    }
+}
+
+/// How many bytes copying this file or folder writes.
+pub fn size_of(p: &Path) -> u64 {
+    match fs::symlink_metadata(p) {
+        Ok(md) if md.is_dir() => fs::read_dir(p).into_iter().flatten().flatten().map(|e| size_of(&e.path())).sum(),
+        Ok(md) => md.len(),
+        Err(_) => 0,
+    }
+}
+
+fn stopped_error() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, crate::i18n::tr("Stopped"))
+}
+
+/// Copy one file as Windows does (with its times and attributes), saying how far it is.
+#[cfg(windows)]
+fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::CopyFileExW;
+    // Called by Windows now and then with the bytes of this file copied so far.
+    unsafe extern "system" fn step(_total: i64, copied: i64, _: i64, _: i64, _: u32, _: u32, _: *mut std::ffi::c_void, _: *mut std::ffi::c_void, data: *const std::ffi::c_void) -> u32 {
+        let seen = &mut *(data as *mut i64);
+        progress::add((copied - *seen).max(0) as u64);
+        *seen = copied;
+        if progress::stopped() { 1 /* PROGRESS_CANCEL */ } else { 0 /* PROGRESS_CONTINUE */ }
+    }
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
+    progress::file(&src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let mut seen = 0i64;
+    let ok = unsafe { CopyFileExW(wide(src).as_ptr(), wide(dst).as_ptr(), Some(step), &mut seen as *mut i64 as *const _, std::ptr::null_mut(), 0) };
+    if ok != 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    // (Given up half way: Windows has taken the half file away.)
+    if progress::stopped() { Err(stopped_error()) } else { Err(e) }
+}
+
+#[cfg(not(windows))]
+fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+    let n = fs::copy(src, dst)?;
+    progress::add(n);
+    Ok(())
+}
+
 pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+    if progress::stopped() {
+        return Err(stopped_error());
+    }
     let md = fs::symlink_metadata(src)?;
     if md.is_dir() {
         fs::create_dir_all(dst)?;
@@ -199,7 +313,7 @@ pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
         }
         Ok(())
     } else {
-        fs::copy(src, dst).map(|_| ())
+        copy_file(src, dst)
     }
 }
 
@@ -222,6 +336,9 @@ pub fn remove_path(p: &Path) -> io::Result<()> {
 
 /// Copy or move `paths` into `dest`. Runs on a worker thread.
 pub fn paste(paths: &[PathBuf], dest: &Path, cut: bool) -> Result<String, String> {
+    // How much there is to copy, for the bar (a move on the same drive copies nothing).
+    let same_drive = |a: &Path, b: &Path| a.components().next() == b.components().next();
+    progress::expect(paths.iter().filter(|p| !(cut && same_drive(p, dest))).map(|p| size_of(p)).sum());
     let mut n = 0;
     for src in paths {
         let Some(name) = src.file_name() else {

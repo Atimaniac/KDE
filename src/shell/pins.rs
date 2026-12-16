@@ -59,13 +59,27 @@ impl Pin {
     }
 
     /// Does this window's program belong to this pin?
-    pub fn owns(&self, window_exe: &str) -> bool {
+    pub fn owns(&self, window_exe: &str, title: &str) -> bool {
         match &self.exe {
             Some(e) if e.starts_with("pkg:") => super::win::package_key_of_exe(window_exe).is_some_and(|k| k == e[4..]),
             Some(e) if e.starts_with('\\') => window_exe.ends_with(e.as_str()),
-            Some(e) => window_exe == e,
+            Some(e) => window_exe == e || self.launches(e, window_exe, title),
             None => false,
         }
+    }
+
+    /// The pin starts a launcher that starts the real program and ends: the
+    /// window belongs to another file in the same folder. It is this pin's
+    /// when it carries the pin's name (in its title or its file name).
+    fn launches(&self, pin_exe: &str, window_exe: &str, title: &str) -> bool {
+        let folder = |p: &str| p.rsplit_once('\\').map(|(dir, _)| dir.to_string());
+        let (Some(a), Some(b)) = (folder(pin_exe), folder(window_exe)) else { return false };
+        if a != b || a.contains("\\windows\\") || a.ends_with("\\windows") {
+            return false;
+        }
+        let name = self.name.to_lowercase();
+        let stem = window_exe.rsplit('\\').next().unwrap_or_default().trim_end_matches(".exe");
+        name.len() >= 3 && (title.to_lowercase().contains(&name) || stem.contains(&name) || name.contains(stem))
     }
 
     pub fn same_target(&self, t: &Launch) -> bool {

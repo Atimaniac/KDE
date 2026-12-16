@@ -7,6 +7,7 @@ mod archive;
 mod calc;
 mod config;
 #[cfg(windows)]
+mod device;
 mod devmgr;
 #[cfg(windows)]
 mod display;
@@ -227,6 +228,44 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // File manager, optionally in a folder: `delfin.exe C:\Projects`
+    // For tests: what "This PC" or a folder on a phone holds, written to a
+    // file (`--device-list <path> <file>`), or a copy from or to a device
+    // (`--device-copy <from> <folder> <file>`), without a window.
+    #[cfg(windows)]
+    if let Some(i) = args.iter().position(|a| a == "--device-list" || a == "--device-copy") {
+        let copy = args[i] == "--device-copy";
+        let rest: Vec<&String> = args[i + 1..].iter().collect();
+        let report = match (copy, rest.as_slice()) {
+            (false, [path, _]) => match device::list(std::path::Path::new(path.as_str())) {
+                Ok(v) => v.iter().map(|e| format!("{}\t{}\t{}\t{}\t{}\n", if e.is_dir { "folder" } else { "file" }, e.name, e.size, e.note, e.path.display())).collect(),
+                Err(e) => format!("error: {e}\n"),
+            },
+            (true, [from, to, _]) => {
+                // (With how far the bar would say it is, four times a second.)
+                let watching = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+                let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let (w, s) = (watching.clone(), seen.clone());
+                let watcher = std::thread::spawn(move || {
+                    while w.load(std::sync::atomic::Ordering::Relaxed) {
+                        if let Some((done, total, name)) = fsops::progress::now() {
+                            s.lock().unwrap().push(format!("{done}/{total} bytes={} {name}", fsops::progress::in_bytes()));
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                });
+                let (from, to) = (PathBuf::from(from.as_str()), PathBuf::from(to.as_str()));
+                let result = if device::is_device(&from) || device::is_device(&to) { device::copy_to(&[from], &to) } else { fsops::paste(&[from], &to, false) };
+                watching.store(false, std::sync::atomic::Ordering::Relaxed);
+                let _ = watcher.join();
+                format!("{result:?}\n{}\n", seen.lock().unwrap().join("\n"))
+            }
+            _ => "arguments?\n".to_string(),
+        };
+        if let Some(out) = rest.last() {
+            let _ = std::fs::write(out.as_str(), report);
+        }
+        return Ok(());
+    }
     let start = start_path(&args);
 
     #[cfg(windows)]

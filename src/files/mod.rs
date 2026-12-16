@@ -144,6 +144,14 @@ struct Files {
     icons: Icons,
     known_places: Vec<(&'static str, PathBuf)>,
     drives: Vec<Drive>,
+    /// Phones and the like: (name, path under "This PC"); told by a thread that watches what is plugged in.
+    devices: Vec<(String, PathBuf)>,
+    plug_rx: std::sync::mpsc::Receiver<Vec<(String, PathBuf)>>,
+    /// Copying: bytes a second, when and at how many bytes it was last worked
+    /// out, and when the bar was last drawn.
+    speed: Option<u64>,
+    speed_at: Option<(Instant, u64)>,
+    shown_at: Instant,
     clip: Option<Clip>,
     dialog: Option<Dialog>,
     tx: Sender<JobResult>,
@@ -197,7 +205,31 @@ fn known_places() -> Vec<(&'static str, PathBuf)> {
     v
 }
 
+/// A thread that looks every few seconds which drives and devices there are,
+/// and says so when that changed (and once at the start). It ends with the window.
+fn watch_plugs() -> std::sync::mpsc::Receiver<Vec<(String, PathBuf)>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut last: Option<(Vec<PathBuf>, Vec<(String, PathBuf)>)> = None;
+        loop {
+            let drives: Vec<PathBuf> = platform::drives().into_iter().map(|d| d.root).collect();
+            let now = (drives, crate::device::portable());
+            if last.as_ref() != Some(&now) {
+                if tx.send(now.1.clone()).is_err() {
+                    return;
+                }
+                last = Some(now);
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+    rx
+}
+
 fn display_name(p: &Path) -> String {
+    if crate::device::is_root(p) {
+        return tr("This PC").to_string();
+    }
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
 }
 
@@ -221,6 +253,12 @@ fn crumbs(p: &Path) -> Vec<(String, PathBuf)> {
             Component::Normal(n) => out.push((n.to_string_lossy().into_owned(), acc.clone())),
             _ => {}
         }
+    }
+    match out.first_mut() {
+        Some(first) if crate::device::is_root(&first.1) => first.0 = tr("This PC").to_string(),
+        // Above a drive: the list of them.
+        Some(_) if !crate::device::is_device(p) => out.insert(0, (tr("This PC").to_string(), PathBuf::from(crate::device::ROOT))),
+        _ => {}
     }
     out
 }
@@ -359,6 +397,10 @@ impl Files {
         if paths.is_empty() {
             return;
         }
+        // From or to a phone or the like: the shell copies (never moves).
+        if crate::device::is_device(&dest) || paths.iter().any(|p| crate::device::is_device(p)) {
+            return self.spawn(move || crate::device::copy_to(&paths, &dest));
+        }
         if cut {
             self.clip = None;
             shellops::clear_clipboard();
@@ -372,7 +414,7 @@ impl Files {
             s = format!("{}{}", h.display(), rest);
         }
         let p = PathBuf::from(&s);
-        if p.is_dir() || crate::inside::is_folder(&p) {
+        if p.is_dir() || crate::inside::is_folder(&p) || crate::device::is_folder(&p) {
             self.navigate(p);
         } else if p.is_file() {
             self.open(p, false);
@@ -387,6 +429,18 @@ impl Files {
         }
         if crate::archive::is_archive(&p) && crate::viewers::browse_archives() {
             return self.navigate(p);
+        }
+        if crate::device::is_device(&p) {
+            // On a phone or the like: a copy of it is opened.
+            self.spawn(move || {
+                let got = crate::device::take_out(&[p])?;
+                let Some(f) = got.first() else { return Ok(String::new()) };
+                if !crate::viewers::open(f) {
+                    platform::open(f)?;
+                }
+                Ok(tr("Opened a copy: changes to it don't go to the device").to_string())
+            });
+            return;
         }
         if !p.exists() && crate::inside::is_inside(&p) {
             // In an archive: a copy of it is opened.
@@ -416,6 +470,49 @@ impl Files {
     // ------------------------------------------------------------- actions
 
     fn apply(&mut self, a: Action) {
+        if crate::device::is_device(&self.pane().cwd) {
+            let on_root = crate::device::is_root(&self.pane().cwd);
+            // (Drives listed on "This PC" are ordinary folders.)
+            let sel: Vec<PathBuf> = self.pane().selected_paths();
+            let devices_only = sel.iter().all(|p| crate::device::is_device(p));
+            match &a {
+                Action::Copy if !sel.is_empty() && !on_root => {
+                    // Kept here, not on the Windows clipboard: other programs can't read a device's path.
+                    shellops::clear_clipboard();
+                    let n = sel.len();
+                    self.clip = Some(Clip { paths: sel, cut: false });
+                    return self.info(format!("{}: {n}", tr("Copied")));
+                }
+                Action::Trash | Action::Delete if !sel.is_empty() && !on_root && devices_only => {
+                    // (Windows asks whether to: there is no bin on a device.)
+                    return self.spawn(move || crate::device::delete(&sel));
+                }
+                Action::Copy
+                | Action::Cut
+                | Action::Rename
+                | Action::Trash
+                | Action::Delete
+                | Action::NewFolder
+                | Action::NewTextFile
+                | Action::Duplicate
+                | Action::Shortcut(_)
+                | Action::Wallpaper(_)
+                | Action::Compress(_)
+                | Action::Pin(..)
+                | Action::RunAsAdmin(_)
+                | Action::OpenWith(_)
+                | Action::EditText(_)
+                | Action::Extract(_)
+                | Action::Terminal(_)
+                | Action::Props(_) => {
+                    return self.err(tr("That can't be done here. Copy the files to the computer first."));
+                }
+                Action::Paste | Action::PasteInto(_) if on_root => {
+                    return self.err(tr("Nothing can be put here"));
+                }
+                _ => {}
+            }
+        }
         if self.in_archive() {
             match &a {
                 Action::Copy => {
@@ -1232,7 +1329,8 @@ impl Files {
             (_, 1) => self.modal = Some(Modal::PlaceMenu(i)),
             (Some(Place::Folder(p, _)), 2) => self.new_tab(p.clone()),
             (Some(Place::Folder(p, _)), _) => self.navigate(p.clone()),
-            (Some(Place::Computer), _) => self.apply(Action::PcProperties),
+            (Some(Place::Computer), 2) => self.new_tab(PathBuf::from(crate::device::ROOT)),
+            (Some(Place::Computer), _) => self.navigate(PathBuf::from(crate::device::ROOT)),
         }
     }
 
@@ -1242,6 +1340,23 @@ impl Files {
     /// True when something to show changed.
     fn tick(&mut self) -> bool {
         let mut changed = self.icons.poll();
+        // A drive or a phone was plugged in or taken away.
+        let mut plugged = false;
+        while let Ok(devices) = self.plug_rx.try_recv() {
+            self.devices = devices;
+            plugged = true;
+        }
+        if plugged {
+            self.drives = platform::drives();
+            for t in &mut self.tabs {
+                for p in &mut t.panes {
+                    if crate::device::is_root(&p.cwd) {
+                        p.reload(&self.cfg);
+                    }
+                }
+            }
+            changed = true;
+        }
         for p in &mut self.tabs[self.cur].panes {
             changed |= p.poll(&self.cfg);
             // "Loading…" comes a moment after the folder was opened.
@@ -1259,6 +1374,28 @@ impl Files {
         if done {
             self.reload_all();
             self.drives = platform::drives();
+        }
+        if self.jobs == 0 {
+            if fsops::progress::now().is_some() {
+                fsops::progress::clear();
+                changed = true;
+            }
+            self.speed = None;
+            self.speed_at = None;
+        } else if let Some((bytes, ..)) = fsops::progress::now() {
+            // The bar moves about three times a second; the speed is over the last second.
+            if self.shown_at.elapsed() >= Duration::from_millis(300) {
+                self.shown_at = Instant::now();
+                changed = true;
+            }
+            match self.speed_at {
+                Some((at, then)) if at.elapsed() >= Duration::from_secs(1) => {
+                    self.speed = fsops::progress::in_bytes().then(|| (bytes.saturating_sub(then) as f64 / at.elapsed().as_secs_f64()) as u64);
+                    self.speed_at = Some((Instant::now(), bytes));
+                }
+                None => self.speed_at = Some((Instant::now(), bytes)),
+                _ => {}
+            }
         }
         if !self.dnd_ready {
             self.dnd_ready = dragdrop::register();
@@ -1345,6 +1482,11 @@ impl Files {
             };
             rows.push((Place::Folder(d.root.clone(), false), row));
         }
+        // Phones and the like (no drive letter).
+        for (name, path) in &self.devices {
+            let row = PlaceRow { label: name.as_str().into(), icon: Icons::drive(), active: cwd.starts_with(path), ..Default::default() };
+            rows.push((Place::Folder(path.clone(), false), row));
+        }
         let (places, rows): (Vec<Place>, Vec<PlaceRow>) = rows.into_iter().unzip();
         self.places = places;
         crate::ui::sync_rows(&self.m_places, rows);
@@ -1363,6 +1505,8 @@ impl Files {
             let grid = Grid::new(view, icon_size, w);
             p.settle_scroll(&grid, h);
             let n = p.visible.len();
+            // "This PC": drives and devices.
+            let on_pc = crate::device::is_root(&p.cwd);
             zones.push(([left, top, left + w, top + h], p.cwd.clone(), false));
             let mut items = Vec::new();
             for vi in grid.visible(p.scroll, h, n) {
@@ -1377,11 +1521,19 @@ impl Files {
                     y,
                     w: grid.cell_w,
                     h: grid.cell_h,
-                    name: e.name.as_str().into(),
-                    size: if details && !e.is_dir { fsops::fmt_size(e.size).into() } else { "".into() },
+                    // (A drive says how much room it has: under its name, or where sizes are.)
+                    name: if details || e.note.is_empty() { e.name.as_str().into() } else { format!("{}\n{}", e.name, e.note).into() },
+                    size: if details && (!e.is_dir || on_pc && e.size > 0) { fsops::fmt_size(e.size).into() } else { "".into() },
                     modified: if details { fsops::fmt_time(e.modified).into() } else { "".into() },
-                    r#type: if details { filetypes::type_name(&e.ext, e.is_dir).into() } else { "".into() },
-                    icon: self.icons.of(&e.path, e.is_dir, &e.ext, grid.icon),
+                    // (A drive says there how much room it has.)
+                    r#type: if details && !e.note.is_empty() {
+                        e.note.as_str().into()
+                    } else if details {
+                        filetypes::type_name(&e.ext, e.is_dir).into()
+                    } else {
+                        "".into()
+                    },
+                    icon: if on_pc { Icons::drive() } else { self.icons.of(&e.path, e.is_dir, &e.ext, grid.icon) },
                     selected: p.selected.contains(&e.path),
                     hovered: p.hover == Some(vi),
                     dim: e.hidden || cut,
@@ -1486,6 +1638,22 @@ impl Files {
         };
         ui.set_status(status.into());
         ui.set_busy(self.jobs > 0);
+        // Copying: how far, how fast.
+        match fsops::progress::now().filter(|_| self.jobs > 0) {
+            Some((done, total, name)) => {
+                let part = done as f32 / total.max(1) as f32;
+                let speed = self.speed.map(|s| format!(" \u{2013} {}/s", fsops::fmt_size(s))).unwrap_or_default();
+                ui.set_progress(part);
+                let text = if fsops::progress::in_bytes() {
+                    format!("{name} \u{2013} {} / {} ({:.0}%){speed}", fsops::fmt_size(done), fsops::fmt_size(total), part * 100.0)
+                } else {
+                    // (A phone: the shell tells how far, not how many bytes.)
+                    format!("{name} \u{2013} {:.0}%", part * 100.0)
+                };
+                ui.set_progress_text(text.into());
+            }
+            None => ui.set_progress(-1.0),
+        }
         let (msg, bad) = self.toast.as_ref().map(|(m, _, bad)| (m.as_str(), *bad)).unwrap_or_default();
         ui.set_message(msg.into());
         ui.set_message_is_error(bad);
@@ -1578,9 +1746,11 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     // A file (from "Show in folder"): open its folder with it selected.
     // An archive opens, unless it is only to be shown in its folder.
     let showing = std::env::args().any(|a| a.to_lowercase().starts_with("/select"));
-    let opened = |p: &Path| !showing && !p.is_dir() && cfg.own_viewers && crate::inside::is_folder(p);
+    // ("This PC", or a folder on a phone: listed by the shell.)
+    let opened = |p: &Path| crate::device::is_folder(p) || !showing && !p.is_dir() && cfg.own_viewers && crate::inside::is_folder(p);
     let select = start.clone().filter(|p| p.exists() && !p.is_dir() && !opened(p));
     std::thread::spawn(crate::inside::clean_up);
+    std::thread::spawn(crate::device::clean_up);
     let dir = start
         .and_then(|p| if p.is_dir() || opened(&p) { Some(p) } else { p.parent().map(Path::to_path_buf) })
         .filter(|p| p.is_dir() || opened(p))
@@ -1623,6 +1793,11 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         cur: 0,
         known_places: known_places(),
         drives: platform::drives(),
+        devices: Vec::new(),
+        plug_rx: watch_plugs(),
+        speed: None,
+        speed_at: None,
+        shown_at: Instant::now(),
         clip: None,
         dialog: None,
         tx,
@@ -1709,6 +1884,10 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         s.apply(Action::Sort(by, asc))
     });
     on!(on_zoom_changed, |s, v| s.cfg.icon_size = v.clamp(24.0, 160.0));
+    on!(on_stop_copying, |s| {
+        fsops::progress::stop();
+        s.info(tr("Stopping…"));
+    });
     on!(on_answered, |s, yes| s.answered(yes));
     on!(on_key, |s, text, ctrl, shift, alt, anywhere| s.key(&text, ctrl, shift, alt, anywhere));
     // The mouse moves a lot: show again only when it did something.

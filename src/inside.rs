@@ -186,6 +186,8 @@ pub fn list(archive: &Path, inner: &str) -> Result<Vec<Entry>, String> {
                 modified: i.modified,
                 hidden: name.starts_with('.'),
                 ext: if i.dir { String::new() } else { Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() },
+            
+                note: String::new(),
             })
         })
         .collect())

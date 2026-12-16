@@ -1588,7 +1588,7 @@ fn refresh_tasks(s: &mut State) {
             .entry(w.hwnd)
             .or_insert_with(|| win::window_exe(w.hwnd).map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default())
             .clone();
-        let pin = (target == 0).then(|| s.pins.iter().position(|p| !exe.is_empty() && p.owns(&exe))).flatten();
+        let pin = (target == 0).then(|| s.pins.iter().position(|p| !exe.is_empty() && p.owns(&exe, &w.title))).flatten();
         match pin {
             Some(i) => pin_windows[i].push(w.hwnd),
             None => per_panel[target].push(Slot::Window(w.hwnd)),
