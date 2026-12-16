@@ -46,7 +46,8 @@ fn known(p: &Path) -> Option<(String, bool)> {
 /// `::PC` or something in it.
 pub fn is_device(p: &Path) -> bool {
     let s = p.to_string_lossy();
-    s.eq_ignore_ascii_case(ROOT) || s.len() > ROOT.len() && s[..ROOT.len()].eq_ignore_ascii_case(ROOT) && s[ROOT.len()..].starts_with(['\\', '/'])
+    // (`get`: any text can come here, cut anywhere it need not be a letter's edge.)
+    s.eq_ignore_ascii_case(ROOT) || s.get(..ROOT.len()).is_some_and(|head| head.eq_ignore_ascii_case(ROOT)) && s[ROOT.len()..].starts_with(['\\', '/'])
 }
 
 pub fn is_root(p: &Path) -> bool {

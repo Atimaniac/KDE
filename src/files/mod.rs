@@ -377,6 +377,19 @@ impl Files {
         });
     }
 
+    /// Whether there is something to paste: files, or (copied in any Delfin
+    /// window) the paths of files on a phone, which travel as text.
+    fn can_paste(&self) -> bool {
+        self.clip.is_some()
+            || shellops::has_files()
+            || shellops::get_text().is_some_and(|t| {
+                t.lines().any(|l| {
+                    let p = PathBuf::from(l.trim().trim_matches('"'));
+                    crate::device::is_device(&p) && !crate::device::is_root(&p)
+                })
+            })
+    }
+
     /// Paste the files on the Windows clipboard (from Delfin, the desktop,
     /// Explorer or any other program) into `dest`; cut files are moved.
     fn paste_into(&mut self, dest: PathBuf) {
@@ -481,7 +494,7 @@ impl Files {
                     // from a device's path): another Delfin window pastes from it.
                     shellops::set_text(&joined(&sel));
                     let n = sel.len();
-                    self.clip = Some(Clip { paths: sel, cut: false });
+                    self.clip = None;
                     return self.info(format!("{}: {n}", tr("Copied")));
                 }
                 Action::Trash | Action::Delete if !sel.is_empty() && !on_root && devices_only => {
@@ -1183,7 +1196,7 @@ impl Files {
         v.push(Entry::Line);
         v.push(item(tr("Cut"), "Ctrl+X", Action::Cut));
         v.push(item(tr("Copy"), "Ctrl+C", Action::Copy));
-        if is_dir && one && (self.clip.is_some() || shellops::has_files()) {
+        if is_dir && one && (self.can_paste()) {
             v.push(item(tr("Paste Into Folder"), "", Action::PasteInto(path.clone())));
         }
         v.push(item(tr("Duplicate"), "Ctrl+D", Action::Duplicate));
@@ -1250,7 +1263,7 @@ impl Files {
     fn background_menu(&self) -> Vec<Entry<Action>> {
         let cwd = self.pane().cwd.clone();
         let paste = match item(tr("Paste"), "Ctrl+V", Action::Paste) {
-            Entry::Item { text, act, checked, .. } => Entry::Item { text, act, checked, enabled: self.clip.is_some() || shellops::has_files() },
+            Entry::Item { text, act, checked, .. } => Entry::Item { text, act, checked, enabled: self.can_paste() },
             e => e,
         };
         let views = VIEWS.iter().map(|&(m, name)| check(tr(name), "", self.cfg.view == m, Action::View(m))).collect();
