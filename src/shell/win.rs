@@ -1509,6 +1509,10 @@ pub fn packaged_app_id(target: &str) -> Option<String> {
 /// Start a packaged (Store / MSIX) app by its AppUserModelID through
 /// IApplicationActivationManager; works without Explorer. Needs COM.
 pub fn activate_packaged(aumid: &str) -> bool {
+    activate_packaged_with(aumid, "")
+}
+
+pub fn activate_packaged_with(aumid: &str, args: &str) -> bool {
     use windows_sys::core::GUID;
     use windows_sys::Win32::System::Com::CoCreateInstance;
     const CLSID_AAM: GUID = GUID::from_u128(0x45ba127d_10a8_46ea_8ab7_56ea9078943c);
@@ -1522,9 +1526,9 @@ pub fn activate_packaged(aumid: &str) -> bool {
         let activate: unsafe extern "system" fn(*mut c_void, *const u16, *const u16, u32, *mut u32) -> i32 =
             std::mem::transmute(*vtbl.add(3));
         let release: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(*vtbl.add(2));
-        let id = wide(aumid);
+        let (id, args) = (wide(aumid), wide(args));
         let mut pid = 0u32;
-        let hr = activate(obj, id.as_ptr(), null(), 0, &mut pid);
+        let hr = activate(obj, id.as_ptr(), args.as_ptr(), 0, &mut pid);
         release(obj);
         hr >= 0
     }

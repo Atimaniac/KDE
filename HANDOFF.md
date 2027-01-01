@@ -84,7 +84,15 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   podnieść (`xdotool windowraise`); serwer Wine 9 pada przy niektórych skrótach z `RegisterHotKey`.
   **Nie na Windows:** aplikacje ze Sklepu, chowanie okien Windows, kolory pasków. W Wine zamiast `ShellAppRuntime.exe`
   był program zastępczy o tym samym zachowaniu.
-- Nie ma: autostartu aplikacji ze Sklepu (StartupTask), ekranu blokady i UAC (należą do Windows).
+- Nie ma: ekranu blokady i UAC (należą do Windows).
+- Oprogramowanie: `shell/winget.rs` (tabele winget w każdym języku czyta po linii kresek), `settings/software.rs`. Kolejka
+  żyje w oknie Ustawień: po jego zamknięciu kończy się tylko bieżąca instalacja.
+- Autostart ze Sklepu: `shell/storetasks.rs` (manifest + `SystemAppData\<rodzina>\<zadanie>\State`).
+- Nocne światło: `shell/night.rs` (tablica gamma karty; HDR ją pomija). Compose: `shell/compose.rs` i `keymap::composed`.
+- Środkowy przycisk: `shell/primary.rs` (raw input, więc nic nie opóźnia myszy; zaznaczenie przez UI Automation). Wątek
+  istnieje tylko, gdy opcja jest włączona, i zatrzymuje się na czas gry. Domyślnie wyłączone: UI Automation włącza
+  w przeglądarkach obsługę dostępności, a ta zajmuje pamięć.
+  **Niesprawdzone na Windows:** prawdziwy winget, nocne światło, środkowy przycisk, autostart ze Sklepu.
 - Różnice od oryginału: paski tytułowe rysuje Windows, rozmycia brak tam, gdzie nie daje go Windows, inne urządzenia
   Bluetooth niż dźwiękowe łączą się same, przy explorer.exe jest jeden obszar.
 

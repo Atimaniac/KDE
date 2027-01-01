@@ -822,6 +822,8 @@ pub struct StartupItem {
     pub machine: bool,
     /// StartupApproved subkey: "Run", "Run32" or "StartupFolder".
     pub kind: &'static str,
+    /// Of a Store app (kind "Store"): where Windows keeps whether it is on.
+    pub key: String,
 }
 
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
@@ -847,7 +849,7 @@ pub fn startup_items() -> Vec<StartupItem> {
         if let Ok(k) = root.open_subkey(path) {
             for (name, value) in k.enum_values().flatten() {
                 let command = value.to_string().trim_matches('"').to_string();
-                out.push(StartupItem { enabled: approved(machine, kind, &name), name, command, machine, kind });
+                out.push(StartupItem { enabled: approved(machine, kind, &name), name, command, machine, kind, key: String::new() });
             }
         }
     }
@@ -869,8 +871,12 @@ pub fn startup_items() -> Vec<StartupItem> {
                 command: e.path().to_string_lossy().to_string(),
                 machine,
                 kind: "StartupFolder",
+                key: String::new(),
             });
         }
+    }
+    for t in crate::shell::storetasks::all() {
+        out.push(StartupItem { name: t.name, command: "Microsoft Store".into(), enabled: t.on, machine: false, kind: "Store", key: t.key });
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     out
@@ -879,6 +885,9 @@ pub fn startup_items() -> Vec<StartupItem> {
 /// Switch a start-up entry on or off the way Windows does (StartupApproved).
 pub fn set_startup(item: &StartupItem, on: bool) -> Result<(), String> {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_BINARY};
+    if item.kind == "Store" {
+        return crate::shell::storetasks::switch(&item.key, on);
+    }
     let mut bytes = vec![if on { 2u8 } else { 3u8 }, 0, 0, 0];
     let now = {
         let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();

@@ -129,6 +129,9 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
   Explorer. Windows 11 has it as a program of its own, `ShellAppRuntime.exe`; Delfin starts it. The Start menu, the search
   and the notifications of Windows that come along stay hidden. Windows 10 doesn't have that program. Settings ›
   Delfin › *Store apps without Explorer* switches it off.
+- **Software** (Settings › Apps › *Software*): find, install, update and remove programs in one place, as with a package
+  manager; a notification says once a day what can be updated. Windows' `winget` does the work.
+- Store apps that start at sign-in are started too, and can be switched off (Settings › Apps › *Startup*, Task Manager).
 - **A guard**: when the shell crashes or hangs it is started again within a second; after four times in two minutes
   Explorer takes over until the next sign-in.
 
@@ -180,6 +183,8 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
   move and resize by its edges, other workspaces, or keep it on all of them
 - a **magnifier** (`Win+=`, `Win+-`, or `Win` and the wheel), inverted colours and shades of grey for the whole screen
 - a line in the accent colour around the window in front (can be switched off in the pop-up of the tiling button)
+- **night light**: warmer colours in the evening, done by the graphics card (Settings › Display, or the accessibility
+  button on the panel)
 - **title bars in COSMIC's colours** for every program whose title bar Windows draws (Windows 11)
 - programs that are **never tiled** (menu of a window; the list is in Settings › Personalization)
 - COSMIC's nine accent colours, round, slightly round or square corners, the gaps around tiled windows, how thick the
@@ -205,6 +210,13 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 Every one of them can have other keys, or none (Settings › Bluetooth & devices › *Keyboard shortcuts*). There are also
 shortcuts for commands of your own, what the Windows key does alone (launcher, workspaces, app library, nothing) and
 what Caps Lock is used for (Esc, Ctrl, Backspace, the Windows key, nothing).
+
+**From Linux**, each can be switched on by itself:
+
+- **Compose key** (Settings › *Keyboard shortcuts*): that key, then two or three others, make one sign: `' e` é, `l /` ł,
+  `= e` €, `- - -` —, `- >` →, `o c` ©
+- **Middle click pastes** (Settings › Mouse): what was selected with the mouse goes where you click with the middle
+  button, without the clipboard. Only where text can be typed; never from or into password boxes
 | `Win+M`, `Win+F11`, `Win+Q` | Maximize, full screen, close |
 | `Win+Esc`, `Win+Shift+Esc` | Lock, log out (asks first) |
 | `Win+W`, `Win+T`, `Win+B`, `Win+F` | All windows, terminal, browser, files |

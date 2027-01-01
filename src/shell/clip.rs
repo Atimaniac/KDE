@@ -199,6 +199,34 @@ pub fn put(i: &Item) -> bool {
     .unwrap_or(false)
 }
 
+/// The text on the clipboard ("" when nothing is). None: a picture or files.
+pub fn only_text() -> Option<String> {
+    with_clipboard(|| unsafe {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT) != 0 {
+            let b = read(CF_UNICODETEXT)?;
+            let units: Vec<u16> = b.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|&c| c != 0).collect();
+            return Some(String::from_utf16_lossy(&units));
+        }
+        let other = [CF_DIB, 15 /* CF_HDROP */, 14 /* CF_ENHMETAFILE */].iter().any(|f| IsClipboardFormatAvailable(*f) != 0);
+        (!other).then(String::new)
+    })?
+}
+
+/// A text on the clipboard for a moment: no history remembers it.
+pub fn lend(s: &str) -> bool {
+    if !put(&Item::text(s)) {
+        return false;
+    }
+    with_clipboard(|| unsafe {
+        let id = RegisterClipboardFormatW(super::win::wide("ExcludeClipboardContentFromMonitorProcessing").as_ptr());
+        let mem = GlobalAlloc(0x42 /* GHND */, 4);
+        if !mem.is_null() && SetClipboardData(id, mem).is_null() {
+            GlobalFree(mem);
+        }
+    });
+    true
+}
+
 fn send(keys: &[(u16, u16, u32)]) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT};
     let list: Vec<INPUT> = keys

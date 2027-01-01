@@ -77,6 +77,7 @@ const CONTRAST: i32 = 25;
 const INVERT: i32 = 26;
 const GREY: i32 = 27;
 const PAIR_ASK: i32 = 28;
+const NIGHT: i32 = 37;
 const LOADS: i32 = 34;
 const NO_LOADS: i32 = 35;
 const PHOTO_JOB: i32 = 36;
@@ -908,6 +909,7 @@ impl Applet {
             switch(CONTRAST, tr("High contrast"), slow.contrast),
             switch(INVERT, tr("Invert colors"), zoom::effect() == 1),
             switch(GREY, tr("Shades of grey"), zoom::effect() == 2),
+            switch(NIGHT, tr("Night light"), crate::shell::panelcfg::PanelCfg::load().night != 0),
             line(),
             row(ITEM, SETTINGS, tr("Accessibility settings…")),
         ]
@@ -1148,6 +1150,12 @@ impl Applet {
             LENS => crate::shell::zoom::set(if on { 150 } else { 100 }),
             INVERT => crate::shell::zoom::set_effect(on as u8),
             GREY => crate::shell::zoom::set_effect(2 * on as u8),
+            NIGHT => {
+                let mut c = crate::shell::panelcfg::PanelCfg::load();
+                c.night = on as u8;
+                c.save();
+                crate::theme::notify_shell();
+            }
             TILE => super::cosmic::set_tiling(s, on),
             HINT => {
                 let mut c = crate::shell::panelcfg::PanelCfg::load();

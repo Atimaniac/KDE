@@ -131,6 +131,9 @@ pub fn run_startup_items() {
     if let Ok(pd) = std::env::var("ProgramData") {
         run_folder(&PathBuf::from(pd).join(r"Microsoft\Windows\Start Menu\Programs\StartUp"));
     }
+    // (What they need may still be starting itself.)
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    super::storetasks::start_all();
 }
 
 #[cfg(test)]

@@ -48,6 +48,14 @@ pub struct PanelCfg {
     pub store_apps: bool,
     /// COSMIC: programs (file names, lower case) whose windows are never tiled.
     pub float: BTreeSet<String>,
+    /// A click of the middle button pastes what is selected (see `primary`).
+    pub middle_paste: bool,
+    /// A notification when programs can be updated.
+    pub update_news: bool,
+    /// Night light: 0 off, 1 on, 2 between two hours; how warm (0 to 100); from, to.
+    pub night: u8,
+    pub night_warm: u8,
+    pub night_hours: [u8; 2],
 }
 
 /// What can be on COSMIC's panel, by its name in panel.ini, and what it is called.
@@ -181,6 +189,11 @@ impl Default for PanelCfg {
             frames: true,
             store_apps: true,
             float: BTreeSet::new(),
+            middle_paste: false,
+            update_news: true,
+            night: 0,
+            night_warm: 50,
+            night_hours: [20, 7],
             gap: 8,
             hint: 3,
             pointer_along: false,
@@ -217,6 +230,14 @@ impl PanelCfg {
                 Some(("pointer_along", v)) => c.pointer_along = v.trim() == "1",
                 Some(("shot_mode", v)) => c.shot_mode = v.trim().parse().unwrap_or(0).min(2),
                 Some(("shot_place", v)) => c.shot_place = v.trim().parse().unwrap_or(1).min(2),
+                Some(("middle_paste", v)) => c.middle_paste = v.trim() == "1",
+                Some(("update_news", v)) => c.update_news = v.trim() != "0",
+                Some(("night", v)) => {
+                    let n: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if let [mode @ 0..=2, warm @ 0..=100, from @ 0..=23, to @ 0..=23] = n[..] {
+                        (c.night, c.night_warm, c.night_hours) = (mode, warm, [from, to]);
+                    }
+                }
                 Some(("frames", v)) => c.frames = v.trim() != "0",
                 Some(("store_apps", v)) => c.store_apps = v.trim() != "0",
                 Some(("float", v)) => {
@@ -263,6 +284,7 @@ impl PanelCfg {
         }
         s += &format!("dock_previews={}\nactive_hint={}\ndesk_slide={}\n", self.dock_previews as u8, self.active_hint as u8, self.desk_slide as u8);
         s += &format!("frames={}\nstore_apps={}\n", self.frames as u8, self.store_apps as u8);
+        s += &format!("middle_paste={}\nupdate_news={}\nnight={},{},{},{}\n", self.middle_paste as u8, self.update_news as u8, self.night, self.night_warm, self.night_hours[0], self.night_hours[1]);
         for f in &self.float {
             s += &format!("float={f}\n");
         }

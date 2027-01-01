@@ -499,6 +499,8 @@ fn apply_look(s: &mut State) {
         save_shelved(&s.shelved);
     }
     crate::shell::keymap::reload();
+    crate::shell::primary::set(s.look.middle_paste && !s.eco);
+    night_light(s);
     s.frames = (c.cosmic && s.look.frames).then_some(crate::shell::frames::Look { dark: c.dark, corners: c.corners });
     s.tiler.set_always(s.look.float.clone());
     if win::COSMIC.swap(c.cosmic, Ordering::Relaxed) != c.cosmic {
@@ -572,6 +574,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     crate::shell::downloads::start();
     crate::shell::devices::start();
+    crate::shell::winget::watch();
 
     let state = Rc::new(RefCell::new(State {
         own_pid: std::process::id(),
@@ -788,6 +791,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if cosmic::on() && s.seconds % 30 == 1 {
                 applets::look_for_radio();
             }
+            if s.seconds.is_multiple_of(20) {
+                night_light(&s);
+            }
             if s.seconds.is_multiple_of(3) {
                 s.wired = quick::wired_name();
             }
@@ -928,6 +934,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     {
         let mut s = state.borrow_mut();
         crate::shell::zoom::stop();
+        crate::shell::night::stop();
         crate::shell::frames::dress(&[], 0, None);
         s.desks.show_all();
         for h in std::mem::take(&mut s.shelved) {
@@ -1611,6 +1618,8 @@ fn keep_on_top(s: &mut State) {
     }
     if eco != s.eco {
         s.eco = eco;
+        // (A game moves the mouse a thousand times a second.)
+        crate::shell::primary::set(s.look.middle_paste && !eco);
         win::eco(eco);
         crate::shell::shell_log(if eco { "full screen: Delfin on efficient cores" } else { "full screen ended: Delfin as usual" });
     }
@@ -2163,8 +2172,19 @@ fn said_by(s: &State, windows: &[isize]) -> (i32, i32, u64) {
 }
 
 /// Downloads and devices on the panel, and what there is to say about them.
+fn night_light(s: &State) {
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let [from, to] = s.look.night_hours.map(|h| h as u16 * 60);
+    let on = s.look.night == 1 || s.look.night == 2 && crate::shell::night::is_night((now.hour() * 60 + now.minute()) as u16, from, to);
+    crate::shell::night::set(if on { s.look.night_warm } else { 0 });
+}
+
 fn show_loading(s: &State, x: &mut extras::Extras) {
     use crate::shell::{devices, downloads};
+    if let Some(names) = crate::shell::winget::news() {
+        x.announce(&crate::i18n::trf("{} programs can be updated", &[&names.len()]), &names.iter().take(4).cloned().collect::<Vec<_>>().join(", "));
+    }
     for d in downloads::news() {
         x.announce_file(crate::i18n::tr("Download finished"), &d.name, &d.target);
     }

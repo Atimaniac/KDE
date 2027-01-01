@@ -11,6 +11,7 @@ pub(crate) mod ico;
 mod keys;
 mod more;
 mod rows;
+mod software;
 pub(crate) mod sys;
 
 use crate::config::Config;
@@ -66,6 +67,7 @@ pub enum Page {
     Personalization,
     Apps,
     Installed,
+    Software,
     Startup,
     Accounts,
     Passwords,
@@ -78,7 +80,7 @@ pub enum Page {
 const TOP: [Page; 9] =
     [Page::System, Page::Devices, Page::Network, Page::Personalization, Page::Apps, Page::Accounts, Page::Time, Page::Update, Page::Delfin];
 
-const ALL: [Page; 22] = [
+const ALL: [Page; 23] = [
     Page::System,
     Page::Display,
     Page::Sound,
@@ -94,6 +96,7 @@ const ALL: [Page; 22] = [
     Page::Personalization,
     Page::Apps,
     Page::Installed,
+    Page::Software,
     Page::Startup,
     Page::Accounts,
     Page::Passwords,
@@ -109,7 +112,7 @@ impl Page {
             Page::Display | Page::Sound | Page::Power | Page::Storage | Page::About => Page::System,
             Page::Mouse | Page::Keyboard | Page::Shortcuts | Page::Printers => Page::Devices,
             Page::Passwords | Page::Variables => Page::Accounts,
-            Page::Installed | Page::Startup => Page::Apps,
+            Page::Installed | Page::Software | Page::Startup => Page::Apps,
             p => p,
         }
     }
@@ -133,6 +136,7 @@ impl Page {
             Page::Personalization => tr("Personalization"),
             Page::Apps => tr("Apps"),
             Page::Installed => tr("Installed apps"),
+            Page::Software => tr("Software"),
             Page::Startup => tr("Startup"),
             Page::Accounts => tr("Accounts"),
             Page::Time => tr("Time & language"),
@@ -159,6 +163,7 @@ impl Page {
             Page::Personalization => ico::BRUSH,
             Page::Apps => ico::APPS,
             Page::Installed => ico::LIST,
+            Page::Software => ico::UPDATE,
             Page::Startup => ico::START,
             Page::Accounts => ico::PERSON,
             Page::Time => ico::CLOCK,
@@ -202,6 +207,7 @@ impl Page {
             Page::Personalization => "personalization",
             Page::Apps => "apps",
             Page::Installed => "installed",
+            Page::Software => "software",
             Page::Startup => "startup",
             Page::Accounts => "accounts",
             Page::Time => "time",
@@ -276,6 +282,11 @@ const SEARCH: &[(&str, Page)] = &[
     ("Keyboard layouts", Page::Keyboard),
     ("Keyboard shortcuts", Page::Shortcuts),
     ("Caps Lock", Page::Shortcuts),
+    ("Compose key", Page::Shortcuts),
+    ("Software", Page::Software),
+    ("Find software", Page::Software),
+    ("Night light", Page::Display),
+    ("Middle click pastes", Page::Mouse),
     ("Mouse pointers", Page::Mouse),
     ("Double-click speed", Page::Mouse),
     ("Proxy", Page::Network),
@@ -482,6 +493,7 @@ pub struct Settings {
     wifi_open: Option<String>,
     wifi_password: String,
     keys: keys::Keys,
+    soft: software::Software,
     display: Option<DisplayState>,
     plans: Vec<sys::Plan>,
     timeouts: [u32; 4],
@@ -611,11 +623,13 @@ impl Settings {
         self.page = page;
         self.more.enter(page);
         match page {
+            Page::Software => self.software_enter(),
             Page::Shortcuts => {
                 self.cached.look = Config::load();
                 self.keys = Default::default();
             }
             Page::Display => {
+                self.cached.panel = PanelCfg::load();
                 let monitors = crate::display::monitors();
                 let sel = monitors.iter().position(|m| m.primary).unwrap_or(0);
                 self.display = Some(DisplayState { monitors, sel, pending: None });
@@ -640,7 +654,10 @@ impl Settings {
                 self.devices = spawn(|| crate::devmgr::sys::list(false));
                 self.bt = spawn(sys::bluetooth);
             }
-            Page::Mouse => self.mouse = Some(sys::mouse()),
+            Page::Mouse => {
+                self.cached.panel = PanelCfg::load();
+                self.mouse = Some(sys::mouse());
+            }
             Page::About => {
                 if self.hw_v.is_none() {
                     self.hw = spawn(sys::hardware);
@@ -831,6 +848,7 @@ impl Settings {
         }
         self.more.poll();
         self.poll_keys();
+        self.software_poll();
         if let Some(v) = take(&self.temp) {
             self.temp_v = Some(v);
         }
@@ -934,6 +952,7 @@ impl Settings {
             Page::Personalization => self.personalization_page(&mut b),
             Page::Apps => self.apps_page(&mut b),
             Page::Installed => self.installed_page(&mut b),
+            Page::Software => self.software_page(&mut b),
             Page::Startup => self.startup_page(&mut b),
             Page::Accounts => self.accounts_page(&mut b),
             Page::Time => self.time_page(&mut b),
@@ -1069,6 +1088,7 @@ impl Settings {
         if let Some(v) = bright {
             b.slider(ico::CONTRAST, tr("Brightness"), tr("Adjust the brightness of your screen"), v as i32, (0, 100), "", |s, v, _| s.qp().bright.set(v as u32));
         }
+        self.night_rows(b);
         let Some(st) = &self.display else { return };
         let Some(mon) = st.monitors.get(st.sel) else {
             b.text(tr("No display found."), false);
@@ -1617,7 +1637,33 @@ impl Settings {
         b.switch(ico::MOUSE, tr("Enhance pointer precision"), tr("The pointer moves farther when you move the mouse faster"), m.precision, |s, on| s.change_mouse(|m| m.precision = on));
         b.section(tr("Scrolling"));
         b.slider(ico::SLIDERS, tr("Lines to scroll at a time"), "", m.wheel_lines as i32, (1, 100), "", |s, v, _| s.change_mouse(|m| m.wheel_lines = v as u32));
+        b.switch(
+            ico::MOUSE,
+            tr("Middle click pastes"),
+            tr("As on Linux: what you selected with the mouse goes where you click, without the clipboard. Browsers use more memory while it is on"),
+            self.cached.panel.middle_paste,
+            |s, on| s.change_panel(|p| p.middle_paste = on),
+        );
         self.pointer_rows(b);
+    }
+
+    fn night_rows(&self, b: &mut Rows) {
+        let p = &self.cached.panel;
+        let modes = [tr("Off"), tr("On"), tr("In the evening and at night")].map(String::from).to_vec();
+        b.choice(ico::CONTRAST, tr("Night light"), tr("Warmer colours are easier on the eyes (not for screens in HDR mode)"), modes, p.night as usize, true, |s, i| s.change_panel(|p| p.night = i as u8));
+        if p.night == 0 {
+            return;
+        }
+        b.slider(ico::SLIDERS, tr("Warmth"), "", p.night_warm as i32, (10, 100), "%", |s, v, done| {
+            if done {
+                s.change_panel(|p| p.night_warm = v as u8);
+            }
+        });
+        if p.night == 2 {
+            let hours: Vec<String> = (0..24).map(|h| format!("{h}:00")).collect();
+            b.choice(ico::CLOCK, tr("From"), "", hours.clone(), p.night_hours[0] as usize, true, |s, i| s.change_panel(|p| p.night_hours[0] = i as u8));
+            b.choice(ico::CLOCK, tr("Until"), "", hours, p.night_hours[1] as usize, true, |s, i| s.change_panel(|p| p.night_hours[1] = i as u8));
+        }
     }
 
     // ---------------------------------------------------------- Network
@@ -1872,6 +1918,7 @@ impl Settings {
     // ---------------------------------------------------------- Apps
 
     fn apps_page(&mut self, b: &mut Rows) {
+        b.link(ico::UPDATE, tr("Software"), tr("Find, install and update programs from one place"), |s| s.go(Page::Software));
         b.link(ico::LIST, tr("Installed apps"), tr("Uninstall and modify your apps"), |s| s.go(Page::Installed));
         b.link(ico::START, tr("Startup"), tr("Apps that start automatically when you sign in"), |s| s.go(Page::Startup));
         b.outside(ico::PLUS, tr("Optional features"), tr("Turn Windows features on or off"), |_| sys::start("optionalfeatures.exe"));
@@ -2285,6 +2332,7 @@ pub fn run(page: Option<String>) -> Result<(), slint::PlatformError> {
         startup: Vec::new(),
         more: Default::default(),
         keys: Default::default(),
+        soft: Default::default(),
         zones: Vec::new(),
         zone: String::new(),
         wu: Arc::default(),

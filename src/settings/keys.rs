@@ -70,6 +70,7 @@ impl Settings {
         let names = |v: Vec<&'static str>| v.into_iter().map(|n| tr(n).to_string()).collect::<Vec<_>>();
         b.choice(ico::KEYBOARD, tr("Windows key"), tr("Pressed alone"), names(keymap::SUPER.iter().map(|x| x.1).collect()), s.alone, true, |s, i| s.change_keys(|k| k.alone = i));
         b.choice(ico::KEYBOARD, "Caps Lock", tr("What the key does"), names(keymap::CAPS.iter().map(|x| x.1).collect()), s.caps, true, |s, i| s.change_keys(|k| k.caps = i));
+        b.choice(ico::KEYBOARD, tr("Compose key"), tr("Then two keys make one sign: ' e é, = e €, - - - —, - > →"), names(keymap::COMPOSE.iter().map(|x| x.1).collect()), s.compose, true, |s, i| s.change_keys(|k| k.compose = i));
         let press = tr("Press the keys… (Esc: leave it)");
         for (title, actions) in keymap::GROUPS {
             b.section(tr(title));

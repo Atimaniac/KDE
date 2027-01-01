@@ -182,14 +182,18 @@ pub const SUPER: [(&str, &str); 4] = [("launcher", "Launcher"), ("workspaces", "
 pub const CAPS: [(&str, &str, u8); 6] =
     [("usual", "Caps Lock", 0), ("escape", "Esc", 0x1B), ("control", "Ctrl", 0xA2), ("backspace", "Backspace", 0x08), ("super", "Windows key", 0x5B), ("off", "Nothing", 0xFF)];
 
+/// The Compose key (see `compose`).
+pub const COMPOSE: [(&str, &str, u8); 5] = [("off", "None", 0), ("rctrl", "Right Ctrl", 0xA3), ("menu", "Menu key", 0x5D), ("caps", "Caps Lock", 0x14), ("scroll", "Scroll Lock", 0x91)];
+
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Shortcuts {
     /// Only what isn't as usual.
     pub changed: Vec<(String, Vec<Chord>)>,
     pub commands: Vec<(Chord, String)>,
-    /// Places in `SUPER` and `CAPS`.
+    /// Places in `SUPER`, `CAPS` and `COMPOSE`.
     pub alone: usize,
     pub caps: usize,
+    pub compose: usize,
 }
 
 impl Shortcuts {
@@ -208,6 +212,7 @@ impl Shortcuts {
             match name {
                 "super" => s.alone = SUPER.iter().position(|x| x.0 == v).unwrap_or(0),
                 "caps" => s.caps = CAPS.iter().position(|x| x.0 == v).unwrap_or(0),
+                "compose" => s.compose = COMPOSE.iter().position(|x| x.0 == v).unwrap_or(0),
                 // (`Win+==calc.exe` is a key too.)
                 "run" => {
                     if let Some((i, c)) = v.match_indices('=').find_map(|(i, _)| Some((i, Chord::read(&v[..i])?))) {
@@ -224,7 +229,7 @@ impl Shortcuts {
     }
 
     fn write(&self) -> String {
-        let mut t = format!("super={}\ncaps={}\n", SUPER[self.alone].0, CAPS[self.caps].0);
+        let mut t = format!("super={}\ncaps={}\ncompose={}\n", SUPER[self.alone].0, CAPS[self.caps].0, COMPOSE[self.compose].0);
         for (id, keys) in &self.changed {
             t += &format!("{id}={}\n", write_list(keys));
         }
@@ -331,6 +336,9 @@ static TABLE: RwLock<Option<HashMap<Chord, Option<Hotkey>>>> = RwLock::new(None)
 static ANY: AtomicBool = AtomicBool::new(false);
 static ALONE: AtomicU8 = AtomicU8::new(0);
 static CAPS_KEY: AtomicU8 = AtomicU8::new(0);
+static COMPOSE_KEY: AtomicU8 = AtomicU8::new(0);
+/// Keys after the Compose key so far. (Only the hook's thread has it.)
+static COMPOSING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// The key the hook took, while it is held.
 static HELD: AtomicU32 = AtomicU32::new(0);
 
@@ -339,6 +347,7 @@ pub fn reload() {
     let t = s.table();
     ANY.store(!t.is_empty(), Ordering::Relaxed);
     ALONE.store(s.alone as u8, Ordering::Relaxed);
+    COMPOSE_KEY.store(COMPOSE[s.compose].2, Ordering::Relaxed);
     CAPS_KEY.store(CAPS[s.caps].2, Ordering::Relaxed);
     *TABLE.write().unwrap_or_else(|p| p.into_inner()) = Some(t);
 }
@@ -364,9 +373,61 @@ pub enum Fate {
     Theirs,
 }
 
+/// What a key types, with Shift and AltGr as they are held.
+unsafe fn letter(key: u32) -> Option<char> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, GetKeyboardLayout, MapVirtualKeyExW, ToUnicodeEx};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut()));
+    let mut held = [0u8; 256];
+    for k in [0x10, 0x11, 0x12] {
+        held[k] = if GetAsyncKeyState(k as i32) < 0 { 0x80 } else { 0 };
+    }
+    held[0x14] = (GetKeyState(0x14) & 1) as u8;
+    let mut out = [0u16; 8];
+    // (4: without touching a dead key that waits for its letter.)
+    let n = ToUnicodeEx(key, MapVirtualKeyExW(key, 0, layout), held.as_ptr(), out.as_mut_ptr(), 8, 4, layout);
+    // (A dead key gives its mark, below zero.)
+    char::decode_utf16(out.iter().copied().take(n.unsigned_abs() as usize)).next()?.ok().filter(|c| !c.is_control())
+}
+
+/// A key pressed after the Compose key.
+fn composed(key: u32) {
+    let mut c = COMPOSING.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(mut keys) = c.take() else { return };
+    let Some(l) = (unsafe { letter(key) }) else { return }; // Esc and the like: never mind
+    keys.push(l);
+    match super::compose::make(&keys) {
+        super::compose::Made::More => *c = Some(keys),
+        super::compose::Made::Sign(s) => {
+            drop(c);
+            super::clip::type_text(&s);
+        }
+        super::compose::Made::Nothing => {}
+    }
+}
+
 /// From the keyboard hook: a key went down or up.
 pub fn take(key: u32, down: bool, typed: bool) -> Fate {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, GetAsyncKeyState, KEYEVENTF_KEYUP};
+    let compose = COMPOSE_KEY.load(Ordering::Relaxed) as u32;
+    if compose != 0 && typed {
+        if key == compose {
+            if !down {
+                HELD.store(0, Ordering::Relaxed);
+            } else if HELD.swap(key, Ordering::Relaxed) != key {
+                // (Once more: never mind.)
+                let mut c = COMPOSING.lock().unwrap_or_else(|p| p.into_inner());
+                *c = if c.is_some() { None } else { Some(String::new()) };
+            }
+            return Fate::Taken;
+        }
+        let modifier = matches!(key, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5);
+        if down && !modifier && COMPOSING.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
+            HELD.store(key, Ordering::Relaxed);
+            composed(key);
+            return Fate::Taken;
+        }
+    }
     let caps = CAPS_KEY.load(Ordering::Relaxed);
     if key == 0x14 && caps != 0 && typed {
         if caps != 0xFF {
@@ -514,7 +575,7 @@ mod tests {
         assert_eq!(s.keys(close), [f]);
         assert_eq!(write_list(&s.keys(files)), "Win+E");
         s.add_command(Chord::read("Win+=").unwrap(), "calc.exe a=b");
-        (s.alone, s.caps) = (1, 2);
+        (s.alone, s.caps, s.compose) = (1, 2, 3);
         assert_eq!(Shortcuts::read(&s.write()), s);
         let t = s.table();
         assert_eq!(t[&Chord::read("Win+Q").unwrap()], None);
