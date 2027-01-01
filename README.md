@@ -170,7 +170,7 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
   notifications by program, tiling, calendar, session (restart and shut down ask first)
 - **screenshots** (`PrtScn`, `Win+Shift+S`): the screen stands still; take a part (pull its edges and corners, or move
   it), a window, or a whole monitor, to the clipboard, Pictures or Documents (files are copied as well)
-  `Ctrl+C` copies it, `Ctrl+S` saves it to Pictures; the part is remembered. Typing over the workspaces opens the launcher;
+  `Ctrl+C` copies it, `Ctrl+S` saves it to Pictures; the part is remembered. Typing over the workspaces opens the launcher.
 - **downloads**: a button with a progress bar appears on the panel while a browser (Chrome, Edge, Firefox and their
   relatives) is loading something; its pop-up shows each file with size, speed and time left, and a notification
   says when it is there. Browsers are only read, never changed
