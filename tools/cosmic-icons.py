@@ -34,6 +34,7 @@ ICONS = {
     "LockIcon": "system-lock-screen-symbolic", "LogOutIcon": "system-log-out-symbolic", "SuspendIcon": "system-suspend-symbolic",
     "RebootIcon": "system-reboot-symbolic", "PlayIcon": "media-playback-start-symbolic", "PauseIcon": "media-playback-pause-symbolic",
     "SkipBackIcon": "media-skip-backward-symbolic", "SkipOnIcon": "media-skip-forward-symbolic", "CloseIcon": "window-close-symbolic",
+    "NewWindowIcon": "window-new-symbolic", "FocusIcon": "focus-windows-symbolic",
     "StackIcon": "window-stack-symbolic", "FolderNewIcon": "folder-new-symbolic", "FolderIcon": "folder-symbolic", "EditIcon": "edit-symbolic",
     "DeleteIcon": "edit-delete-symbolic", "HeadphonesIcon": "audio-headphones-symbolic", "KeyboardIcon": "input-keyboard-symbolic",
     "MouseIcon": "input-mouse-symbolic", "PhoneIcon": "phone-symbolic", "VpnIcon": "preferences-vpn-symbolic", "AccessIcon": "applications-accessibility-symbolic", "PinIcon": "pin-symbolic",

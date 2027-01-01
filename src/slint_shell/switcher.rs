@@ -261,7 +261,7 @@ impl Switch {
             .iter()
             .map(|t| {
                 let exe = s.win_exe.get(&t.hwnd).map(|e| std::path::Path::new(e).file_stem().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_default();
-                super::cosmic::item(&t.title, &exe, s.win_icons.get(&t.hwnd).and_then(|i| i.1.clone()), true)
+                super::cosmic::item(&t.title, &exe, s.icon_of(t.hwnd), true)
             })
             .collect();
         self.list.set_items(crate::ui::list(rows));

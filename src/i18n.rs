@@ -1470,6 +1470,13 @@ const PL: &[(&str, &str)] = &[
     ("Grow", "Powiększanie"),
     ("Normal speed", "Normalnie"),
     // Software, night light, Linux habits
+    ("Add group", "Dodaj katalog"),
+    ("Floating", "Pływające okna"),
+    ("Tiled", "Kafelki"),
+    ("Window management settings…", "Ustawienia zarządzania oknami…"),
+    ("Active hint", "Podkreślenie aktywnego okna"),
+    ("New workspace behavior", "Zachowanie nowego obszaru roboczego"),
+    ("Tile current workspace", "Automatycznie kafelkuj bieżący obszar roboczy"),
     ("Night light", "Nocne światło"),
     ("Warmer colours are easier on the eyes (not for screens in HDR mode)", "Cieplejsze kolory mniej męczą oczy (nie działa na ekranach w trybie HDR)"),
     ("In the evening and at night", "Wieczorem i w nocy"),

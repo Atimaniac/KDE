@@ -82,6 +82,16 @@ impl Ctx {
     }
 }
 
+/// The launcher, looking for this already.
+pub fn search(text: String) {
+    handle(Hotkey::Launcher);
+    CTX.with(|c| {
+        if let Ok(Some(c)) = c.try_borrow().as_deref() {
+            c.menus.cosmic.borrow_mut().look_for(&text);
+        }
+    });
+}
+
 /// All windows, until one is chosen (the panel's button for it).
 pub fn overview() {
     handle(Hotkey::Overview);

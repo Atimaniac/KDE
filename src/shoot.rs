@@ -167,11 +167,21 @@ impl Shoot {
             _ => None,
         };
         let Some(r) = r else { return };
+        if self.mode == 0 {
+            let mut c = PanelCfg::load();
+            c.shot_part = r;
+            c.save();
+        }
         let (x, y) = (r[0] - self.all[0], r[1] - self.all[1]);
         if let Some(part) = self.picture.part(x, y, r[2] - r[0], r[3] - r[1]) {
             self.deliver(&part);
         }
     }
+}
+
+/// The part taken the last time, while it is still on the screen.
+fn kept(r: Rect, all: Rect) -> Option<Rect> {
+    (r[2] - r[0] > 3 && r[3] - r[1] > 3 && r[0] >= all[0] && r[1] >= all[1] && r[2] <= all[2] && r[3] <= all[3]).then_some(r)
 }
 
 fn start() -> Result<Rc<RefCell<Shoot>>, slint::PlatformError> {
@@ -188,7 +198,7 @@ fn start() -> Result<Rc<RefCell<Shoot>>, slint::PlatformError> {
     let c = PanelCfg::load();
     let words = [tr("Part of the screen"), tr("Window"), tr("Whole screen"), tr("Capture"), tr("Close"), tr("No windows on this screen")];
     let to = [tr("Save to Clipboard"), tr("Save to Pictures"), tr("Save to Documents")];
-    let shoot = Rc::new(RefCell::new(Shoot { screens: Vec::new(), all, picture, mode: c.shot_mode as i32, place: c.shot_place as usize, part: None, pull: None, code: 1 }));
+    let shoot = Rc::new(RefCell::new(Shoot { screens: Vec::new(), all, picture, mode: c.shot_mode as i32, place: c.shot_place as usize, part: kept(c.shot_part, all), pull: None, code: 1 }));
     for (i, m) in list.into_iter().enumerate() {
         let ui = CosmicShot::new()?;
         crate::glass::dress(&ui);
@@ -264,6 +274,10 @@ fn start() -> Result<Rc<RefCell<Shoot>>, slint::PlatformError> {
             }
         });
         on!(on_take, |s| s.take(i));
+        on!(on_take_to, |s, place| {
+            s.place = place as usize;
+            s.take(i);
+        });
         ui.on_cancel(|| drop(slint::quit_event_loop()));
         ui.window().on_close_requested(|| {
             let _ = slint::quit_event_loop();

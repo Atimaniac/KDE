@@ -88,6 +88,7 @@ export component CosmicShot inherits Window {
     callback place-picked(int);
     callback window-picked(int);
     callback take();
+    callback take-to(int);
     callback cancel();
 
     public function focus-keys() {
@@ -111,6 +112,11 @@ export component CosmicShot inherits Window {
                 if root.ready {
                     root.take();
                 }
+                return accept;
+            }
+            // Straight to one of the places.
+            if e.modifiers.control && root.ready && (e.text == "c" || e.text == "s") {
+                root.take-to(e.text == "s" ? 1 : 0);
                 return accept;
             }
             reject

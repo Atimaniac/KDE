@@ -115,6 +115,13 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
 - Pod Wine sprawdzone: instalacja, odnowienie, usunięcie, potok, wyniki w launcherze. **Nie na Windows**:
   czytanie prawdziwych dysków NTFS (Wine tego nie ma), sprawdzanie praw (`OpenFileById`), czas i pamięć.
 
+## COSMIC: porównanie ze zdjęciami (runda 8)
+
+Mierzone na zrzutach COSMIC Epoch 1.9 w 1280×800. Poprawione: odstęp ikon paska (34 px), dok 72 px bez obwódki i płaski
+w przeglądzie, tytuły okien po lewej, pole szukania 36 px, biblioteka 690 px nad dokiem, okienko kafelkowania, pisanie w przeglądzie.
+Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem. Zostaje inne: zaokrąglenia i paski tytułowe programów,
+minimalizacja (DWM), brak rozmycia za oknami, miniatury obszarów bez paska i doku.
+
 ## Nie sprawdzone w działaniu
 
 Powłoka bez Explorera po przeniesieniu na Slint: zasobnik, przejęcie klawisza Windows,

@@ -46,7 +46,7 @@ pub struct Layout {
     pub dock: Bar,
 }
 
-static LAYOUT: Mutex<Layout> = Mutex::new(Layout { bar: Bar { side: 3, size: 0, hide: 0 }, dock: Bar { side: 0, size: 2, hide: 0 } });
+static LAYOUT: Mutex<Layout> = Mutex::new(Layout { bar: Bar { side: 3, size: 0, hide: 0 }, dock: Bar { side: 0, size: 3, hide: 0 } });
 
 pub fn layout() -> Layout {
     *LAYOUT.lock().unwrap_or_else(|p| p.into_inner())
@@ -143,13 +143,13 @@ pub fn bare(h: isize, at: [i32; 4]) {
     }
 }
 
-/// The date and time as the panel shows them: "Jan 1 12:00", "1 sty 12:00".
+/// The date and time as the panel shows them: "Jan 1, 12:00", "1 sty, 12:00".
 pub fn clock(now: &chrono::DateTime<chrono::Local>) -> String {
     let month: String = month_in_date(now.month()).chars().take(3).collect();
     let time = format!("{:02}:{:02}", now.hour(), now.minute());
     match lang() {
-        Lang::Pl => format!("{} {month} {time}", now.day()),
-        Lang::En => format!("{month} {} {time}", now.day()),
+        Lang::Pl => format!("{} {month}, {time}", now.day()),
+        Lang::En => format!("{month} {}, {time}", now.day()),
     }
 }
 
@@ -313,7 +313,8 @@ fn step_all(s: &mut State) -> Option<u64> {
         }
         // ---- the dock
         let Some(d) = &mut p.dock else { continue };
-        d.spread.aim(if here.iter().any(|w| w.2) && l.dock.hide == 0 { 1.0 } else { 0.0 });
+        // (As well while the workspaces are shown.)
+        d.spread.aim(if (here.iter().any(|w| w.2) || super::workspaces::is_open()) && l.dock.hide == 0 { 1.0 } else { 0.0 });
         moving |= d.spread.step(Duration::from_millis(300));
         let full = d.rect(&p.monitor, &l);
         let now = pushed(full, l.dock.side, d.hide.glide.at, m, px(HANDLE));
@@ -619,7 +620,7 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
     launcher.set_hint(tr("Type to search apps…").into());
     library.set_hint(tr("Type to search apps…").into());
     library.set_words(LibraryWords {
-        add: tr("Add folder").into(),
+        add: tr("Add group").into(),
         title: tr("Create a new folder").into(),
         label: tr("Folder name").into(),
         save: tr("Save").into(),
@@ -809,7 +810,9 @@ impl Menus {
         self.library.set_selected(-1);
         self.fill_library();
         let w = self.library.window();
-        let (pos, size) = Self::below_panel(m, scale, LIBRARY.0, LIBRARY.1);
+        // (It may lie over the dock.)
+        let (pos, mut size) = Self::below_panel(m, scale, LIBRARY.0, LIBRARY.1);
+        size.height = ((LIBRARY.1 * scale).round() as i32).min(m.rect[3] - pos.y - (GAP * scale).round() as i32).max(1) as u32;
         w.set_position(pos);
         w.set_size(size);
         let _ = self.library.show();
@@ -820,6 +823,14 @@ impl Menus {
     fn app(&self, m: &launcher::Menu, a: &startmenu::AppEntry) -> (Found, FoundItem) {
         let icon = m.icon_of(&a.name, &a.target);
         (Found::App(a.name.clone(), a.target.clone()), item(&a.name, &a.desc, icon, false))
+    }
+
+    /// Typed elsewhere already (over the workspaces): goes on from there.
+    pub fn look_for(&mut self, text: &str) {
+        if self.fly.open {
+            self.launcher.invoke_start_with(text.into());
+            self.typed();
+        }
     }
 
     /// Another letter: what is known at once, and the files as soon as they are found.
@@ -875,8 +886,8 @@ impl Menus {
                 for w in win::task_windows(s.own_pid).into_iter().chain(win::windows_elsewhere()) {
                     let exe = s.win_exe.get(&w.hwnd).map(|e| std::path::Path::new(e).file_stem().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_default();
                     if query.is_empty() || w.title.to_lowercase().contains(&low) || exe.contains(&low) {
-                        let icon = s.win_icons.get(&w.hwnd).and_then(|i| i.1.clone());
-                        list.push((Found::Window(w.hwnd), item(&w.title, &exe, icon, true)));
+                        let icon = s.icon_of(w.hwnd);
+                        list.push((Found::Window(w.hwnd), FoundItem { sign: "Focus".into(), ..item(&w.title, &exe, icon, true) }));
                     }
                 }
             }
@@ -1018,6 +1029,7 @@ pub fn item(name: &str, desc: &str, icon: Option<Image>, window: bool) -> FoundI
         icon: icon.unwrap_or_default(),
         letter: name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
         window,
+        sign: Default::default(),
     }
 }
 

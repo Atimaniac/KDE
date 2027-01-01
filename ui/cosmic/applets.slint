@@ -452,9 +452,15 @@ export component CosmicApplet inherits Window {
                                 x: k * self.width;
                                 width: parent.width / r.actions.length;
                                 border-radius: Math.min(16px, Theme.r-xl);
-                                background: k == r.value ? Theme.selected : choice-area.has-hover ? Theme.hover : transparent;
+                                background: choice-area.has-hover ? Theme.hover : transparent;
+                                if k > 0: Rectangle { x: 0px; width: 1px; background: Theme.line; }
                                 choice-area := TouchArea { clicked => { root.part(r.id, k); } }
-                                Text { text: a; color: k == r.value ? Theme.accent : Theme.text; }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 8px;
+                                    if k == r.value: VerticalLayout { alignment: center; Sign { name: "Ok"; ink: Theme.accent; } }
+                                    Text { text: a; color: k == r.value ? Theme.accent : Theme.dim; font-weight: k == r.value ? 600 : 400; vertical-alignment: center; }
+                                }
                             }
                         }
                     }

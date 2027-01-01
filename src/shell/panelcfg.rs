@@ -42,6 +42,8 @@ pub struct PanelCfg {
     /// Screenshots: a part, a window or a screen (0..2); to the clipboard, Pictures or Documents (0..2).
     pub shot_mode: u8,
     pub shot_place: u8,
+    /// The part taken the last time.
+    pub shot_part: [i32; 4],
     /// COSMIC: title bars of other programs in its colours.
     pub frames: bool,
     /// Settings, the Store and apps of that kind also without Explorer (see `takeover`).
@@ -181,7 +183,7 @@ impl Default for PanelCfg {
             full_menu: false,
             slim: false,
             tiling: false,
-            dock: Bar { side: 0, size: 2, hide: 0 },
+            dock: Bar { side: 0, size: 3, hide: 0 },
             bar: Bar { side: 3, size: 0, hide: 0 },
             dock_previews: false,
             active_hint: true,
@@ -202,6 +204,7 @@ impl Default for PanelCfg {
             wings: usual_wings(),
             shot_mode: 0,
             shot_place: 1,
+            shot_part: [0; 4],
         }
     }
 }
@@ -215,6 +218,7 @@ impl PanelCfg {
         let mut c = Self::default();
         let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) else { return c };
         let mut knows: Vec<String> = Vec::new();
+        let mut look = 1;
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("hidden_tiles", v)) => c.hidden_tiles = v.trim().parse().unwrap_or(0),
@@ -230,6 +234,10 @@ impl PanelCfg {
                 Some(("pointer_along", v)) => c.pointer_along = v.trim() == "1",
                 Some(("shot_mode", v)) => c.shot_mode = v.trim().parse().unwrap_or(0).min(2),
                 Some(("shot_place", v)) => c.shot_place = v.trim().parse().unwrap_or(1).min(2),
+                Some(("shot_part", v)) => {
+                    let n: Vec<i32> = v.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                    c.shot_part = n.try_into().unwrap_or_default();
+                }
                 Some(("middle_paste", v)) => c.middle_paste = v.trim() == "1",
                 Some(("update_news", v)) => c.update_news = v.trim() != "0",
                 Some(("night", v)) => {
@@ -238,6 +246,7 @@ impl PanelCfg {
                         (c.night, c.night_warm, c.night_hours) = (mode, warm, [from, to]);
                     }
                 }
+                Some(("look", v)) => look = v.trim().parse().unwrap_or(1),
                 Some(("frames", v)) => c.frames = v.trim() != "0",
                 Some(("store_apps", v)) => c.store_apps = v.trim() != "0",
                 Some(("float", v)) => {
@@ -254,6 +263,10 @@ impl PanelCfg {
                 }
                 _ => {}
             }
+        }
+        // COSMIC's dock is one size larger than Delfin had it at first. (Unless another was chosen.)
+        if look < 2 && c.dock.size == 2 {
+            c.dock.size = 3;
         }
         // What is new since the panel was arranged by hand: beside what it is beside usually.
         if c.wings != usual_wings() {
@@ -272,9 +285,12 @@ impl PanelCfg {
 
     pub fn save(&self) {
         let Some(f) = file() else { return };
-        let mut s = format!("hidden_tiles={}\ncentre={}\nfull_menu={}\nslim={}\ntiling={}\n", self.hidden_tiles, self.centre as u8, self.full_menu as u8, self.slim as u8, self.tiling as u8);
+        let mut s = format!("look=2\nhidden_tiles={}\ncentre={}\nfull_menu={}\nslim={}\ntiling={}\n", self.hidden_tiles, self.centre as u8, self.full_menu as u8, self.slim as u8, self.tiling as u8);
         s += &format!("gap={}\nhint={}\npointer_along={}\nwrap={}\npinned={}\n", self.gap, self.hint, self.pointer_along as u8, self.wrap as u8, self.pinned);
         s += &format!("shot_mode={}\nshot_place={}\n", self.shot_mode, self.shot_place);
+        if self.shot_part != [0; 4] {
+            s += &format!("shot_part={}\n", self.shot_part.map(|n| n.to_string()).join(","));
+        }
         if self.wings != usual_wings() {
             s += &format!("wings_know={}\n", APPLETS.map(|a| a.0).join(","));
             s += &format!("wings={}\n", self.wings.iter().map(|w| w.join(",")).collect::<Vec<_>>().join(";"));

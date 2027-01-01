@@ -201,6 +201,15 @@ fn make(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<View>>, slint::Platform
             x.go(&mut s, to);
         }
     });
+    {
+        let weak = Rc::downgrade(&v);
+        b.ui.on_typed(move |t| {
+            if let Some(Ok(mut x)) = weak.upgrade().as_ref().map(|x| x.try_borrow_mut()) {
+                x.close();
+            }
+            super::keys::search(t.to_string());
+        });
+    }
     on!(on_picked, |x, s, i| {
         if let Some(&h) = x.windows.get(i as usize) {
             x.close();
@@ -350,7 +359,7 @@ impl View {
             .iter()
             .zip(&self.places)
             .map(|(x, p)| {
-                let icon = s.win_icons.get(&x.0).and_then(|i| i.1.clone());
+                let icon = s.icon_of(x.0);
                 let shot = s.shots.get(&x.0).cloned();
                 ViewItem {
                     x: p[0],

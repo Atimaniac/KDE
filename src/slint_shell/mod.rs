@@ -347,6 +347,17 @@ struct State {
     camera: Camera,
 }
 
+impl State {
+    /// The icon of an open window: its own, or else its program's.
+    pub(crate) fn icon_of(&self, h: isize) -> Option<Image> {
+        let own = self.win_icons.get(&h).and_then(|i| i.1.clone());
+        own.or_else(|| {
+            let exe = self.win_exe.get(&h).map(std::path::Path::new).filter(|e| !is_host(e))?;
+            self.big_icons.map.get(exe).cloned().flatten()
+        })
+    }
+}
+
 /// Takes small pictures of the window in front now and then, on a thread of
 /// its own, so that there is one when it gets minimised.
 struct Camera {
@@ -782,7 +793,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let t: SharedString = now.format("%H:%M").to_string().into();
             let long: SharedString = cosmic::clock(&now).into();
             let d: SharedString = now.format("%d.%m.%Y").to_string().into();
-            let (short, name) = kbd::poll().map(|l| (l.short, l.name)).unwrap_or_default();
+            let (mut short, name) = kbd::poll().map(|l| (l.short, l.name)).unwrap_or_default();
+            if cosmic::on() {
+                short = short.to_lowercase();
+            }
             let mut s = st.borrow_mut();
             s.seconds = s.seconds.wrapping_add(1);
             if s.seconds.is_multiple_of(10) || s.volume.is_none() {

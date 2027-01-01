@@ -791,18 +791,17 @@ impl Applet {
     fn tiling(&mut self, s: &State) -> Vec<AppletRow> {
         let key = |text: &str, keys: &str| AppletRow { right: keys.into(), ..row(TEXTS, 0, text) };
         vec![
-            AppletRow { on: s.tiler.is_on(s.desks.current), ..row(SWITCH, TILE, tr("Tile this workspace automatically")) },
+            AppletRow { on: s.tiler.is_on(s.desks.current), ..row(SWITCH, TILE, tr("Tile current workspace")) },
             line(),
-            AppletRow { value: !s.tiler.new_desks as i32, actions: crate::ui::list(vec![tr("Tiles").into(), tr("Floating windows").into()]), ..row(CHOICE, NEW_DESKS, tr("New workspaces")) },
+            AppletRow { value: !s.tiler.new_desks as i32, actions: crate::ui::list(vec![tr("Tiled").into(), tr("Floating").into()]), ..row(CHOICE, NEW_DESKS, tr("New workspace behavior")) },
             line(),
             key(tr("Navigate windows"), tr("Win + arrows")),
             key(tr("Move window"), tr("Shift + Win + arrows")),
             key(tr("Toggle floating window"), "Win + G"),
-            key(tr("Stack windows"), "Win + S"),
             line(),
-            AppletRow { on: s.look.active_hint, ..row(SWITCH, HINT, tr("Outline of the active window")) },
+            AppletRow { on: s.look.active_hint, ..row(SWITCH, HINT, tr("Active hint")) },
             line(),
-            row(ITEM, SETTINGS, tr("Window settings…")),
+            row(ITEM, SETTINGS, tr("Window management settings…")),
         ]
     }
 
