@@ -91,7 +91,7 @@ fn run(cmd: &mut Command) -> Result<(), String> {
         Some(255) => Err(crate::i18n::tr("Cancelled").into()),
         _ => {
             let msg = String::from_utf8_lossy(&out.stderr);
-            let msg = msg.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("").to_string();
+            let msg = msg.lines().map(str::trim).filter(|l| !l.is_empty()).next_back().unwrap_or("").to_string();
             Err(if msg.is_empty() { crate::i18n::tr("The archive could not be processed").into() } else { msg })
         }
     }
@@ -158,6 +158,9 @@ mod tests {
 
     #[test]
     fn round_trip() {
+        if crate::shell::win::wine() {
+            return; // neither 7-Zip nor tar.exe
+        }
         let root = std::env::temp_dir().join(format!("delfin-arc-{}", std::process::id()));
         let src = root.join("src");
         std::fs::create_dir_all(src.join("folder ż")).unwrap();

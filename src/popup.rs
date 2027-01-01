@@ -27,7 +27,7 @@ pub fn check<T>(text: &str, shortcut: &str, on: bool, act: T) -> Entry<T> {
 
 /// Windows underlines the letter after "&": a name may contain one.
 fn escaped(s: &str) -> Vec<u16> {
-    crate::shell::win::wide(&s.replace('&', "&&"))
+    crate::shell::win::wide(s.replace('&', "&&"))
 }
 
 unsafe fn build<T>(entries: Vec<Entry<T>>, acts: &mut Vec<T>) -> HMENU {

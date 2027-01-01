@@ -159,7 +159,7 @@ impl Target {
             // A folder, a program, an archive… or nothing for plain files:
             // then the folder shown takes it.
             crate::shellobj::ui_object(self.hwnd, std::slice::from_ref(&path)).or_else(|| {
-                path.parent().and_then(|d| crate::shellobj::folder_view_object(self.hwnd, d)).map(|t| t)
+                path.parent().and_then(|d| crate::shellobj::folder_view_object(self.hwnd, d))
             })
         } else {
             crate::shellobj::folder_view_object(self.hwnd, &path)

@@ -521,7 +521,7 @@ fn system_icon(path: &Path, which: i32) -> Option<(usize, usize, Vec<u8>)> {
 /// Where a picture has something: left, top, right, bottom.
 fn content(px: &[u8], w: usize) -> Option<(usize, usize, usize, usize)> {
     let mut b: Option<(usize, usize, usize, usize)> = None;
-    for (i, p) in px.chunks_exact(4).enumerate() {
+    for (i, p) in px.as_chunks::<4>().0.iter().enumerate() {
         if p[3] > 24 {
             let (x, y) = (i % w, i / w);
             b = Some(match b {
@@ -1564,7 +1564,12 @@ pub fn package_key_of_aumid(aumid: &str) -> Option<String> {
     Some(format!("{name}|{publisher}"))
 }
 
-// ----------------------------------------------------------------- Aero glass
+/// Under Wine, which lacks some of what the tests look at.
+#[cfg(test)]
+pub fn wine() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    unsafe { GetProcAddress(GetModuleHandleW(wide("ntdll.dll").as_ptr()), c"wine_get_version".as_ptr() as *const u8) }.is_some()
+}
 
 #[cfg(test)]
 mod tests {
@@ -1596,6 +1601,9 @@ mod tests {
 mod eco_tests {
     #[test]
     fn eco_switches() {
+        if super::wine() {
+            return; // has no efficiency mode
+        }
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessInformation, ProcessPowerThrottling, PROCESS_POWER_THROTTLING_STATE};
         let read = || unsafe {
             let mut s = PROCESS_POWER_THROTTLING_STATE { Version: 1, ControlMask: 0, StateMask: 0 };

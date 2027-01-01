@@ -31,7 +31,8 @@ pub const NONE: u32 = u32::MAX;
 pub fn set(on: bool, colour: u32) {
     COLOUR.store(colour, Ordering::Relaxed);
     let was = ON.swap(on, Ordering::Relaxed);
-    if on && !was && THREAD.load(Ordering::Relaxed) == 0 {
+    // (MAX: it is on its way.)
+    if on && !was && THREAD.compare_exchange(0, u32::MAX, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
         let _ = std::thread::Builder::new().name("delfin-hint".into()).spawn(|| unsafe { run() });
     } else {
         unsafe {
@@ -351,6 +352,9 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, e: u32, h: HWND, object: i32, 
         if any_stacks() && (e != EVENT_OBJECT_LOCATIONCHANGE || ours(h as isize)) {
             follow_stacks();
         }
+    }
+    if object == 0 && !h.is_null() && e != EVENT_OBJECT_LOCATIONCHANGE && !is_ours(h as isize) && GetAncestor(h, GA_ROOT) == h {
+        super::win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
     }
     if object == 0 && !h.is_null() && (e != EVENT_OBJECT_LOCATIONCHANGE || h == GetForegroundWindow()) {
         follow();

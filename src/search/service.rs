@@ -66,12 +66,10 @@ fn ntfs_drives() -> Vec<char> {
         .filter(|c| {
             let root = wide(&format!("{c}:\\"));
             let mut fs = [0u16; 32];
-            unsafe {
+            if unsafe {
                 GetDriveTypeW(root.as_ptr()) == FIXED
                     && GetVolumeInformationW(root.as_ptr(), null_mut(), 0, null_mut(), null_mut(), null_mut(), fs.as_mut_ptr(), fs.len() as u32) != 0
-            }
-            .then(|| String::from_utf16_lossy(&fs).starts_with("NTFS"))
-            .unwrap_or(false)
+            } { String::from_utf16_lossy(&fs).starts_with("NTFS") } else { false }
         })
         .collect()
 }

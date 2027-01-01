@@ -1205,7 +1205,7 @@ mod tests {
         assert!(is_tip("0415:00000415"));
         assert!(!is_tip("0415:0000041'") && !is_tip("") && !is_tip("0415{81D4E9C9}"));
         assert!(valid_var("PATH") && !valid_var("A=B") && !valid_var(" "));
-        assert!(!all_layouts().is_empty());
+        assert!(crate::shell::win::wine() || !all_layouts().is_empty());
         assert!(locales().iter().any(|l| l.0 == "pl-PL"));
     }
 }

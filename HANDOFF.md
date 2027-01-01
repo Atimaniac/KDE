@@ -134,6 +134,13 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
   w X11 bywa wtedy inna niż w Windows. Kompilacja testowa wywraca wineserver przy skrótach z klawiszem Windows; wydanie nie.
 - Nie na Windows: wygląd narożników na cieniu DWM, akryl pod oknem, PrintWindow programów z GPU.
 
+## Przegląd i pomiary (runda 10)
+
+- Pod Wine główny wątek każdego programu na winit zajmuje ok. 40-50% procesora w spoczynku (pusty przykład winit też): Wine zgłasza
+  QS_PAINT, którego nie ma. To nie jest pętla Delfina. Własny krok co 250 ms trwa pod Wine średnio 3,6 ms (ok. 1,5%).
+- Testy pod Wine przechodzą wszystkie; trzy pomijają to, czego Wine nie ma (`win::wine`).
+- Po powrocie do Explorera z powodu awarii strażnik zdejmuje kolory pasków (`frames::forget_all`) i przezroczystość.
+
 ## Nie sprawdzone w działaniu
 
 Powłoka bez Explorera po przeniesieniu na Slint: zasobnik, przejęcie klawisza Windows,

@@ -799,7 +799,7 @@ pub fn services() -> Vec<Service> {
         }
         CloseServiceHandle(scm);
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
 }
 
@@ -878,7 +878,7 @@ pub fn startup_items() -> Vec<StartupItem> {
     for t in crate::shell::storetasks::all() {
         out.push(StartupItem { name: t.name, command: "Microsoft Store".into(), enabled: t.on, machine: false, kind: "Store", key: t.key });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
 }
 

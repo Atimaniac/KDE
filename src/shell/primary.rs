@@ -15,6 +15,8 @@ use windows::Win32::UI::Accessibility::*;
 
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static ON: AtomicBool = AtomicBool::new(false);
+/// Which switching on the thread belongs to: an older one ends.
+static TURN: AtomicU32 = AtomicU32::new(0);
 /// Longer ones are left alone.
 const MOST: usize = 20_000;
 
@@ -23,8 +25,9 @@ pub fn set(on: bool) {
     if ON.swap(on, Ordering::AcqRel) == on {
         return;
     }
+    let turn = TURN.fetch_add(1, Ordering::AcqRel) + 1;
     if on {
-        std::thread::Builder::new().name("delfin-primary".into()).spawn(|| unsafe { run() }).ok();
+        std::thread::Builder::new().name("delfin-primary".into()).spawn(move || unsafe { run(turn) }).ok();
     } else {
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(THREAD.load(Ordering::Acquire), 0x0012 /* WM_QUIT */, 0, 0) };
     }
@@ -169,7 +172,7 @@ impl Mouse {
     }
 }
 
-unsafe fn run() {
+unsafe fn run(turn: u32) {
     use windows_sys::Win32::UI::Input::{GetRawInputData, RegisterRawInputDevices, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK, RID_INPUT};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     THREAD.store(windows_sys::Win32::System::Threading::GetCurrentThreadId(), Ordering::Release);
@@ -194,6 +197,10 @@ unsafe fn run() {
     let mut msg: MSG = std::mem::zeroed();
     while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
         if msg.message == WM_TIMER {
+            // (Switched off before it could be told.)
+            if TURN.load(Ordering::Acquire) != turn {
+                break;
+            }
             RegisterRawInputDevices(&device, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32);
             continue;
         }
@@ -231,6 +238,11 @@ unsafe fn run() {
             std::thread::sleep(Duration::from_millis(40));
             paste(&kept);
         }
+    }
+    // (Not when a newer one listens already.)
+    if ON.load(Ordering::Acquire) {
+        DestroyWindow(h);
+        return;
     }
     let gone = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: 1 /* REMOVE */, hwndTarget: std::ptr::null_mut() };
     RegisterRawInputDevices(&gone, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32);

@@ -102,7 +102,7 @@ unsafe fn reg_prop(set: HDEVINFO, data: &SP_DEVINFO_DATA, prop: u32) -> Vec<Stri
             return Vec::new();
         }
     }
-    let w: Vec<u16> = buf[..need as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let w: Vec<u16> = buf[..need as usize].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
     // REG_SZ or REG_MULTI_SZ: strings separated by NULs.
     w.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
 }

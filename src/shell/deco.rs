@@ -67,7 +67,10 @@ pub fn set(windows: &[isize], look: Option<Look>) {
     {
         let mut w = WANTED.lock().unwrap_or_else(|p| p.into_inner());
         w.look = look;
+        // (Dialogs are only named while they are in front: what had a header bar keeps it.)
+        let kept: Vec<isize> = w.windows.iter().copied().filter(|h| !windows.contains(h) && unsafe { IsWindowVisible(*h as HWND) } != 0).collect();
         w.windows = windows.to_vec();
+        w.windows.extend(kept);
     }
     let t = THREAD.load(Ordering::Relaxed);
     if t != 0 {
@@ -250,16 +253,22 @@ impl Drop for Pic {
     }
 }
 
-/// COSMIC's heading: Open Sans, half bold, 14 pixels.
+/// COSMIC's heading: Open Sans, half bold, 14 pixels. (Made once for each size.)
 unsafe fn font(px: i32) -> HFONT {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let f: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Semibold.ttf");
         let mut n = 0u32;
-        AddFontMemResourceEx(f.as_ptr() as *const c_void, f.len() as u32, null(), &mut n);
+        AddFontMemResourceEx(f.as_ptr() as *const c_void, f.len() as u32, null(), &mut n as *mut u32); // (written to)
     });
+    thread_local!(static FONTS: RefCell<HashMap<i32, isize>> = RefCell::new(HashMap::new()));
+    if let Some(f) = FONTS.with(|f| f.borrow().get(&px).copied()) {
+        return f as HFONT;
+    }
     let name = win::wide("Open Sans Semibold");
-    CreateFontW(-px, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, name.as_ptr())
+    let f = CreateFontW(-px, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, name.as_ptr());
+    FONTS.with(|k| k.borrow_mut().insert(px, f as isize));
+    f
 }
 
 // ------------------------------------------------------------------ what is there
@@ -328,12 +337,14 @@ unsafe fn measure(h: HWND) -> Option<At> {
 /// What the desktop shows at these places, if nothing lies between it and the
 /// window. (The corners of the window, each a square of `n` pixels.)
 unsafe fn papers(h: HWND, r: [i32; 4], n: i32) -> [Option<Vec<u32>>; 4] {
-    thread_local!(static DESK: RefCell<HWND> = const { RefCell::new(null_mut()) });
+    // (Looked for now and then only: next to Explorer there is none.)
+    thread_local!(static DESK: RefCell<(HWND, Option<std::time::Instant>)> = const { RefCell::new((null_mut(), None)) });
     let desk = DESK.with(|d| {
-        if IsWindow(*d.borrow()) == 0 {
-            *d.borrow_mut() = win::find_window(super::desktop::TITLE).unwrap_or(0) as HWND;
+        let mut d = d.borrow_mut();
+        if IsWindow(d.0) == 0 && d.1.is_none_or(|t| t.elapsed().as_secs() >= 3) {
+            *d = (win::find_window(super::desktop::TITLE).unwrap_or(0) as HWND, Some(std::time::Instant::now()));
         }
-        *d.borrow()
+        d.0
     });
     let mut out = [None, None, None, None];
     if desk.is_null() || IsWindowVisible(desk) == 0 {
@@ -379,7 +390,7 @@ unsafe fn papers(h: HWND, r: [i32; 4], n: i32) -> [Option<Vec<u32>>; 4] {
 // ------------------------------------------------------------------ the pieces
 
 /// What a piece was last drawn from.
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 struct Drawn {
     size: (i32, i32),
     bar: i32,
@@ -392,8 +403,19 @@ struct Drawn {
     down: bool,
 }
 
+impl Drawn {
+    /// Only what is behind the corners may be different.
+    fn same_but_for_papers(&self, o: &Drawn) -> bool {
+        (self.size, self.bar, self.active, self.look, self.hot, self.down) == (o.size, o.bar, o.active, o.look, o.hot, o.down)
+            && self.title == o.title
+            && self.kinds == o.kinds
+            && self.papers.len() == o.papers.len()
+    }
+}
+
 #[derive(Default)]
 struct Deco {
+    pictures: [Option<Kept>; 2],
     head: HWND_,
     foot: HWND_,
     pane: HWND_,
@@ -449,10 +471,48 @@ fn kinds(h: HWND, zoomed: bool) -> Vec<Button> {
     k
 }
 
-/// The header bar, or only the two upper corners.
-unsafe fn draw_head(on: HWND, d: &Drawn, scale: f32, n: i32) {
+/// A picture that is shown, and what its corners were before anything was
+/// drawn there: while the window moves only they are drawn again.
+struct Kept {
+    pic: Pic,
+    corners: Vec<Vec<u32>>,
+}
+
+/// Corner `k` of a picture, `n` pixels wide and high: where each pixel is in it.
+fn square(w: i32, h: i32, k: usize, n: i32) -> impl Iterator<Item = Option<usize>> {
+    let (left, top) = (k.is_multiple_of(2), k < 2);
+    (0..n * n).map(move |i| {
+        let (x, y) = (i % n, i / n);
+        let (x, y) = (if left { x } else { w - n + x }, if top { y } else { h - n + y });
+        (x >= 0 && y >= 0 && x < w && y < h).then(|| (y * w + x) as usize)
+    })
+}
+
+/// Draw it: all of it, or only the corners when nothing else is different.
+unsafe fn draw(on: HWND, kept: &mut Option<Kept>, was: Option<&Drawn>, d: &Drawn, scale: f32, n: i32) {
+    let same = was.is_some_and(|w| w.same_but_for_papers(d));
+    if !same || kept.is_none() {
+        *kept = body(d, scale, n);
+    }
+    let Some(k) = kept else { return };
     let (w, h) = d.size;
-    let Some(mut pic) = Pic::new(w, h) else { return };
+    let edge = colours(d.look.dark)[1];
+    for (i, (paper, before)) in d.papers.iter().zip(&k.corners).enumerate() {
+        let px = k.pic.px();
+        square(w, h, i, n).zip(before).for_each(|(at, v)| {
+            if let Some(at) = at {
+                px[at] = *v;
+            }
+        });
+        corner(px, w, h, i, n, d.look.radius * scale, edge, d.bar > 0, paper.as_deref());
+    }
+    k.pic.show(on);
+}
+
+/// The header bar without its corners; of a program with its own: nothing.
+unsafe fn body(d: &Drawn, scale: f32, n: i32) -> Option<Kept> {
+    let (w, h) = d.size;
+    let mut pic = Pic::new(w, h)?;
     let [bar, edge, text, dim, hover, pressed] = colours(d.look.dark);
     let ink = if d.active { text } else { dim };
     if d.bar > 0 {
@@ -471,7 +531,6 @@ unsafe fn draw_head(on: HWND, d: &Drawn, scale: f32, n: i32) {
             DrawTextW(pic.dc, t.as_ptr(), t.len() as i32, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             GdiFlush();
             SelectObject(pic.dc, old);
-            DeleteObject(f);
         }
         // ---- the buttons
         let px = pic.px();
@@ -512,27 +571,22 @@ unsafe fn draw_head(on: HWND, d: &Drawn, scale: f32, n: i32) {
     } else {
         pic.px().fill(0);
     }
-    if n > 0 {
-        let body = (d.bar > 0).then_some(bar);
-        let px = pic.px();
-        if d.bar > 0 {
-            px[..w as usize].fill(0xff00_0000 | edge);
-            for y in n..h {
-                px[(y * w) as usize] = 0xff00_0000 | edge;
-                px[(y * w + w - 1) as usize] = 0xff00_0000 | edge;
-            }
-        }
-        for (k, paper) in d.papers.iter().enumerate() {
-            corner(px, w, h, k, n, d.look.radius * scale, edge, body, paper.as_deref());
+    let px = pic.px();
+    if n > 0 && d.bar > 0 {
+        px[n as usize..(w - n).max(n) as usize].fill(0xff00_0000 | edge);
+        for y in n..h {
+            px[(y * w) as usize] = 0xff00_0000 | edge;
+            px[(y * w + w - 1) as usize] = 0xff00_0000 | edge;
         }
     }
-    pic.show(on);
+    let corners = (0..d.papers.len()).map(|k| square(w, h, k, n).map(|at| at.map_or(0, |at| px[at])).collect()).collect();
+    Some(Kept { pic, corners })
 }
 
 /// Corner `k` (0 and 1 above, 2 and 3 below) into a picture as wide as the window.
 #[allow(clippy::too_many_arguments)]
-fn corner(px: &mut [u32], w: i32, h: i32, k: usize, n: i32, r: f32, edge: u32, body: Option<u32>, paper: Option<&[u32]>) {
-    let (left, top) = (k % 2 == 0, k < 2);
+fn corner(px: &mut [u32], w: i32, h: i32, k: usize, n: i32, r: f32, edge: u32, bar: bool, paper: Option<&[u32]>) {
+    let (left, top) = (k.is_multiple_of(2), k < 2);
     // Without a picture of what is behind: as round as Windows cuts it.
     let round = if paper.is_some() { r } else { hint::corner() * r / 12.0 };
     for y in 0..n {
@@ -548,8 +602,8 @@ fn corner(px: &mut [u32], w: i32, h: i32, k: usize, n: i32, r: f32, edge: u32, b
             let p = &mut px[(vy * w + vx) as usize];
             match paper {
                 // (Of a header bar what is there already: a button may be lit.)
-                Some(paper) => *p = corner_pixel(c, line, edge, body.map(|_| *p & 0xff_ffff), paper[(y * n + x) as usize]).unwrap_or(0),
-                None if body.is_some() => *p = see(mix(edge, *p & 0xff_ffff, line), c),
+                Some(paper) => *p = corner_pixel(c, line, edge, bar.then_some(*p & 0xff_ffff), paper[(y * n + x) as usize]).unwrap_or(0),
+                None if bar => *p = see(mix(edge, *p & 0xff_ffff, line), c),
                 None => {}
             }
         }
@@ -592,7 +646,7 @@ unsafe fn look_after(h: isize, look: &Look, front: isize) {
         }
         let Some(at) = at else {
             [d.head, d.foot].into_iter().for_each(|p| hide(p));
-            (d.drawn, d.feet) = (None, None);
+            (d.drawn, d.feet, d.pictures) = (None, None, [None, None]);
             (d.hot, d.down) = (-1, false);
             return;
         };
@@ -628,7 +682,7 @@ unsafe fn look_after(h: isize, look: &Look, front: isize) {
                 down: d.down,
             };
             if d.drawn.as_ref() != Some(&new) {
-                draw_head(d.head as HWND, &new, at.scale, n);
+                draw(d.head as HWND, &mut d.pictures[0], d.drawn.as_ref(), &new, at.scale, n);
                 d.drawn = Some(new);
             }
             put_above(d.head as HWND, hw, at.r[0], at.r[1]);
@@ -643,7 +697,7 @@ unsafe fn look_after(h: isize, look: &Look, front: isize) {
             }
             let new = Drawn { size: (w, n), bar: 0, title: String::new(), active: false, look: *look, papers: vec![None, None, behind[2].take(), behind[3].take()], kinds: Vec::new(), hot: -1, down: false };
             if d.feet.as_ref() != Some(&new) {
-                draw_head(d.foot as HWND, &new, at.scale, n);
+                draw(d.foot as HWND, &mut d.pictures[1], d.feet.as_ref(), &new, at.scale, n);
                 d.feet = Some(new);
             }
             put_above(d.foot as HWND, hw, at.r[0], at.r[3] - n);
@@ -666,16 +720,20 @@ fn alpha(percent: u8) -> u8 {
 }
 
 unsafe fn glass(d: &mut Deco, h: HWND, look: &Look, at: Option<At>) {
+    if look.glass == 0 && d.glass == 0 {
+        return;
+    }
     let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
     let mark = win::wide(MARK);
     let marked = !GetPropW(h, mark.as_ptr()).is_null();
     // Not: full-screen and maximised ones, and those that are see-through by themselves.
     let wants = look.glass > 0 && at.is_some_and(|a| !a.zoomed) && (marked || ex & WS_EX_LAYERED as isize == 0) && !hint::stack_front(h as isize);
     if !wants {
-        if marked && at.is_some() || look.glass == 0 {
+        // (A minimised one stays as it is.)
+        if at.is_some() || look.glass == 0 {
             opaque(h);
+            d.glass = 0;
         }
-        d.glass = 0;
         return hide(d.pane);
     }
     let Some(at) = at else { return };
@@ -860,7 +918,14 @@ unsafe fn drag() -> bool {
         let (dx, dy) = (p.x - d.from.x, p.y - d.from.y);
         let mut r = d.rect;
         match d.edge {
-            0 => (r.left, r.top, r.right, r.bottom) = (r.left + dx, r.top + dy, r.right + dx, r.bottom + dy),
+            0 => {
+                // (Its title bar never goes under the panel: nobody could pull it out again.)
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut mi);
+                let dy = dy.max(mi.rcWork.top - r.top);
+                (r.left, r.top, r.right, r.bottom) = (r.left + dx, r.top + dy, r.right + dx, r.bottom + dy);
+            }
             e => {
                 r.top = (r.top + dy).min(r.bottom - 60);
                 if e == 4 {
@@ -952,7 +1017,9 @@ unsafe extern "system" fn head_proc(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONDOWN => match p {
             Part::Button(i, _) => light(i as i32, true),
             _ => {
-                win::switch_to(h);
+                if GetForegroundWindow() != hw {
+                    win::switch_to(h);
+                }
                 grab(hw, if let Part::Edge(e) = p { e } else { 0 });
                 SetCapture(w);
             }
@@ -998,8 +1065,11 @@ fn wanted() -> (Option<Look>, Vec<isize>) {
 }
 
 fn refresh(h: isize) {
-    let (Some(look), list) = wanted() else { return };
-    if list.contains(&h) {
+    let look = {
+        let w = WANTED.lock().unwrap_or_else(|p| p.into_inner());
+        w.look.filter(|_| w.windows.contains(&h))
+    };
+    if let Some(look) = look {
         unsafe { look_after(h, &look, GetForegroundWindow() as isize) };
     }
 }
@@ -1029,9 +1099,12 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, e: u32, h: HWND, object: i32, 
     }
     match e {
         // (What lies over what may have changed.)
-        EVENT_SYSTEM_FOREGROUND | EVENT_SYSTEM_MINIMIZEEND | EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
+        EVENT_SYSTEM_FOREGROUND => all(),
+        // (Menus and tooltips come and go in numbers: one look for all of them.)
+        EVENT_SYSTEM_MINIMIZEEND | EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
             if GetAncestor(h, GA_ROOT) == h || e == EVENT_OBJECT_DESTROY && DECOS.with(|d| d.try_borrow().is_ok_and(|d| d.contains_key(&(h as isize)))) {
-                all();
+                refresh(h as isize);
+                PostThreadMessageW(THREAD.load(Ordering::Relaxed), WM_APP, 0, 0);
             }
         }
         _ => refresh(h as isize),
@@ -1095,7 +1168,7 @@ mod tests {
         // On the edge: its line.
         assert_eq!(corner_pixel(1.0, 0.0, 0x444444, None, 0x123456), Some(0xff444444));
         let mut px = vec![0u32; 100 * 13];
-        corner(&mut px, 100, 13, 0, 13, 12.0, 0x444444, None, Some(&[0x0000ff; 169]));
+        corner(&mut px, 100, 13, 0, 13, 12.0, 0x444444, false, Some(&[0x0000ff; 169]));
         assert_eq!(px[0], 0xff0000ff);
         assert_eq!(px[12 * 100 + 12], 0);
         assert!(px.iter().skip(13).take(80).all(|p| *p == 0));

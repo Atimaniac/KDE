@@ -55,6 +55,19 @@ fn tell(h: isize, old: Option<&Told>, new: &Told) {
     }
 }
 
+/// The colours of Windows again, for every window: after a shell that fell and
+/// told nobody what it had done.
+pub fn forget_all() {
+    unsafe extern "system" fn each(h: windows_sys::Win32::Foundation::HWND, light: isize) -> i32 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongW, IsWindowVisible, GWL_STYLE, WS_CAPTION};
+        if IsWindowVisible(h) != 0 && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
+            tell(h as isize, None, &[(light == 0) as u32, 0, USUAL, USUAL, USUAL]);
+        }
+        1
+    }
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::EnumWindows(Some(each), windows_light() as isize) };
+}
+
 /// The windows there are, and the one in front. Only what changed is told.
 pub fn dress(windows: &[isize], front: isize, look: Option<Look>) {
     let mut guard = TOLD.lock().unwrap_or_else(|p| p.into_inner());

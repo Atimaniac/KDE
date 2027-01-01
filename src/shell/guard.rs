@@ -46,6 +46,7 @@ pub fn run() -> i32 {
                 if too_often(&mut falls, Instant::now()) {
                     super::shell_log("too often: Explorer until the next sign-in");
                     super::deco::undo_glass();
+                    super::frames::forget_all();
                     if !win::explorer_running() {
                         takeover::explorer_for_now();
                     }
@@ -60,6 +61,7 @@ pub fn run() -> i32 {
                 let _ = shell.kill();
                 let _ = shell.wait();
                 super::deco::undo_glass();
+                super::frames::forget_all();
                 if !win::explorer_running() {
                     takeover::explorer_for_now();
                 }

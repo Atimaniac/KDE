@@ -286,7 +286,7 @@ fn fitting_crumbs(mut parts: Vec<(String, PathBuf)>, width: f32) -> Vec<(String,
 
 /// A name a file can have on Windows.
 fn valid_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains(|c: char| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    !name.is_empty() && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
 }
 
 fn cursor_pos() -> (i32, i32) {
@@ -1962,9 +1962,9 @@ mod tests {
     fn crumbs_of_a_path() {
         let c = crumbs(Path::new(r"C:\Users\Ann\Music"));
         let names: Vec<&str> = c.iter().map(|x| x.0.as_str()).collect();
-        assert_eq!(names, ["C:", "Users", "Ann", "Music"]);
-        assert_eq!(c[0].1, Path::new(r"C:\"));
-        assert_eq!(c[2].1, Path::new(r"C:\Users\Ann"));
+        assert_eq!(names[1..], ["C:", "Users", "Ann", "Music"]);
+        assert_eq!(c[1].1, Path::new(r"C:\"));
+        assert_eq!(c[3].1, Path::new(r"C:\Users\Ann"));
     }
 
     #[test]

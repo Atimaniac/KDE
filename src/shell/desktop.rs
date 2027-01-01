@@ -1515,7 +1515,7 @@ fn load_wallpaper(hwnd: HWND, w: i32, h: i32) {
         }
         // RGBA → BGRA for GDI.
         let mut px = canvas.into_raw();
-        for p in px.chunks_exact_mut(4) {
+        for p in px.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
         *WALLPAPER.lock().unwrap_or_else(|p| p.into_inner()) = Some((w as i32, h as i32, px));

@@ -136,7 +136,7 @@ impl Node {
     /// Beside each other <-> above each other, for the pair the window is in.
     pub fn turn(&mut self, h: isize) {
         if let Node::Split { beside, two, .. } = self {
-            if two.iter().any(|n| *n == Node::Window(h)) {
+            if two.contains(&Node::Window(h)) {
                 *beside = !*beside;
             } else {
                 two.iter_mut().for_each(|n| n.turn(h));

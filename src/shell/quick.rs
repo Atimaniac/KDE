@@ -158,7 +158,7 @@ impl Brightness {
     }
 
     pub fn set(&self, percent: u32) {
-        *self.value.lock().unwrap() = Some(percent);
+        *self.value.lock().unwrap_or_else(|p| p.into_inner()) = Some(percent);
         let _ = self.tx.send(percent);
     }
 }
@@ -178,7 +178,7 @@ fn brightness_thread(rx: Receiver<u32>, value: Arc<Mutex<Option<u32>>>) {
                 let (mut lo, mut cur, mut hi) = (0u32, 0u32, 0u32);
                 let h = list[0].hPhysicalMonitor;
                 if GetMonitorBrightness(h, &mut lo, &mut cur, &mut hi) != 0 && hi > lo {
-                    *value.lock().unwrap() = Some((cur - lo) * 100 / (hi - lo));
+                    *value.lock().unwrap_or_else(|p| p.into_inner()) = Some((cur - lo) * 100 / (hi - lo));
                     mode = Some(BrightMode::Ddc(list.iter().map(|m| m.hPhysicalMonitor).collect()));
                 }
             }
@@ -188,7 +188,7 @@ fn brightness_thread(rx: Receiver<u32>, value: Arc<Mutex<Option<u32>>>) {
     if mode.is_none() {
         if let Some(v) = powershell("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1).CurrentBrightness") {
             if let Ok(p) = v.trim().parse::<u32>() {
-                *value.lock().unwrap() = Some(p.min(100));
+                *value.lock().unwrap_or_else(|p| p.into_inner()) = Some(p.min(100));
                 mode = Some(BrightMode::Wmi);
             }
         }
@@ -493,7 +493,7 @@ unsafe fn wifi_thread(rx: Receiver<WifiCmd>, state: Arc<Mutex<WifiState>>, activ
 
         // Wake the UI only when something it shows changed.
         let changed = {
-            let mut s = state.lock().unwrap();
+            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             let same_nets = s.networks.len() == networks.len()
                 && s.networks
                     .iter()

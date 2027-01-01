@@ -56,7 +56,7 @@ fn mode_of(dm: &DEVMODEW) -> Mode {
         w: dm.dmPelsWidth,
         h: dm.dmPelsHeight,
         hz: dm.dmDisplayFrequency,
-        orient: unsafe { dm.Anonymous1.Anonymous2.dmDisplayOrientation } as u32,
+        orient: unsafe { dm.Anonymous1.Anonymous2.dmDisplayOrientation },
     }
 }
 

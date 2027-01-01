@@ -15,7 +15,7 @@ fn display_name(p: &Path) -> String {
 /// Rename the file; `Err` is the message to show.
 fn rename(path: &Path, text: &str) -> Result<(), String> {
     let name = text.trim();
-    if name.is_empty() || name.contains(|c: char| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+    if name.is_empty() || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
         return Err(tr("Invalid name").to_string());
     }
     let new = path.with_file_name(name);

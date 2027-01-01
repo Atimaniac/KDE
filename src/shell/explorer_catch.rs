@@ -26,7 +26,7 @@ fn location_of(hwnd: isize) -> Option<(String, Option<String>)> {
         for i in 0..count {
             let Ok(disp) = windows.Item(&VARIANT::from(i)) else { continue };
             let Ok(browser) = disp.cast::<IWebBrowserApp>() else { continue };
-            if browser.HWND().ok().map(|h| h.0 as isize) != Some(hwnd) {
+            if browser.HWND().ok().map(|h| h.0) != Some(hwnd) {
                 continue;
             }
             let view: IShellFolderViewDual = browser.Document().ok()?.cast().ok()?;

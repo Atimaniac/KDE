@@ -59,7 +59,7 @@ impl Item {
             let at = |i: usize| self.bytes.get(i..i + 4).map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
             return crate::i18n::trf("Picture, {} × {}", &[&at(4), &at(8).abs()]);
         }
-        let units: Vec<u16> = self.bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|&c| c != 0).take(400).collect();
+        let units: Vec<u16> = self.bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|&c| c != 0).take(400).collect();
         let text = String::from_utf16_lossy(&units);
         let line: Vec<&str> = text.split_whitespace().collect();
         line.join(" ").chars().take(120).collect()
@@ -140,7 +140,7 @@ fn take() {
         }
         if IsClipboardFormatAvailable(CF_UNICODETEXT) != 0 {
             let b = read(CF_UNICODETEXT)?;
-            let units: Vec<u16> = b.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|&c| c != 0).collect();
+            let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|&c| c != 0).collect();
             let text = String::from_utf16_lossy(&units);
             return (!text.trim().is_empty()).then(|| Item::text(&text));
         }
@@ -204,7 +204,7 @@ pub fn only_text() -> Option<String> {
     with_clipboard(|| unsafe {
         if IsClipboardFormatAvailable(CF_UNICODETEXT) != 0 {
             let b = read(CF_UNICODETEXT)?;
-            let units: Vec<u16> = b.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|&c| c != 0).collect();
+            let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|&c| c != 0).collect();
             return Some(String::from_utf16_lossy(&units));
         }
         let other = [CF_DIB, 15 /* CF_HDROP */, 14 /* CF_ENHMETAFILE */].iter().any(|f| IsClipboardFormatAvailable(*f) != 0);

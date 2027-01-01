@@ -83,7 +83,7 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
 }
 
 /// Translate a piece of UI text (English in, current language out).
-pub fn tr<'a>(s: &'a str) -> &'a str {
+pub fn tr(s: &str) -> &str {
     if lang() == Lang::En {
         return s;
     }

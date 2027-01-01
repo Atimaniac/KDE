@@ -67,7 +67,7 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 fn watch_event(name: &'static str, flag: &'static AtomicBool) {
     std::thread::spawn(move || unsafe {
         use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
-        let ev = CreateEventW(std::ptr::null(), 0, 0, win::wide(&crate::shell::own_name(name)).as_ptr());
+        let ev = CreateEventW(std::ptr::null(), 0, 0, win::wide(crate::shell::own_name(name)).as_ptr());
         while !ev.is_null() && WaitForSingleObject(ev, INFINITE) == 0 {
             flag.store(true, Ordering::Relaxed);
         }
@@ -815,6 +815,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if s.seconds.is_multiple_of(20) {
                 night_light(&s);
             }
+            crate::shell::anim::tidy();
             if s.seconds.is_multiple_of(3) {
                 s.wired = quick::wired_name();
             }
@@ -1948,7 +1949,8 @@ pub(crate) fn launch(l: &Launch) {
 /// next to Explorer (or should a message get lost) it is a look now and then.
 fn tasks_due(s: &mut State) -> bool {
     let fg = win::foreground();
-    let due = s.tray_beside
+    // (Next to Explorer the line around the active window hears of most changes: see `hint`.)
+    let due = s.tray_beside && (!cosmic::on() || s.tasks_at.elapsed() >= Duration::from_secs(1))
         | win::WINDOWS_DIRTY.swap(false, Ordering::Relaxed)
         | (fg != s.seen_fg)
         | !s.pins_loaded

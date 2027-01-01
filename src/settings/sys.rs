@@ -272,7 +272,7 @@ pub fn set_timeout(which: usize, secs: u32) -> bool {
     let Some(s) = active_scheme() else { return false };
     let (sub, set) = if which < 2 { (SUB_VIDEO, VIDEOIDLE) } else { (SUB_SLEEP, STANDBYIDLE) };
     unsafe {
-        let r = if which % 2 == 0 {
+        let r = if which.is_multiple_of(2) {
             PowerWriteACValueIndex(null_mut(), &s, &guid(sub), &guid(set), secs)
         } else {
             PowerWriteDCValueIndex(null_mut(), &s, &guid(sub), &guid(set), secs)

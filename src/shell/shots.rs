@@ -50,7 +50,7 @@ pub fn of_screen(r: [i32; 4], most: i32) -> Option<Picture> {
             if StretchBlt(dc, 0, 0, tw, th, screen, r[0], r[1], w, h, SRCCOPY) != 0 {
                 GdiFlush();
                 let px = std::slice::from_raw_parts(bits as *const u8, (tw * th * 4) as usize);
-                out = Some((tw as usize, th as usize, px.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect()));
+                out = Some((tw as usize, th as usize, px.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]).collect()));
             }
             SelectObject(dc, old);
             DeleteObject(bmp);

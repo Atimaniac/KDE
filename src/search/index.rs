@@ -338,7 +338,7 @@ pub fn records(mut b: &[u8]) -> Vec<Record> {
         }
         let (size, from) = (u16_at(r, 56) as usize, u16_at(r, 58) as usize);
         let name = r.get(from..from + size).and_then(|n| {
-            let wide: Vec<u16> = n.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let wide: Vec<u16> = n.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             String::from_utf16(&wide).ok().filter(|s| !s.contains('\0'))
         });
         out.push(Record { id: u64_at(r, 8), parent: u64_at(r, 16), reason: u32_at(r, 40), attributes: u32_at(r, 52), name });

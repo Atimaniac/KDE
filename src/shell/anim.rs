@@ -494,7 +494,9 @@ const FLIGHT: Duration = Duration::from_millis(320);
 /// The pictures of minimised windows, for their way back, and where they were.
 static KEPT: std::sync::Mutex<Vec<(isize, SendShot, [i32; 4])>> = std::sync::Mutex::new(Vec::new());
 /// Windows on their way.
-static FLYING: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+static FLYING: std::sync::Mutex<Vec<(isize, Instant)>> = std::sync::Mutex::new(Vec::new());
+/// The pictures kept may take so much, in pixels: six windows of a 1080p screen.
+const KEEP: i64 = 6 * 1920 * 1080;
 
 fn in_out(t: f32) -> f32 {
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(3) / 2.0 }
@@ -598,19 +600,28 @@ unsafe fn fly(ghost: HWND, s: &Shot, from: [i32; 4], to: [i32; 4], down: bool) {
 /// On its way from now on. False: it is already, or too many are.
 fn takes_off(h: isize) -> bool {
     let mut f = FLYING.lock().unwrap_or_else(|p| p.into_inner());
-    if f.len() >= 4 || f.contains(&h) {
+    // (A program that doesn't answer may hold one up for ever.)
+    f.retain(|x| x.1.elapsed() < Duration::from_secs(3));
+    if f.len() >= 4 || f.iter().any(|x| x.0 == h) {
         return false;
     }
-    f.push(h);
+    f.push((h, Instant::now()));
     true
 }
 
 fn lands(h: isize) {
-    FLYING.lock().unwrap_or_else(|p| p.into_inner()).retain(|x| *x != h);
+    FLYING.lock().unwrap_or_else(|p| p.into_inner()).retain(|x| x.0 != h);
 }
 
 pub fn is_flying(h: isize) -> bool {
-    FLYING.lock().unwrap_or_else(|p| p.into_inner()).contains(&h)
+    FLYING.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|x| x.0 == h && x.1.elapsed() < Duration::from_secs(3))
+}
+
+/// Pictures of windows that are no longer minimised, or gone, aren't needed. (Once a second.)
+pub fn tidy() {
+    if let Ok(mut k) = KEPT.try_lock() {
+        k.retain(|x| unsafe { IsIconic(x.0 as HWND) } != 0);
+    }
 }
 
 /// Minimise a window this way; `then` is what minimises it. False: not now.
@@ -639,10 +650,13 @@ pub fn minimise(h: isize, then: fn(isize)) -> bool {
             windows_own(hw, true);
             let mut k = KEPT.lock().unwrap_or_else(|p| p.into_inner());
             k.retain(|x| x.0 != h && IsIconic(x.0 as HWND) != 0);
-            if k.len() >= 8 {
+            if IsIconic(hw) != 0 {
+                k.push((h, SendShot(s), r));
+            }
+            let size = |s: &Shot| s.w as i64 * s.h as i64;
+            while k.len() > 1 && k.iter().map(|x| size(&x.1 .0)).sum::<i64>() > KEEP {
                 k.remove(0);
             }
-            k.push((h, SendShot(s), r));
         } else {
             then(h);
         }
