@@ -5,6 +5,7 @@ import { ListView } from "std-widgets.slint";
 import { Backdrop, Theme } from "theme.slint";
 import { TaskItem, TrayItem, CosmicBar } from "cosmic/shell.slint";
 export { TaskItem, TrayItem }
+export { CosmicShot, ShotWindow } from "cosmic/screenshot.slint";
 export { CosmicToasts, CosmicOsd, CosmicMode, CosmicApplet, AppletRow, AppletDay } from "cosmic/applets.slint";
 export { CosmicDock, CosmicWorkspaces, DeskItem, DeskWindow, ViewItem, CosmicTabs, TabItem, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, LibraryWords, MiniItem } from "cosmic/shell.slint";
 
@@ -143,6 +144,9 @@ export component Panel inherits Window {
     in property <[string]> numbers;
     in property <int> number;
     callback configure(string);
+    callback applet-dragged(string, length) -> length;
+    callback applet-dropped(string, length);
+    callback applet-placed(string, length, length);
     callback access-left();
     callback number-left(int);
     callback number-wheel(int);
@@ -236,6 +240,9 @@ export component Panel inherits Window {
         numbers: root.numbers;
         number: root.number;
         configure(n) => { root.configure(n); }
+        dragged(n, x) => { return root.applet-dragged(n, x); }
+        dropped(n, x) => { root.applet-dropped(n, x); }
+        placed(n, x, w) => { root.applet-placed(n, x, w); }
         launcher => { root.launcher(); }
         access-left => { root.access-left(); }
         number-left(i) => { root.number-left(i); }

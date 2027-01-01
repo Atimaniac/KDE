@@ -970,6 +970,14 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             return 1;
         }
+        // Print Screen alone: COSMIC's screenshots. (With Alt or Ctrl it stays Windows'.)
+        if cosmic && !alt && !shift && k.vkCode == 0x2C && GetAsyncKeyState(0x11) >= 0 && !win_key_down() {
+            static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !HELD.swap(down, Ordering::Relaxed) && down {
+                hook_send(Hotkey::Screenshot(false));
+            }
+            return 1;
+        }
         let key = match k.vkCode {
             0xC0 if cosmic && (alt || open) => Some(if shift { SwitchKey::PrevSame } else { SwitchKey::NextSame }),
             0x09 if alt || open => Some(if shift { SwitchKey::Prev } else { SwitchKey::Next }),

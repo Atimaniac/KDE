@@ -1,6 +1,6 @@
 //! Bluetooth for the panel: the paired devices, and connecting those that play
-//! sound. (Others connect by themselves when they are switched on; pairing is
-//! left to Windows.)
+//! sound. (Others connect by themselves when they are switched on.) New ones
+//! are looked for while the pop-up is open, and paired from there: `pair`.
 
 use windows_sys::Win32::Devices::Bluetooth::*;
 
@@ -106,6 +106,184 @@ fn try_connect(name: &str, on: bool) -> windows::core::Result<bool> {
         }
     }
     Ok(done)
+}
+
+/// A device nearby that isn't paired.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// Windows' name for it.
+    pub id: String,
+    pub name: String,
+}
+
+/// What a device that is being paired wants to know.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// The same number is on both?
+    Same(String),
+    /// This number is to be typed on the device.
+    Type(String),
+    /// The number the device shows, or its booklet.
+    Enter,
+}
+
+pub enum Answer {
+    No,
+    Yes,
+    Pin(String),
+}
+
+#[derive(Default)]
+struct Pairing {
+    found: Vec<Found>,
+    /// The device, and what it asks.
+    asks: Option<(String, Ask)>,
+    answer: Option<std::sync::mpsc::Sender<Answer>>,
+}
+
+static PAIRING: std::sync::Mutex<Pairing> = std::sync::Mutex::new(Pairing { found: Vec::new(), asks: None, answer: None });
+static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LOOKER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn pairing() -> std::sync::MutexGuard<'static, Pairing> {
+    PAIRING.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub fn found() -> Vec<Found> {
+    let mut f = pairing().found.clone();
+    f.sort_by_key(|d| d.name.to_lowercase());
+    f
+}
+
+pub fn asks() -> Option<(String, Ask)> {
+    pairing().asks.clone()
+}
+
+pub fn answer(a: Answer) {
+    let mut p = pairing();
+    p.asks = None;
+    if let Some(tx) = p.answer.take() {
+        let _ = tx.send(a);
+    }
+}
+
+/// Look for new devices, or stop (that takes power, and slows down what is connected).
+pub fn look(on: bool) {
+    use std::sync::atomic::Ordering;
+    LOOKING.store(on, Ordering::Relaxed);
+    if !on {
+        answer(Answer::No);
+        return;
+    }
+    if LOOKER.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("delfin-bluetooth".into()).spawn(|| {
+        if let Err(e) = watch() {
+            super::shell_log(&format!("bluetooth: {e}"));
+        }
+        pairing().found.clear();
+        LOOKER.store(false, Ordering::Release);
+    });
+}
+
+fn watch() -> windows::core::Result<()> {
+    use windows::core::HSTRING;
+    use windows::Devices::Bluetooth::{BluetoothDevice, BluetoothLEDevice};
+    use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationKind, DeviceInformationUpdate, DeviceWatcher};
+    use windows::Foundation::TypedEventHandler;
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).ok()? };
+    let mut watchers = Vec::new();
+    for which in [BluetoothDevice::GetDeviceSelectorFromPairingState(false), BluetoothLEDevice::GetDeviceSelectorFromPairingState(false)] {
+        let w = DeviceInformation::CreateWatcherWithKindAqsFilterAndAdditionalProperties(&which?, None, DeviceInformationKind::AssociationEndpoint)?;
+        // (Devices that don't say what they are called can't be told apart: they stay out.)
+        w.Added(&TypedEventHandler::<DeviceWatcher, DeviceInformation>::new(|_, d| {
+            if let Some(d) = d.as_ref() {
+                let (id, name) = (d.Id()?.to_string(), d.Name()?.to_string());
+                let mut p = pairing();
+                if !name.trim().is_empty() && !p.found.iter().any(|f| f.id == id || f.name == name) {
+                    p.found.push(Found { id, name });
+                }
+            }
+            Ok(())
+        }))?;
+        // (Somebody has to listen to these, or the watcher ends after the first round.)
+        w.Updated(&TypedEventHandler::<DeviceWatcher, DeviceInformationUpdate>::new(|_, _| Ok(())))?;
+        w.Removed(&TypedEventHandler::<DeviceWatcher, DeviceInformationUpdate>::new(|_, d| {
+            if let Some(d) = d.as_ref() {
+                let id: HSTRING = d.Id()?;
+                pairing().found.retain(|f| id != f.id.as_str());
+            }
+            Ok(())
+        }))?;
+        w.Start()?;
+        watchers.push(w);
+    }
+    while LOOKING.load(std::sync::atomic::Ordering::Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    for w in watchers {
+        let _ = w.Stop();
+    }
+    Ok(())
+}
+
+/// Takes as long as the person needs to answer. False: it didn't work.
+pub fn pair(id: &str) -> bool {
+    let ok = try_pair(id).unwrap_or_else(|e| {
+        super::shell_log(&format!("pairing: {e}"));
+        false
+    });
+    let mut p = pairing();
+    p.asks = None;
+    p.answer = None;
+    if ok {
+        p.found.retain(|f| f.id != id);
+    }
+    ok
+}
+
+fn try_pair(id: &str) -> windows::core::Result<bool> {
+    use windows::core::HSTRING;
+    use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationCustomPairing, DevicePairingKinds as Kinds, DevicePairingRequestedEventArgs, DevicePairingResultStatus as Status};
+    use windows::Foundation::TypedEventHandler;
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).ok()? };
+    let d = DeviceInformation::CreateFromIdAsync(&HSTRING::from(id))?.join()?;
+    let name = d.Name()?.to_string();
+    let custom = d.Pairing()?.Custom()?;
+    custom.PairingRequested(&TypedEventHandler::<DeviceInformationCustomPairing, DevicePairingRequestedEventArgs>::new(move |_, a| {
+        let Some(a) = a.as_ref() else { return Ok(()) };
+        let ask = match a.PairingKind()? {
+            Kinds::ConfirmOnly => return a.Accept(),
+            Kinds::DisplayPin => {
+                // It is the device that answers.
+                pairing().asks = Some((name.clone(), Ask::Type(a.Pin()?.to_string())));
+                return a.Accept();
+            }
+            Kinds::ConfirmPinMatch => Ask::Same(a.Pin()?.to_string()),
+            Kinds::ProvidePin => Ask::Enter,
+            _ => return Ok(()),
+        };
+        let wait = a.GetDeferral()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut p = pairing();
+            p.asks = Some((name.clone(), ask));
+            p.answer = Some(tx);
+        }
+        // (Not accepting it is a no.)
+        let r = match rx.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(Answer::Yes) => a.Accept(),
+            Ok(Answer::Pin(pin)) => a.AcceptWithPin(&HSTRING::from(pin.trim())),
+            _ => Ok(()),
+        };
+        pairing().asks = None;
+        wait.Complete()?;
+        r
+    }))?;
+    let kinds = Kinds::ConfirmOnly | Kinds::DisplayPin | Kinds::ProvidePin | Kinds::ConfirmPinMatch;
+    let s = custom.PairAsync(kinds)?.join()?.Status()?;
+    Ok(s == Status::Paired || s == Status::AlreadyPaired)
 }
 
 #[cfg(test)]

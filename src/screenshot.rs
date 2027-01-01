@@ -229,41 +229,109 @@ unsafe fn copy(bytes: &[u8]) -> bool {
 }
 
 fn save(w: usize, h: usize, px: &[u32]) -> bool {
-    let Some(dir) = dirs::picture_dir().map(|d| d.join("Screenshots")) else { return false };
-    let _ = std::fs::create_dir_all(&dir);
+    dirs::picture_dir().is_some_and(|d| save_in(&d.join("Screenshots"), w, h, px))
+}
+
+fn save_in(dir: &std::path::Path, w: usize, h: usize, px: &[u32]) -> bool {
+    let _ = std::fs::create_dir_all(dir);
     let rgb: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
     let name = chrono::Local::now().format("%Y-%m-%d %H-%M-%S.png").to_string();
-    let path = crate::fsops::unique_dest(&dir, std::ffi::OsStr::new(&name));
+    let path = crate::fsops::unique_dest(dir, std::ffi::OsStr::new(&name));
     image::save_buffer(path, &rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).is_ok()
 }
 
-/// One window, whether something lies over it or not: saved and copied.
-pub fn window(h: isize) -> i32 {
+/// A picture: rows of 0x00RRGGBB.
+#[derive(Clone)]
+pub struct Shot {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u32>,
+}
+
+impl Shot {
+    /// (None when nothing of it is in the picture.)
+    pub fn part(&self, x: i32, y: i32, w: i32, h: i32) -> Option<Shot> {
+        let (l, t) = (x.clamp(0, self.w as i32) as usize, y.clamp(0, self.h as i32) as usize);
+        let (r, b) = ((x + w).clamp(0, self.w as i32) as usize, (y + h).clamp(0, self.h as i32) as usize);
+        if r <= l || b <= t {
+            return None;
+        }
+        let px = (t..b).flat_map(|y| &self.px[y * self.w + l..y * self.w + r]).copied().collect();
+        Some(Shot { w: r - l, h: b - t, px })
+    }
+}
+
+/// Real pixels on every monitor.
+pub fn real_pixels() {
+    unsafe { SetProcessDpiAwarenessContext(-4) };
+}
+
+/// The whole desktop, and where it is: left, top, right, bottom.
+pub fn desktop() -> Option<(Shot, [i32; 4])> {
+    unsafe {
+        let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+        let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        let p = pic(w, h)?;
+        from_screen(&p, x, y);
+        Some((p.take(), [x, y, x + w, y + h]))
+    }
+}
+
+unsafe fn from_screen(p: &Pic, x: i32, y: i32) {
+    let sdc = GetDC(null_mut());
+    BitBlt(p.dc, 0, 0, p.w, p.h, sdc, x, y, SRCCOPY | CAPTUREBLT);
+    ReleaseDC(null_mut(), sdc);
+    GdiFlush();
+}
+
+impl Pic {
+    /// Its pixels; the memory goes back.
+    unsafe fn take(self) -> Shot {
+        let px = std::slice::from_raw_parts(self.bits, (self.w * self.h) as usize).iter().map(|p| p & 0xff_ffff).collect();
+        let bmp = GetCurrentObject(self.dc, OBJ_BITMAP as u32);
+        DeleteDC(self.dc);
+        DeleteObject(bmp);
+        Shot { w: self.w as usize, h: self.h as usize, px }
+    }
+}
+
+/// One window, whether something lies over it or not, without its invisible borders.
+pub fn grab(h: isize) -> Option<Shot> {
     use windows_sys::Win32::Storage::Xps::PrintWindow;
     unsafe {
-        SetProcessDpiAwarenessContext(-4);
-        // (The menu this was picked from fades out.)
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        let Some(o) = crate::shell::win::rect_of(h).filter(|o| o[2] > o[0] && o[3] > o[1]) else { return 2 };
-        let (w, hh) = (o[2] - o[0], o[3] - o[1]);
-        let (Some(screen), Some(dim), Some(back)) = (pic(w, hh), pic(1, 1), pic(1, 1)) else { return 2 };
-        let drawn = PrintWindow(h as _, screen.dc as _, 2 /* PW_RENDERFULLCONTENT */) != 0;
+        let o = crate::shell::win::rect_of(h).filter(|o| o[2] > o[0] && o[3] > o[1])?;
+        let p = pic(o[2] - o[0], o[3] - o[1])?;
+        // (A program that hangs would be waited for.)
+        let drawn = IsHungAppWindow(h as _) == 0 && PrintWindow(h as _, p.dc as _, 2 /* PW_RENDERFULLCONTENT */) != 0;
         GdiFlush();
-        let empty = std::slice::from_raw_parts(screen.bits, (w * hh) as usize).iter().all(|p| p & 0xff_ffff == 0);
+        let empty = std::slice::from_raw_parts(p.bits, (p.w * p.h) as usize).iter().all(|p| p & 0xff_ffff == 0);
         if !drawn || empty {
             // It doesn't draw itself on demand: what the screen shows there.
-            let sdc = GetDC(null_mut());
-            BitBlt(screen.dc, 0, 0, w, hh, sdc, o[0], o[1], SRCCOPY | CAPTUREBLT);
-            ReleaseDC(null_mut(), sdc);
-            GdiFlush();
+            from_screen(&p, o[0], o[1]);
         }
-        // Without the invisible borders.
         let v = crate::shell::tiling::visible(h);
-        let r = RECT { left: (v[0] - o[0]).clamp(0, w - 1), top: (v[1] - o[1]).clamp(0, hh - 1), right: (v[2] - o[0]).clamp(1, w), bottom: (v[3] - o[1]).clamp(1, hh) };
-        let st = State { screen, dim, back, start: None, cur: (0, 0), result: None };
-        let (w, hh, px) = crop(&st, r);
-        let (copied, saved) = (copy(&dib(w, hh, &px)), save(w, hh, &px));
-        if copied || saved { 0 } else { 2 }
+        p.take().part(v[0] - o[0], v[1] - o[1], v[2] - v[0], v[3] - v[1])
+    }
+}
+
+/// Where a picture goes: 0 the clipboard, 1 Pictures\Screenshots, 2 Documents.
+/// (A file is copied as well: it can be pasted at once.)
+pub fn deliver(s: &Shot, place: usize) -> bool {
+    let copied = unsafe { copy(&dib(s.w, s.h, &s.px)) };
+    match place {
+        0 => copied,
+        1 => save(s.w, s.h, &s.px),
+        _ => dirs::document_dir().is_some_and(|d| save_in(&d, s.w, s.h, &s.px)),
+    }
+}
+
+pub fn window(h: isize) -> i32 {
+    real_pixels();
+    // (The menu this was picked from fades out.)
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    match grab(h) {
+        Some(s) if deliver(&s, 1) => 0,
+        _ => 2,
     }
 }
 
@@ -347,6 +415,16 @@ pub fn run(full: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts() {
+        let s = Shot { w: 3, h: 2, px: vec![1, 2, 3, 4, 5, 6] };
+        assert_eq!(s.part(1, 0, 2, 2).unwrap().px, [2, 3, 5, 6]);
+        // Only what is there.
+        let p = s.part(-5, 1, 7, 9).unwrap();
+        assert_eq!((p.w, p.h, p.px), (2, 1, vec![4, 5]));
+        assert!(s.part(3, 0, 5, 5).is_none());
+    }
 
     #[test]
     fn dib_layout() {

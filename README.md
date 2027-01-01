@@ -131,7 +131,7 @@ virtual desktops and the Windows key. Without Explorer the panel takes them over
 Settings › Personalization › *COSMIC look* makes the shell look and work like the COSMIC desktop of Pop!_OS:
 
 - a **panel along the top** (workspaces, applications, clock, notification area, accessibility, tiling, sound, network,
-  notifications, power; right-click it to choose what is on it, where, and in which order: numbered workspaces and a
+  notifications, power; right-click it to choose what is on it, and drag things where you want them: numbered workspaces and a
   launcher button can be added) and a **dock** with a dot under running programs
 - one icon a program: a click shows the list when it has several windows, a middle click starts another one,
   minimised windows wait at the end of the dock with a picture of them, and icons are dragged to pin and sort them
@@ -157,8 +157,10 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
   workspace to move it, scroll to switch. (Beside Explorer there is only one: Windows keeps
   its own virtual desktops to itself.)
 - the **pop-ups of the panel** with the contents of COSMIC's: sound, network with the VPN connections of
-  Windows, Bluetooth (headphones and speakers connect from there), power mode and brightness,
+  Windows, Bluetooth (new devices are paired there, headphones and speakers connect), power mode and brightness,
   notifications by program, tiling, calendar, session (restart and shut down ask first)
+- **screenshots** (`PrtScn`, `Win+Shift+S`): the screen stands still; take a part (pull its edges and corners, or move
+  it), a window, or a whole monitor, to the clipboard, Pictures or Documents (files are copied as well)
 - new **notifications** below the clock, up to three at once, and COSMIC's indicator for the volume and the keyboard
   layout
 - the **menu of a window** (`Alt+Space`, or `Win` and a right click): stack, float, full screen, a screenshot of it,

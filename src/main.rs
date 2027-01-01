@@ -41,6 +41,8 @@ mod shellops;
 #[cfg(windows)]
 mod screenshot;
 #[cfg(windows)]
+mod shoot;
+#[cfg(windows)]
 mod search;
 #[cfg(windows)]
 mod setup;
@@ -148,6 +150,9 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
         if has("--screenshot") {
+            if has("--pick") {
+                std::process::exit(shoot::run());
+            }
             let window = args.iter().position(|a| a == "--window").and_then(|i| args.get(i + 1)?.parse().ok());
             std::process::exit(window.map_or_else(|| screenshot::run(has("--full")), screenshot::window));
         }

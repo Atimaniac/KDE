@@ -11,6 +11,7 @@
 
 mod applets;
 mod cosmic;
+pub(crate) use cosmic::bare;
 mod extras;
 mod flyouts;
 mod keys;
@@ -98,14 +99,14 @@ pub(crate) fn image_from_rgba(w: usize, h: usize, px: &[u8]) -> Option<Image> {
 // ---------------------------------------------------------------- monitors
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Monitor {
-    handle: isize,
+pub(crate) struct Monitor {
+    pub(crate) handle: isize,
     /// Screen pixels: left, top, right, bottom.
-    rect: [i32; 4],
+    pub(crate) rect: [i32; 4],
     primary: bool,
 }
 
-fn monitors() -> Vec<Monitor> {
+pub(crate) fn monitors() -> Vec<Monitor> {
     use windows_sys::Win32::Foundation::{LPARAM, RECT};
     use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
     unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 {
@@ -131,7 +132,7 @@ fn monitors() -> Vec<Monitor> {
     list
 }
 
-fn monitor_of(h: isize) -> isize {
+pub(crate) fn monitor_of(h: isize) -> isize {
     unsafe { windows_sys::Win32::Graphics::Gdi::MonitorFromWindow(h as _, 2 /* MONITOR_DEFAULTTONEAREST */) as isize }
 }
 
@@ -1084,6 +1085,30 @@ fn wire_panel(
             let st = st.clone();
             applets::close();
             Timer::single_shot(Duration::from_millis(10), move || cosmic::configure(&st, &name));
+        });
+        // (Where everything is, for dragging: the panel says so itself.)
+        let shown: Rc<RefCell<Vec<(String, f32, f32)>>> = Rc::default();
+        let l = shown.clone();
+        ui.on_applet_placed(move |n, x, w| {
+            let mut l = l.borrow_mut();
+            match l.iter_mut().find(|s| s.0 == n.as_str()) {
+                Some(s) => (s.1, s.2) = (x, w),
+                None => l.push((n.into(), x, w)),
+            }
+        });
+        let (l, weak, st) = (shown.clone(), ui.as_weak(), state.clone());
+        let wide = move || weak.upgrade().map_or(1.0, |ui| ui.window().size().width as f32 / ui.window().scale_factor());
+        let w2 = wide.clone();
+        ui.on_applet_dragged(move |n, x| st.borrow().look.place_at(&n, x, &l.borrow(), wide()).2);
+        ui.on_applet_dropped(move |n, x| {
+            if x < 0.0 {
+                return;
+            }
+            let mut c = PanelCfg::load();
+            let (w, i, _) = c.place_at(&n, x, &shown.borrow(), w2());
+            c.insert(&n, w, i);
+            c.save();
+            LOOK_CHANGED.store(true, Ordering::Relaxed);
         });
         let st = state.clone();
         ui.on_number_left(move |i| {

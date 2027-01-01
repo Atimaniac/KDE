@@ -188,6 +188,9 @@ fn handle(key: Hotkey) {
                 if let Ok(exe) = std::env::current_exe() {
                     let mut cmd = std::process::Command::new(exe);
                     cmd.arg("--screenshot");
+                    if !full && super::cosmic::on() {
+                        cmd.arg("--pick");
+                    }
                     if full {
                         cmd.arg("--full");
                     }

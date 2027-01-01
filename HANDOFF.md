@@ -56,8 +56,13 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
 - Menu okna: `slint_shell/winmenu.rs`; okna na wszystkich obszarach: `Desks::sticky`, przypięte obszary: `Desks::pinned`.
 - Lupa i filtry: `shell/zoom.rs` (magnification.dll). **Wine jej nie ma, więc nie widziałem jej w działaniu.**
 - Akcent i rogi: `Config::accent`, `corners` → `Theme.cosmic-accent`, `Theme.r-*`.
+- Zrzuty: `shoot.rs` + `ui/cosmic/screenshot.slint` (osobny proces `--screenshot --pick`), obrazy i zapis w `screenshot.rs`.
+  Ikony trybów narysowane dla Delfina: portal COSMIC jest na GPL-3.
+- Parowanie: `bt::look`, `bt::pair` (WinRT, `DeviceInformationCustomPairing`). **Nie uruchamiane na prawdziwym sprzęcie.**
+  `DELFIN_SAMPLE=pin` pokazuje pytanie o numer.
+- Przeciąganie apletów: `PanelCfg::place_at` (z testem); miejsca apletów zgłasza sam pasek (`applet-placed`).
 - Różnice od oryginału: paski tytułowe rysuje Windows, rozmycia brak tam, gdzie nie daje go Windows, inne urządzenia
-  Bluetooth niż dźwiękowe łączą się same, parowanie w ustawieniach Windows, przy explorer.exe jest jeden obszar.
+  Bluetooth niż dźwiękowe łączą się same, przy explorer.exe jest jeden obszar.
 
 ## Szybkość (pomysły z WinRust, własny kod)
 

@@ -1,0 +1,298 @@
+// Taking a screenshot, as COSMIC does it: the screen stands still, a bar at
+// the bottom says what to take (a part, a window, a whole screen) and where it
+// goes. One of these on every monitor. (The Rust side is src/shoot.rs.)
+
+import { Theme } from "../theme.slint";
+import { Sign } from "icons.slint";
+
+// A window of the monitor: where its picture is.
+export struct ShotWindow {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    picture: image,
+    title: string,
+}
+
+// (Drawn for Delfin: COSMIC's are under another licence than its other icons.)
+component ModeSign inherits Rectangle {
+    in property <string> name;
+    in property <color> ink;
+    width: 40px;
+    height: 40px;
+    if root.name == "Close": Sign { name: "Close"; size: 40px; ink: root.ink; }
+    if root.name != "Close": Path {
+        width: 40px;
+        height: 40px;
+        viewbox-width: 40;
+        viewbox-height: 40;
+        stroke: root.ink;
+        stroke-width: 2.5px;
+        commands: root.name == "ShotPart" ? "M6 13 L6 6 L13 6 M18 6 L22 6 M27 6 L34 6 L34 13 M34 18 L34 22 M34 27 L34 34 L27 34 M22 34 L18 34 M13 34 L6 34 L6 27 M6 22 L6 18"
+            : root.name == "ShotWindow" ? "M6 8 L34 8 L34 32 L6 32 Z M6 15 L34 15 M29 11.5 L31 11.5"
+            : "M5 7 L35 7 L35 28 L5 28 Z M20 28 L20 34 M13 34 L27 34";
+    }
+}
+
+component Mode inherits Rectangle {
+    in property <string> sign;
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    width: 64px;
+    height: 64px;
+    border-radius: Theme.r-s;
+    background: area.pressed ? Theme.pressed : (area.has-hover || root.on) ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    area := TouchArea { clicked => { root.clicked(); } }
+    ModeSign { name: root.sign; ink: root.on ? Theme.accent : Theme.text; }
+}
+
+component Edge inherits Rectangle {
+    background: #0000004d;
+}
+
+export component CosmicShot inherits Window {
+    in property <string> window-title;
+    title: root.window-title;
+    no-frame: true;
+    always-on-top: true;
+    background: #000000;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+
+    in property <image> shot;
+    in property <image> paper;
+    in property <int> mode;                 // 0 a part, 1 a window, 2 a screen
+    // The part, seen from this monitor.
+    in property <bool> chosen;
+    in property <length> left;
+    in property <length> top;
+    in property <length> right;
+    in property <length> bottom;
+    in property <bool> ready;               // there is something to take
+    in property <[ShotWindow]> windows;
+    in property <[string]> texts;           // part, window, screen, take it, close, no windows here
+    in property <[string]> places;
+    in property <int> place;
+    in property <string> size;              // of the part, in pixels
+    property <bool> listing;
+    callback pressed(length, length);
+    callback pulled(length, length);
+    callback let-go();
+    callback over(length, length) -> int;   // the shape of the pointer there
+    callback mode-picked(int);
+    callback place-picked(int);
+    callback window-picked(int);
+    callback take();
+    callback cancel();
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    property <length> l: Math.clamp(root.left, 0px, root.width);
+    property <length> r: Math.clamp(root.right, 0px, root.width);
+    property <length> t: Math.clamp(root.top, 0px, root.height);
+    property <length> b: Math.clamp(root.bottom, 0px, root.height);
+
+    Image { width: 100%; height: 100%; source: root.mode == 1 ? root.paper : root.shot; image-fit: root.mode == 1 ? cover : fill; }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            if e.text == Key.Return || e.text == " " {
+                if root.ready {
+                    root.take();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        // ---- a part
+        if root.mode == 0: area := TouchArea {
+            property <int> shape;
+            mouse-cursor: self.shape == 1 ? nwse-resize : self.shape == 2 ? nesw-resize : self.shape == 3 ? ns-resize : self.shape == 4 ? ew-resize : self.shape == 5 ? move : crosshair;
+            moved => { root.pulled(self.mouse-x, self.mouse-y); }
+            changed mouse-x => { if !self.pressed { self.shape = root.over(self.mouse-x, self.mouse-y); } }
+            changed mouse-y => { if !self.pressed { self.shape = root.over(self.mouse-x, self.mouse-y); } }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.listing = false;
+                    root.pressed(self.mouse-x, self.mouse-y);
+                }
+                if e.button == PointerEventButton.left && e.kind != PointerEventKind.down && e.kind != PointerEventKind.move {
+                    root.let-go();
+                }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                    root.cancel();
+                }
+            }
+        }
+        if root.mode == 0 && !root.chosen: Edge { }
+        if root.mode == 0 && root.chosen: Rectangle {
+            Edge { x: 0; y: 0; width: parent.width; height: root.t; }
+            Edge { x: 0; y: root.b; width: parent.width; height: parent.height - root.b; }
+            Edge { x: 0; y: root.t; width: root.l; height: root.b - root.t; }
+            Edge { x: root.r; y: root.t; width: parent.width - root.r; height: root.b - root.t; }
+            if root.r > root.l && root.b > root.t: Rectangle {
+                x: root.l;
+                y: root.t;
+                width: root.r - root.l;
+                height: root.b - root.t;
+                border-width: 4px;
+                border-color: Theme.accent;
+            }
+            for p in [{ x: root.left, y: root.top }, { x: root.right, y: root.top }, { x: root.left, y: root.bottom }, { x: root.right, y: root.bottom }]: Rectangle {
+                x: p.x - 8px;
+                y: p.y - 8px;
+                width: 16px;
+                height: 16px;
+                border-radius: Theme.r-s;
+                background: Theme.accent;
+            }
+            if root.size != "": Rectangle {
+                x: Math.clamp((root.l + root.r - self.width) / 2, 8px, root.width - self.width - 8px);
+                y: root.t >= 44px ? root.t - 36px : root.t + 12px;
+                width: size-text.preferred-width + 24px;
+                height: 28px;
+                border-radius: Math.min(14px, Theme.r-xl);
+                background: Theme.bg;
+                size-text := Text { text: root.size; color: Theme.text; font-size: 12px; }
+            }
+        }
+
+        // ---- a window
+        if root.mode == 1: TouchArea { clicked => { root.listing = false; } }
+        if root.mode == 1 && root.windows.length == 0: Rectangle {
+            width: none.preferred-width + 48px;
+            height: 48px;
+            border-radius: Theme.r-s;
+            background: Theme.bg;
+            none := Text { text: root.texts[5]; color: Theme.text; }
+        }
+        if root.mode == 1: Rectangle {
+            for w[i] in root.windows: Rectangle {
+                x: w.x;
+                y: w.y;
+                width: w.w;
+                height: w.h;
+                accessible-role: button;
+                accessible-label: w.title;
+                Image { width: 100%; height: 100%; source: w.picture; image-fit: fill; image-rendering: smooth; }
+                pick := TouchArea { mouse-cursor: pointer; clicked => { root.window-picked(i); } }
+                Rectangle {
+                    x: -6px;
+                    y: -6px;
+                    width: parent.width + 12px;
+                    height: parent.height + 12px;
+                    border-radius: Theme.r-s;
+                    border-width: pick.has-hover ? 4px : 0px;
+                    border-color: Theme.accent;
+                }
+            }
+        }
+
+        // ---- a screen
+        if root.mode == 2: TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.take(); }
+            Rectangle {
+                border-width: parent.has-hover ? 12px : 0px;
+                border-color: Theme.accent.with-alpha(0.7);
+                border-radius: Theme.r-s;
+            }
+            Rectangle {
+                border-width: parent.has-hover ? 4px : 0px;
+                border-color: Theme.accent;
+                border-radius: Theme.r-s;
+            }
+        }
+
+        // ---- the bar
+        bar := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: root.height - self.height - 32px;
+            width: inside.preferred-width;
+            height: 80px;
+            border-radius: Theme.r-s;
+            background: Theme.bg;
+            border-width: 1px;
+            border-color: Theme.line;
+            TouchArea { clicked => { root.listing = false; } }
+            inside := HorizontalLayout {
+                width: self.preferred-width;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+                for s[i] in ["ShotPart", "ShotWindow", "ShotScreen"]: VerticalLayout {
+                    alignment: center;
+                    Mode { sign: s; label: root.texts[i]; on: root.mode == i; clicked => { root.listing = false; root.mode-picked(i); } }
+                }
+                VerticalLayout { alignment: center; Rectangle { width: 1px; height: 64px; background: Theme.line; } }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: take-text.preferred-width + 32px;
+                        height: 32px;
+                        border-radius: Math.min(16px, Theme.r-xl);
+                        opacity: root.ready ? 1 : 0.5;
+                        background: take-area.has-hover && root.ready ? Theme.accent.darker(10%) : Theme.accent;
+                        accessible-role: button;
+                        accessible-label: root.texts[3];
+                        take-area := TouchArea { enabled: root.ready; clicked => { root.take(); } }
+                        take-text := Text { text: root.texts[3]; color: Theme.bright; font-weight: 600; }
+                    }
+                }
+                VerticalLayout { alignment: center; Rectangle { width: 1px; height: 64px; background: Theme.line; } }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 216px;
+                        height: 32px;
+                        border-radius: Theme.r-s;
+                        background: list-area.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: root.places[root.place];
+                        list-area := TouchArea { clicked => { root.listing = !root.listing; } }
+                        Text { x: 12px; width: parent.width - 44px; text: root.places[root.place]; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                        Sign { x: parent.width - 28px; name: root.listing ? "Up" : "Down"; size: 16px; ink: Theme.text; }
+                    }
+                }
+                VerticalLayout { alignment: center; Rectangle { width: 1px; height: 64px; background: Theme.line; } }
+                VerticalLayout {
+                    alignment: center;
+                    Mode { sign: "Close"; label: root.texts[4]; clicked => { root.cancel(); } }
+                }
+            }
+        }
+        if root.listing: Rectangle {
+            x: bar.x + bar.width - self.width - 96px;
+            y: bar.y - self.height - 8px;
+            width: 232px;
+            height: root.places.length * 36px + 16px;
+            border-radius: Theme.r-s;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.bg;
+            for p[i] in root.places: Rectangle {
+                x: 8px;
+                y: 8px + i * 36px;
+                width: parent.width - 16px;
+                height: 36px;
+                border-radius: Theme.r-s;
+                background: one.has-hover ? Theme.hover : transparent;
+                one := TouchArea { clicked => { root.listing = false; root.place-picked(i); } }
+                Text { x: 12px; text: p; color: i == root.place ? Theme.accent : Theme.text; vertical-alignment: center; }
+                if i == root.place: Sign { x: parent.width - 28px; name: "Ok"; size: 16px; ink: Theme.accent; }
+            }
+        }
+    }
+}

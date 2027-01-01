@@ -39,6 +39,9 @@ pub struct PanelCfg {
     pub pinned: u8,
     /// COSMIC: what is on the panel: on the left, in the middle, on the right.
     pub wings: [Vec<String>; 3],
+    /// Screenshots: a part, a window or a screen (0..2); to the clipboard, Pictures or Documents (0..2).
+    pub shot_mode: u8,
+    pub shot_place: u8,
 }
 
 /// What can be on COSMIC's panel, by its name in panel.ini, and what it is called.
@@ -87,6 +90,37 @@ impl PanelCfg {
         if let Some(l) = wing.and_then(|w| self.wings.get_mut(w)) {
             l.push(name.to_string());
         }
+    }
+
+    /// Where something dropped at `x` goes, among what is on the panel (name,
+    /// left edge, width) that is `wide`: the wing, the place in it, and where to
+    /// show that.
+    pub fn place_at(&self, name: &str, x: f32, shown: &[(String, f32, f32)], wide: f32) -> (usize, usize, f32) {
+        // (What isn't there now, such as Bluetooth without a radio, has no width.)
+        let others: Vec<(usize, usize, f32, f32)> = self
+            .wings
+            .iter()
+            .enumerate()
+            .flat_map(|(w, l)| l.iter().filter(|n| *n != name).enumerate().map(move |(i, n)| (w, i, n)))
+            .filter_map(|(w, i, n)| shown.iter().find(|s| s.0 == *n && s.2 > 0.0).map(|s| (w, i, s.1, s.2)))
+            .collect();
+        let third = ((x / wide.max(1.0) * 3.0) as usize).min(2);
+        let away = |o: &(usize, usize, f32, f32)| (o.2 - x).max(x - o.2 - o.3).max(0.0);
+        let near = others.iter().min_by(|a, b| away(a).total_cmp(&away(b)));
+        match near {
+            // In the empty part of the panel: a wing with nothing on it gets its first.
+            Some(o) if away(o) < wide / 12.0 || others.iter().any(|p| p.0 == third) => {
+                let after = x > o.2 + o.3 / 2.0;
+                (o.0, o.1 + after as usize, if after { o.2 + o.3 } else { o.2 })
+            }
+            _ => (third, 0, [0.0, wide / 2.0, wide][third]),
+        }
+    }
+
+    pub fn insert(&mut self, name: &str, wing: usize, at: usize) {
+        self.put(name, None);
+        let l = &mut self.wings[wing.min(2)];
+        l.insert(at.min(l.len()), name.to_string());
     }
 
     /// One place to the left or right; beyond the end of its wing into the next.
@@ -142,6 +176,8 @@ impl Default for PanelCfg {
             wrap: false,
             pinned: 0,
             wings: usual_wings(),
+            shot_mode: 0,
+            shot_place: 1,
         }
     }
 }
@@ -167,6 +203,8 @@ impl PanelCfg {
                 Some(("gap", v)) => c.gap = v.trim().parse().unwrap_or(8).min(64),
                 Some(("hint", v)) => c.hint = v.trim().parse().unwrap_or(3).clamp(1, 16),
                 Some(("pointer_along", v)) => c.pointer_along = v.trim() == "1",
+                Some(("shot_mode", v)) => c.shot_mode = v.trim().parse().unwrap_or(0).min(2),
+                Some(("shot_place", v)) => c.shot_place = v.trim().parse().unwrap_or(1).min(2),
                 Some(("wrap", v)) => c.wrap = v.trim() == "1",
                 Some(("pinned", v)) => c.pinned = v.trim().parse().unwrap_or(0).min(19),
                 Some(("wings", v)) => c.wings = read_wings(v),
@@ -185,6 +223,7 @@ impl PanelCfg {
         let Some(f) = file() else { return };
         let mut s = format!("hidden_tiles={}\ncentre={}\nfull_menu={}\nslim={}\ntiling={}\n", self.hidden_tiles, self.centre as u8, self.full_menu as u8, self.slim as u8, self.tiling as u8);
         s += &format!("gap={}\nhint={}\npointer_along={}\nwrap={}\npinned={}\n", self.gap, self.hint, self.pointer_along as u8, self.wrap as u8, self.pinned);
+        s += &format!("shot_mode={}\nshot_place={}\n", self.shot_mode, self.shot_place);
         if self.wings != usual_wings() {
             s += &format!("wings={}\n", self.wings.iter().map(|w| w.join(",")).collect::<Vec<_>>().join(";"));
         }
@@ -216,6 +255,18 @@ mod tests {
         assert_eq!(c.find("Power"), Some((1, 1)), "over the edge of its wing");
         c.shift("Power", true);
         assert_eq!(c.find("Power"), Some((2, 0)));
+        // Dragging: the time in the middle, sound on the right.
+        let d = PanelCfg { wings: read_wings("Apps,Workspaces;;Sound,Bell,Power"), ..Default::default() };
+        let shown = [("Workspaces", 60.0, 100.0), ("Apps", 0.0, 60.0), ("Sound", 920.0, 40.0), ("Bell", 960.0, 0.0), ("Power", 960.0, 40.0)].map(|(n, x, w)| (n.to_string(), x, w));
+        let at = |n: &str, x: f32| d.place_at(n, x, &shown, 1000.0);
+        assert_eq!(at("Power", 10.0), (0, 0, 0.0));
+        assert_eq!(at("Power", 150.0), (0, 2, 160.0));
+        assert_eq!(at("Apps", 990.0), (2, 3, 1000.0), "after the last, past what has no width");
+        assert_eq!(at("Apps", 925.0), (2, 0, 920.0));
+        assert_eq!(at("Apps", 500.0), (1, 0, 500.0), "the empty middle");
+        let mut e = d;
+        e.insert("Apps", 2, 1);
+        assert_eq!(e.wings[2], ["Sound", "Apps", "Bell", "Power"]);
         c.put("Apps", None);
         c.put("Time", Some(0));
         assert_eq!((c.find("Apps"), c.find("Time")), (None, Some((0, 0))));

@@ -73,11 +73,14 @@ const LENS: i32 = 24;
 const CONTRAST: i32 = 25;
 const INVERT: i32 = 26;
 const GREY: i32 = 27;
+const PAIR_ASK: i32 = 28;
 const MODE: i32 = 30;
 // From here on with a number.
 /// A VPN connection, a Bluetooth device.
 const VPN: i32 = 100;
 const BT: i32 = 300;
+/// A Bluetooth device that isn't paired.
+const NEW_BT: i32 = 600;
 const DEVICE: i32 = 1000;
 const NET: i32 = 2000;
 const GROUP: i32 = 3000;
@@ -122,6 +125,7 @@ struct Applet {
     nets: Vec<quick::Net>,
     vpns: Vec<vpn::Vpn>,
     bts: Vec<bt::Device>,
+    new_bts: Vec<bt::Found>,
     /// What is being connected.
     busy: Option<String>,
     done: Arc<Mutex<Option<bool>>>,
@@ -260,6 +264,7 @@ fn make(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) -> Result<Rc<Re
         nets: Vec::new(),
         vpns: Vec::new(),
         bts: Vec::new(),
+        new_bts: Vec::new(),
         busy: None,
         done: Arc::default(),
         apps: Vec::new(),
@@ -287,8 +292,11 @@ fn make(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) -> Result<Rc<Re
     on!(on_toggled, |a, s, x, id, on| a.toggled(&mut s, &mut x, id, on));
     on!(on_slid, |a, s, x, id, v| a.slid(&s, &x, id, v));
     on!(on_part, |a, s, x, id, k| a.part(&mut s, &mut x, id, k));
-    on!(on_typed, |a, s, x, _id, text| {
+    on!(on_typed, |a, s, x, id, text| {
         let _ = &mut x;
+        if id == PAIR_ASK {
+            bt::answer(bt::Answer::Pin(text.to_string()));
+        }
         if let Some(n) = a.joining.take() {
             s.wifi.connect(n, Some(text.to_string()));
         }
@@ -396,6 +404,10 @@ impl Applet {
         if kind == Kind::Network {
             s.wifi.set_active(true);
         }
+        if kind == Kind::Bluetooth {
+            bt::look(true);
+        }
+        self.ui.set_password_label(tr(if kind == Kind::Bluetooth { "Enter the PIN of the device (often 0000 or 1234)" } else { "Enter the password or encryption key" }).into());
         self.ask();
         self.rows.set_vec(Vec::new());
         self.height = 0.0;
@@ -409,6 +421,7 @@ impl Applet {
 
     fn close(&mut self) {
         if self.fly.open {
+            bt::look(false);
             self.fly.closing();
             let _ = self.ui.hide();
             if let Some(s) = self.state.upgrade() {
@@ -612,6 +625,18 @@ impl Applet {
     fn bluetooth(&mut self, slow: &Slow) -> Vec<AppletRow> {
         let on = slow.radio == Some(true);
         let mut r = vec![AppletRow { on, ..row(SWITCH, RADIO, tr("Bluetooth")) }];
+        if let Some((name, ask)) = bt::asks().or_else(sample_ask).filter(|_| on) {
+            r.push(line());
+            match ask {
+                bt::Ask::Enter => r.push(AppletRow { sign: "Bluetooth".into(), ..row(PASSWORD, PAIR_ASK, &name) }),
+                bt::Ask::Type(pin) => r.push(AppletRow { sign: "Bluetooth".into(), sign_size: 40.0, sub: trf("Type {} on the device, then press Enter there.", &[&pin]).into(), ..row(SIGN, 0, &name) }),
+                bt::Ask::Same(pin) => {
+                    r.push(AppletRow { sign: "Bluetooth".into(), sign_size: 40.0, sub: trf("Does the device show the same number: {}?", &[&pin]).into(), ..row(SIGN, 0, &name) });
+                    r.push(AppletRow { actions: crate::ui::list(vec![tr("Cancel").into(), tr("Confirm").into()]), ..row(ANSWER, PAIR_ASK, "") });
+                }
+            }
+            return r;
+        }
         if on {
             self.bts = slow.devices.clone();
             let busy = self.busy.clone();
@@ -632,6 +657,20 @@ impl Applet {
             if open {
                 r.extend(slow.devices.iter().enumerate().filter(|(_, d)| !d.connected).map(device));
             }
+            r.push(line());
+            self.new_bts = bt::found();
+            #[cfg(debug_assertions)]
+            if sample() {
+                self.new_bts = ["JBL Flip 6", "Keychron K3"].map(|n| bt::Found { id: n.into(), name: n.into() }).to_vec();
+            }
+            let none = self.new_bts.is_empty();
+            r.push(AppletRow { sub: if none { tr("Looking for devices… Switch on pairing on the device.").into() } else { "".into() }, ..row(TEXTS, 0, tr("New devices")) });
+            r.extend(self.new_bts.iter().take(12).enumerate().map(|(i, d)| AppletRow {
+                sign: "Bluetooth".into(),
+                sign_size: 16.0,
+                right: if self.busy.as_ref() == Some(&d.name) { tr("Pairing…").into() } else { "".into() },
+                ..row(ITEM, NEW_BT + i as i32, &d.name)
+            }));
         }
         r.extend([line(), row(ITEM, SETTINGS, tr("Bluetooth settings…"))]);
         r
@@ -871,7 +910,12 @@ impl Applet {
                     self.joining = Some(n);
                 }
             }
-            BT..=999 => {
+            NEW_BT..=999 => {
+                let Some(d) = self.new_bts.get((id - NEW_BT) as usize).cloned() else { return };
+                self.work(d.name, move || bt::pair(&d.id));
+            }
+            PAIR_ASK => bt::answer(bt::Answer::No),
+            BT..NEW_BT => {
                 let Some(d) = self.bts.get((id - BT) as usize).cloned() else { return };
                 // (What plays no sound can only be connected from its own side.)
                 self.work(d.name.clone(), move || bt::connect(&d.name, !d.connected));
@@ -988,6 +1032,7 @@ impl Applet {
         match id {
             PLAYER => x.media_do(s, k),
             NEW_DESKS => super::cosmic::set_new_desks(s, k == 0),
+            PAIR_ASK => bt::answer(if k == 1 { bt::Answer::Yes } else { bt::Answer::No }),
             ENDING if self.ending.is_some() => {
                 let i = self.ending.take().map_or(0, |e| e.0);
                 if k == 1 {
@@ -1048,6 +1093,11 @@ pub fn sample_toasts() -> Vec<crate::shell::notify::Toast> {
         .enumerate()
         .map(|(i, (app, title, body, ago))| crate::shell::notify::Toast { id: i as u32 + 1, app: app.into(), aumid: app.into(), title: title.into(), body: body.into(), time: now - ago, ..Default::default() })
         .collect()
+}
+
+/// (`DELFIN_SAMPLE=pin`: to look at the question.)
+fn sample_ask() -> Option<(String, bt::Ask)> {
+    (cfg!(debug_assertions) && std::env::var("DELFIN_SAMPLE").is_ok_and(|v| v == "pin")).then(|| ("JBL Flip 6".into(), bt::Ask::Same("402 817".into())))
 }
 
 fn radio_known(slow: &Arc<Mutex<Slow>>) -> bool {

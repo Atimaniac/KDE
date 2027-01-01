@@ -23,6 +23,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Notifications", "Win32_Storage_EnhancedStorage", "Win32_Graphics_Gdi", "Win32_Web_InternetExplorer",
     # Pictures Delfin doesn't read itself (HEIC, AVIF, camera files)
     "Win32_Graphics_Imaging",
+    # Pairing Bluetooth devices
+    "Devices_Bluetooth", "Devices_Enumeration",
     # Connecting Bluetooth headphones
     "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Devices_FunctionDiscovery", "Win32_Foundation", "Win32_Devices_Properties",
 ] }

@@ -41,6 +41,11 @@ component Applet inherits Rectangle {
     // The pointer rested on it for half a second (only while `watch`).
     in property <bool> watch;
     callback rested();
+    // Dragged along the panel: where the pointer is.
+    in property <bool> loose;
+    callback dragged(length);
+    callback dropped(length);
+    property <bool> dragging;
     Timer {
         interval: 500ms;
         running: root.watch && ta.has-hover;
@@ -52,9 +57,19 @@ component Applet inherits Rectangle {
     accessible-label: root.label;
     accessible-action-default => { root.left(); }
     ta := TouchArea {
-        clicked => { root.left(); }
+        clicked => {
+            if !root.dragging {
+                root.left();
+            }
+        }
         double-clicked => { root.double(); }
         changed has-hover => { root.hover(self.has-hover); }
+        moved => {
+            if root.loose && self.pressed && (root.dragging || abs(self.mouse-x - self.pressed-x) > 12px) {
+                root.dragging = true;
+                root.dragged(self.absolute-position.x + self.mouse-x);
+            }
+        }
         scroll-event(e) => {
             if e.delta-y > 0 {
                 root.wheel(1);
@@ -64,6 +79,12 @@ component Applet inherits Rectangle {
             accept
         }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.dragging = false;
+            }
+            if root.dragging && e.button == PointerEventButton.left && e.kind != PointerEventKind.move {
+                root.dropped(e.kind == PointerEventKind.up ? self.absolute-position.x + self.mouse-x : -1px);
+            }
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
                 root.middle();
             }
@@ -102,6 +123,10 @@ component Wing inherits HorizontalLayout {
     in property <[string]> names;
     in-out property <int> opened;
     callback configure(string);
+    callback dragged(string, length);
+    callback dropped(string, length);
+    callback placed(string, length, length);
+    in property <string> lifted;
     in property <string> workspaces-text;
     in property <string> apps-text;
     in property <string> clock;
@@ -156,33 +181,41 @@ component Wing inherits HorizontalLayout {
     callback number-wheel(int);
 
     for name in root.names: one := HorizontalLayout {
-        if name == "Workspaces" && (root.icon == 16px): TextApplet { text: root.workspaces-text; right => { root.configure(name); } left => { root.workspaces(); } }
+        property <length> at: self.absolute-position.x;
+        opacity: root.lifted == name ? 0.4 : 1;
+        init => { root.placed(name, self.at, self.width); }
+        changed at => { root.placed(name, self.at, self.width); }
+        changed width => { root.placed(name, self.at, self.width); }
+        if name == "Workspaces" && (root.icon == 16px): TextApplet { text: root.workspaces-text; right => { root.configure(name); } loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); } left => { root.workspaces(); } }
         if name == "Workspaces" && (root.icon != 16px): IconApplet {
             icon: root.height - 8px;
             pad: root.pad - 6px;
             label: root.workspaces-text;
             left => { root.workspaces(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             hover(on) => { root.hover(0, root.workspaces-text, self.absolute-position.x + self.width / 2, on); }
             Image { width: root.height - 8px; height: self.width; source: @image-url("workspaces.png"); image-rendering: smooth; }
         }
-        if name == "Apps" && (root.icon == 16px): TextApplet { text: root.apps-text; right => { root.configure(name); } left => { root.apps(); } }
+        if name == "Apps" && (root.icon == 16px): TextApplet { text: root.apps-text; right => { root.configure(name); } loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); } left => { root.apps(); } }
         if name == "Apps" && (root.icon != 16px): IconApplet {
             icon: root.height - 8px;
             pad: root.pad - 6px;
             label: root.apps-text;
             left => { root.apps(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             hover(on) => { root.hover(0, root.apps-text, self.absolute-position.x + self.width / 2, on); }
             Image { width: root.height - 8px; height: self.width; source: @image-url("app.png"); image-rendering: smooth; }
         }
-        if name == "Launcher" && (root.icon == 16px): TextApplet { text: root.launcher-text; right => { root.configure(name); } left => { root.launcher(); } }
+        if name == "Launcher" && (root.icon == 16px): TextApplet { text: root.launcher-text; right => { root.configure(name); } loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); } left => { root.launcher(); } }
         if name == "Launcher" && (root.icon != 16px): IconApplet {
             icon: root.height - 8px;
             pad: root.pad - 6px;
             label: root.launcher-text;
             left => { root.launcher(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             hover(on) => { root.hover(0, root.launcher-text, self.absolute-position.x + self.width / 2, on); }
             Image { width: root.height - 8px; height: self.width; source: @image-url("launcher.png"); image-rendering: smooth; }
         }
@@ -192,6 +225,7 @@ component Wing inherits HorizontalLayout {
                 label: t;
                 left => { root.number-left(i); }
                 right => { root.configure(name); }
+                loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
                 wheel(d) => { root.number-wheel(d); }
                 if i == root.number: Rectangle { border-radius: Math.min(self.height / 2, Theme.r-xl); background: Theme.accent; }
                 Text { text: t; color: i == root.number ? Theme.bright : Theme.text; font-size: root.letters; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
@@ -205,6 +239,7 @@ component Wing inherits HorizontalLayout {
             rested => { root.opened = 0; root.clock-left(); }
             left => { root.opened = 0; root.clock-left(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
         }
         if name == "Input" && (root.kbd != ""): TextApplet {
             text: root.kbd;
@@ -212,6 +247,7 @@ component Wing inherits HorizontalLayout {
             pad: root.pad;
             left => { root.kbd-left(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             hover(on) => { root.hover(0, root.kbd-name, self.absolute-position.x + self.width / 2, on); }
         }
         if name == "Access" && (root.status): IconApplet {
@@ -222,6 +258,7 @@ component Wing inherits HorizontalLayout {
             rested => { root.opened = 8; root.access-left(); }
             left => { root.opened = 8; root.access-left(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             Sign { name: "Access"; size: root.icon; ink: Theme.text; }
         }
         if name == "Tray" && (root.tray-more || root.tray-open): Applet {
@@ -257,6 +294,7 @@ component Wing inherits HorizontalLayout {
             rested => { root.opened = 5; root.tiling-left(); }
             left => { root.opened = 5; root.tiling-left(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             if root.tiling: TilingOnIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.tiling: TilingOffIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
@@ -269,6 +307,7 @@ component Wing inherits HorizontalLayout {
             left => { root.opened = 1; root.volume-left(); }
             middle => { root.volume-middle(); }
             right => { root.volume-right(); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             wheel(d) => { root.volume-wheel(d); }
             if root.muted || root.volume == 0: VolumeMutedIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.muted && root.volume > 0 && root.volume < 33: VolumeLowIcon { width: root.icon; height: root.icon; ink: Theme.text; }
@@ -283,6 +322,7 @@ component Wing inherits HorizontalLayout {
             rested => { root.opened = 6; root.bluetooth-left(); }
             left => { root.opened = 6; root.bluetooth-left(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             Sign { name: root.radio == 2 ? "Bluetooth" : "BluetoothOff"; size: root.icon; ink: Theme.text; }
         }
         if name == "Network" && (root.status): IconApplet {
@@ -294,6 +334,7 @@ component Wing inherits HorizontalLayout {
             rested => { root.opened = 2; root.net-left(); }
             left => { root.opened = 2; root.net-left(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             if root.net-kind == 0: OfflineIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if root.net-kind == 1: WiredIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if root.net-kind == 2 && root.net-signal >= 75: WifiFullIcon { width: root.icon; height: root.icon; ink: Theme.text; }
@@ -308,6 +349,7 @@ component Wing inherits HorizontalLayout {
             rested => { root.opened = 7; root.battery-left(); }
             left => { root.opened = 7; root.battery-left(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             Sign { name: root.battery-sign; size: root.icon; ink: Theme.text; }
         }
         if name == "Bell" && (root.status): IconApplet {
@@ -317,6 +359,7 @@ component Wing inherits HorizontalLayout {
             rested => { root.opened = 3; root.bell-left(); }
             left => { root.opened = 3; root.bell-left(); }
             right => { root.bell-right(); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             if root.dnd: BellOffIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.dnd && root.unread > 0: BellNewIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.dnd && root.unread == 0: BellIcon { width: root.icon; height: root.icon; ink: Theme.text; }
@@ -328,6 +371,7 @@ component Wing inherits HorizontalLayout {
             rested => { root.opened = 4; root.power(); }
             left => { root.opened = 4; root.power(); }
             right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
             ShutdownIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
     }
@@ -339,6 +383,11 @@ export component CosmicBar inherits Rectangle {
     in property <[string]> middle;
     in property <[string]> end;
     callback configure(string);
+    callback dragged(string, length) -> length;      // where it would go: the place of a line
+    callback dropped(string, length);
+    callback placed(string, length, length);
+    property <string> lifted;
+    property <length> mark;
     in property <string> workspaces-text;
     in property <string> apps-text;
     in property <string> clock;
@@ -400,6 +449,10 @@ export component CosmicBar inherits Rectangle {
         names: root.start;
         opened <=> root.opened;
         configure(n) => { root.configure(n); }
+        lifted: root.lifted;
+        dragged(n, x) => { root.lifted = n; root.mark = root.dragged(n, x); }
+        dropped(n, x) => { root.lifted = ""; root.dropped(n, x); }
+        placed(n, x, w) => { root.placed(n, x, w); }
         workspaces-text: root.workspaces-text;
         apps-text: root.apps-text;
         clock: root.clock;
@@ -458,6 +511,10 @@ export component CosmicBar inherits Rectangle {
         names: root.middle;
         opened <=> root.opened;
         configure(n) => { root.configure(n); }
+        lifted: root.lifted;
+        dragged(n, x) => { root.lifted = n; root.mark = root.dragged(n, x); }
+        dropped(n, x) => { root.lifted = ""; root.dropped(n, x); }
+        placed(n, x, w) => { root.placed(n, x, w); }
         workspaces-text: root.workspaces-text;
         apps-text: root.apps-text;
         clock: root.clock;
@@ -516,6 +573,10 @@ export component CosmicBar inherits Rectangle {
         names: root.end;
         opened <=> root.opened;
         configure(n) => { root.configure(n); }
+        lifted: root.lifted;
+        dragged(n, x) => { root.lifted = n; root.mark = root.dragged(n, x); }
+        dropped(n, x) => { root.lifted = ""; root.dropped(n, x); }
+        placed(n, x, w) => { root.placed(n, x, w); }
         workspaces-text: root.workspaces-text;
         apps-text: root.apps-text;
         clock: root.clock;
@@ -567,6 +628,7 @@ export component CosmicBar inherits Rectangle {
         number-left(a) => { root.number-left(a); }
         number-wheel(a) => { root.number-wheel(a); }
     }
+    if root.lifted != "": Rectangle { x: Math.clamp(root.mark - 1px, 0px, root.width - 3px); y: 4px; width: 3px; height: root.height - 8px; border-radius: 1.5px; background: Theme.accent; }
 }
 
 // ------------------------------------------------------------------ dock
