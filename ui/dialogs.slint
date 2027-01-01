@@ -5,6 +5,7 @@ import { Button, TextField, TitleBar } from "widgets.slint";
 
 // `delfin.exe --rename <path>`: a new name for a file or a folder.
 export component RenameDialog inherits Window {
+    default-font-family: Theme.font;
     in property <string> window-title;
     in property <string> prompt;
     in property <string> error;

@@ -46,6 +46,7 @@ export struct ViewerText {
 }
 
 export component Viewer inherits Window {
+    default-font-family: Theme.font;
     in property <ViewerText> texts;
     in property <string> file-name;
     in property <image> picture;

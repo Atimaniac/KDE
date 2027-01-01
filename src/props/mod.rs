@@ -467,7 +467,7 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
         }
     });
 
-    ui.window().set_size(slint::LogicalSize::new(500.0, 620.0));
+    ui.window().set_size(slint::LogicalSize::new(500.0, 660.0));
     crate::ui::centre(ui.window(), 500.0, 620.0);
     crate::glass::dress(&ui);
     ui.show()?;

@@ -50,6 +50,7 @@ export struct EditorText {
 }
 
 export component Editor inherits Window {
+    default-font-family: Theme.font;
     in property <EditorText> texts;
     in property <string> file-title;        // "notes.txt", "notes.txt •" when changed
     in-out property <string> text <=> input.text;

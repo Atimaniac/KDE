@@ -151,6 +151,7 @@ component Radio inherits Rectangle {
 }
 
 export component TaskManager inherits Window {
+    default-font-family: Theme.font;
     in property <TmText> texts;
     in-out property <int> page: 0;      // 0 processes, 1 performance, 2 start-up, 3 details, 4 services, 5 settings
     in-out property <string> query;

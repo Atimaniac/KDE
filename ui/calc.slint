@@ -16,6 +16,7 @@ export struct CalcKey {
 }
 
 export component Calculator inherits Window {
+    default-font-family: Theme.font;
     in property <string> window-title;
     in property <[CalcLine]> lines;
     in property <[CalcKey]> keys;           // five in a row

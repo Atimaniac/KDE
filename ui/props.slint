@@ -41,6 +41,7 @@ export struct PropsText {
 }
 
 export component Properties inherits Window {
+    default-font-family: Theme.font;
     in property <string> window-title;
     in property <PropsText> texts;
     in property <image> file-icon;
@@ -100,7 +101,7 @@ export component Properties inherits Window {
     background: Theme.window;
     default-font-size: 10pt;
     preferred-width: 500px;
-    preferred-height: 620px;
+    preferred-height: 660px;
     min-width: 420px;
     min-height: 480px;
 

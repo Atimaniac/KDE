@@ -410,6 +410,21 @@ export component FocusIcon inherits Rectangle {
     Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M6.5 0.996002C6 0.996002 6 1.496 6 1.496V9.496C6 9.996 6.5 9.996 6.5 9.996H15.5C15.5 9.996 16 9.996 16 9.496V1.496C16 0.996002 15.5 0.996002 15.5 0.996002H6.5ZM8 3.996H14V7.993H8V3.996Z"; }
 }
 
+export component MinimizeIcon inherits Rectangle {
+    in property <color> ink;
+    width: 16px;
+    height: 16px;
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; fill-rule: evenodd; commands: "M4 10V12H12V10H4Z"; }
+}
+
+export component MaximizeIcon inherits Rectangle {
+    in property <color> ink;
+    width: 16px;
+    height: 16px;
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M4 12H8L6.5 10.5L7.78947 9.15789C7.78947 9.15789 8.26316 8.68421 7.78947 8.21053C7.31579 7.73684 6.8421 8.21053 6.8421 8.21053L5.5 9.5L4 8V12Z"; }
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M12 4H8L9.5 5.5L8.21053 6.84211C8.21053 6.84211 7.73684 7.31579 8.21053 7.78947C8.68421 8.26316 9.1579 7.78947 9.1579 7.78947L10.5 6.5L12 8V4Z"; }
+}
+
 export component StackIcon inherits Rectangle {
     in property <color> ink;
     width: 16px;
@@ -662,6 +677,8 @@ export component Sign inherits Rectangle {
     if root.name == "Close": CloseIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "NewWindow": NewWindowIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Focus": FocusIcon { width: root.size; height: root.size; ink: root.ink; }
+    if root.name == "Minimize": MinimizeIcon { width: root.size; height: root.size; ink: root.ink; }
+    if root.name == "Maximize": MaximizeIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Stack": StackIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "FolderNew": FolderNewIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Folder": FolderIcon { width: root.size; height: root.size; ink: root.ink; }

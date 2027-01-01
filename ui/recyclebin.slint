@@ -39,6 +39,7 @@ component Cell inherits Text {
 }
 
 export component RecycleBin inherits Window {
+    default-font-family: Theme.font;
     in property <BinText> texts;
     in property <[BinRow]> rows;
     in property <string> summary;       // "12 items · 3.4 MB"

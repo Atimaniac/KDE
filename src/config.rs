@@ -36,7 +36,7 @@ pub struct Config {
     /// Frosted glass in every Delfin window, and how much colour covers it (0–100).
     pub frost: bool,
     pub frost_strength: u8,
-    /// Delfin's own title bar (round buttons) and fading windows.
+    /// Delfin's own title bar and fading windows.
     pub chrome: bool,
     /// Softly coloured folders with a sign on the well-known ones.
     pub soft_icons: bool,

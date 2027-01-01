@@ -79,8 +79,8 @@ pub fn own_window(title: &str) -> Option<isize> {
 
 /// Height of `TitleBar` and the width of its buttons, in logical pixels
 /// (the same numbers as in `ui/widgets.slint`).
-const BAR_HEIGHT: f32 = 32.0;
-const BAR_BUTTONS: f32 = 86.0;
+const BAR_HEIGHT: f32 = 36.0;
+const BAR_BUTTONS: f32 = 128.0;
 
 /// What a point of the client area is for Windows. `x`, `y` from its top
 /// left, `w` its width, `s` pixels per logical pixel.
@@ -99,7 +99,7 @@ fn bar_hit(x: i32, y: i32, w: i32, s: f32, resizable: bool, maximized: bool) -> 
             HTTOP
         };
     }
-    if x < (BAR_BUTTONS * s) as i32 {
+    if x >= w - (BAR_BUTTONS * s) as i32 {
         HTCLIENT
     } else {
         HTCAPTION
@@ -231,7 +231,8 @@ mod tests {
     #[test]
     fn parts_of_the_title_bar() {
         let at = |x, y| bar_hit(x, y, 1000, 1.0, true, false);
-        assert_eq!(at(30, 16), HTCLIENT, "buttons");
+        assert_eq!(at(970, 16), HTCLIENT, "buttons");
+        assert_eq!(at(30, 16), HTCAPTION, "drag at the left edge, too");
         assert_eq!(at(500, 16), HTCAPTION, "drag");
         assert_eq!(at(500, 2), HTTOP, "resize");
         assert_eq!(at(3, 2), HTTOPLEFT);
@@ -240,6 +241,6 @@ mod tests {
         assert_eq!(bar_hit(500, 2, 1000, 1.0, true, true), HTCAPTION);
         assert_eq!(bar_hit(500, 2, 1000, 1.0, false, false), HTCAPTION);
         assert_eq!(bar_hit(500, 50, 1000, 2.0, true, false), HTCAPTION);
-        assert_eq!(bar_hit(150, 50, 1000, 2.0, true, false), HTCLIENT);
+        assert_eq!(bar_hit(850, 50, 1000, 2.0, true, false), HTCLIENT);
     }
 }

@@ -1,6 +1,7 @@
 // Controls shared by Delfin's windows.
 
 import { Theme } from "theme.slint";
+import { Sign } from "cosmic/icons.slint";
 
 // A push button. `primary`: what Enter does (drawn in the accent colour).
 export component Button inherits Rectangle {
@@ -356,94 +357,55 @@ export global Chrome {
     callback command(int);
 }
 
-// Delfin's own title bar: round buttons on the left, the title in the
-// middle. The window keeps its ordinary frame (resizing, shadow, snapping);
-// the Rust side makes the caption part of the client area and tells Windows
-// that everything right of the buttons drags the window.
+component BarButton inherits Rectangle {
+    in property <string> sign;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: Math.min(16px, Theme.r-xl);
+    background: area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.sign;
+    area := TouchArea { clicked => { root.clicked(); } }
+    Sign { name: root.sign; ink: Theme.text; }
+}
+
+// Delfin's own title bar, as COSMIC's: the title in the middle, the buttons
+// on the right. The window keeps its ordinary frame (resizing, shadow,
+// snapping); the Rust side makes the caption part of the client area and
+// tells Windows that everything left of the buttons drags the window.
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <bool> can-minimise: true;
     in property <bool> can-maximise: true;
-    // Where the buttons are: close, minimise, maximise (which moves left
-    // when there is no minimise).
-    property <length> min-x: 42px;
-    property <length> max-x: root.can-minimise ? 65px : 42px;
-    // The button under the pointer: 0 close, 1 minimise, 2 maximise, -1 none.
-    property <int> over: !area.has-hover ? -1
-        : area.mouse-x < 30.5px ? 0
-        : root.can-minimise && area.mouse-x < 53.5px ? 1
-        : root.can-maximise && area.mouse-x < root.max-x + 11.5px ? 2
-        : -1;
-    height: 32px;
+    // What the buttons take.
+    property <length> taken: 48px + (root.can-minimise ? 40px : 0px) + (root.can-maximise ? 40px : 0px);
+    height: 36px;
 
-    Rectangle {
-        x: 19px - self.width / 2;
-        width: root.over == 0 ? 15px : 13px;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: #e06c75;
-    }
-    if root.can-minimise: Rectangle {
-        x: root.min-x - self.width / 2;
-        width: root.over == 1 ? 15px : 13px;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: #e5c06b;
-    }
-    if root.can-maximise: Rectangle {
-        x: root.max-x - self.width / 2;
-        width: root.over == 2 ? 15px : 13px;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: #8fc17a;
-    }
-    // Signs show on all buttons while the pointer is near them.
-    if area.has-hover: Path {
-        x: 19px - 2.6px;
-        width: 5.2px;
-        height: 5.2px;
-        viewbox-width: 6;
-        viewbox-height: 6;
-        stroke: #00000096;
-        stroke-width: 1.3px;
-        commands: "M0 0 L6 6 M0 6 L6 0";
-    }
-    if area.has-hover && root.can-minimise: Rectangle {
-        x: root.min-x - 3.2px;
-        width: 6.4px;
-        height: 1.3px;
-        background: #00000096;
-    }
-    if area.has-hover && root.can-maximise: Rectangle {
-        x: root.max-x - 3.2px;
-        width: 6.4px;
-        height: 1.3px;
-        background: #00000096;
-    }
-    if area.has-hover && root.can-maximise: Rectangle {
-        x: root.max-x - 0.65px;
-        width: 1.3px;
-        height: 6.4px;
-        background: #00000096;
-    }
-    // One area over the three buttons: it knows which one by the pointer.
-    area := TouchArea {
-        x: 0;
-        width: 86px;
-        clicked => {
-            if root.over >= 0 {
-                Chrome.command(root.over);
-            }
-        }
-    }
     Text {
-        x: 86px;
-        width: parent.width - 172px;
+        x: root.taken;
+        width: parent.width - 2 * root.taken;
         text: root.title;
         color: Theme.text;
-        font-size: 9.5pt;
+        font-size: 14px;
+        font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
+    }
+    if root.can-minimise: BarButton {
+        x: parent.width - (root.can-maximise ? 120px : 80px);
+        sign: "Minimize";
+        clicked => { Chrome.command(1); }
+    }
+    if root.can-maximise: BarButton {
+        x: parent.width - 80px;
+        sign: "Maximize";
+        clicked => { Chrome.command(2); }
+    }
+    BarButton {
+        x: parent.width - 40px;
+        sign: "Close";
+        clicked => { Chrome.command(0); }
     }
 }

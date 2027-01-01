@@ -73,6 +73,7 @@ component Badge inherits Rectangle {
 }
 
 export component DeviceManager inherits Window {
+    default-font-family: Theme.font;
     in property <DevText> texts;
     in property <[DevRow]> rows;
     in property <bool> loading;
