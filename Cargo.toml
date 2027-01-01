@@ -1,6 +1,6 @@
 [package]
 name = "delfin"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
 description = "The COSMIC desktop for Windows: shell, file manager and settings, written in Rust"
 

@@ -67,6 +67,7 @@ pub enum Page {
     Network,
     Personalization,
     Look,
+    Applets,
     Apps,
     Installed,
     Software,
@@ -82,7 +83,7 @@ pub enum Page {
 const TOP: [Page; 9] =
     [Page::System, Page::Devices, Page::Network, Page::Personalization, Page::Apps, Page::Accounts, Page::Time, Page::Update, Page::Delfin];
 
-const ALL: [Page; 24] = [
+const ALL: [Page; 25] = [
     Page::System,
     Page::Display,
     Page::Sound,
@@ -97,6 +98,7 @@ const ALL: [Page; 24] = [
     Page::Network,
     Page::Personalization,
     Page::Look,
+    Page::Applets,
     Page::Apps,
     Page::Installed,
     Page::Software,
@@ -114,7 +116,7 @@ impl Page {
         match self {
             Page::Display | Page::Sound | Page::Power | Page::Storage | Page::About => Page::System,
             Page::Mouse | Page::Keyboard | Page::Shortcuts | Page::Printers => Page::Devices,
-            Page::Look => Page::Personalization,
+            Page::Look | Page::Applets => Page::Personalization,
             Page::Passwords | Page::Variables => Page::Accounts,
             Page::Installed | Page::Software | Page::Startup => Page::Apps,
             p => p,
@@ -139,6 +141,7 @@ impl Page {
             Page::Network => tr("Network & internet"),
             Page::Personalization => tr("Personalization"),
             Page::Look => tr("Customize theme"),
+            Page::Applets => tr("Applets"),
             Page::Apps => tr("Apps"),
             Page::Installed => tr("Installed apps"),
             Page::Software => tr("Software"),
@@ -166,7 +169,7 @@ impl Page {
             Page::Variables => ico::SLIDERS,
             Page::Network => ico::GLOBE,
             Page::Personalization | Page::Look => ico::BRUSH,
-            Page::Apps => ico::APPS,
+            Page::Apps | Page::Applets => ico::APPS,
             Page::Installed => ico::LIST,
             Page::Software => ico::UPDATE,
             Page::Startup => ico::START,
@@ -211,6 +214,7 @@ impl Page {
             Page::Network => "network",
             Page::Personalization => "personalization",
             Page::Look => "theme",
+            Page::Applets => "applets",
             Page::Apps => "apps",
             Page::Installed => "installed",
             Page::Software => "software",
@@ -313,6 +317,7 @@ const SEARCH: &[(&str, Page)] = &[
     ("Accent color", Page::Look),
     ("Interface font", Page::Look),
     ("Icons", Page::Look),
+    ("Applets", Page::Applets),
     ("Wallpaper", Page::Personalization),
     ("Transparency effects", Page::Personalization),
     ("Uninstall", Page::Installed),
@@ -689,7 +694,7 @@ impl Settings {
                 self.adapters = spawn(sys::adapters);
                 self.adapters_at = Some(Instant::now());
             }
-            Page::Look => self.look_enter(),
+            Page::Look | Page::Applets => self.look_enter(),
             Page::Personalization => {
                 self.look_enter();
                 self.cached.fit = sys::wallpaper_fit();
@@ -965,6 +970,7 @@ impl Settings {
             Page::Network => self.network_page(&mut b),
             Page::Personalization => self.personalization_page(&mut b),
             Page::Look => self.look_page(&mut b),
+            Page::Applets => self.applets_page(&mut b),
             Page::Apps => self.apps_page(&mut b),
             Page::Installed => self.installed_page(&mut b),
             Page::Software => self.software_page(&mut b),
@@ -1890,10 +1896,7 @@ impl Settings {
         b.switch(ico::MONITOR, tr("Workspaces go around"), tr("After the last one comes the first"), panel.wrap, |s, on| s.change_panel(|p| p.wrap = on));
         b.switch(ico::MOUSE, tr("Focus follows cursor"), tr("The window under the pointer becomes the active one, without a click"), sys::focus_follows(), |_, on| sys::set_focus_follows(on));
         b.switch(ico::MOUSE, tr("Cursor follows focus"), tr("Going to another window with the keyboard takes the pointer there"), panel.pointer_along, |s, on| s.change_panel(|p| p.pointer_along = on));
-        for (name, called) in crate::shell::panelcfg::APPLETS {
-            let places = texts(&["Not on the panel", "On the left", "In the middle", "On the right"]);
-            b.choice(ico::APPS, tr(called), tr("Applet on the panel"), places, panel.find(name).map_or(0, |f| f.0 + 1), true, move |s, i| s.change_panel(|p| p.put(name, i.checked_sub(1))));
-        }
+        b.link(ico::APPS, tr("Applets"), tr("What is on the panel and on the dock"), |s| s.go(Page::Applets));
         b.switch(ico::IMAGE, tr("Window previews over the dock"), tr("Live pictures of the windows instead of the name only"), panel.dock_previews, |s, on| s.change_panel(|p| p.dock_previews = on));
         self.search_row(b);
         b.switch(ico::GLASS, tr("Frosted glass"), tr("The blurred wallpaper shows through every Delfin window, in light and dark mode"), look.frost, |s, on| s.change_look(|c| c.frost = on));

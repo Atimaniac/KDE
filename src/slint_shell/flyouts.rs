@@ -110,7 +110,7 @@ pub struct Anchor {
 impl Anchor {
     pub fn of(s: &State, panel: usize) -> Option<Anchor> {
         let p = s.panels.get(panel)?;
-        Some(Anchor { monitor: p.monitor.rect, scale: p.ui.window().scale_factor(), x: super::cursor().0, y: super::cursor().1, panel, dock: false })
+        Some(Anchor { monitor: p.monitor.rect, scale: p.ui.window().scale_factor(), x: super::cursor().0, y: super::cursor().1, panel, dock: super::dockwings::asks() })
     }
 
     /// The same, for what belongs to the tasks (in the dock).

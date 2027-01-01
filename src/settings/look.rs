@@ -321,6 +321,26 @@ impl Settings {
         });
     }
 
+    /// What is on the panel and on the dock.
+    pub(super) fn applets_page(&mut self, b: &mut Rows) {
+        use crate::shell::panelcfg::{usual_dock, usual_wings, APPLETS};
+        let texts = |v: &[&'static str]| -> Vec<String> { v.iter().map(|t| tr(t).to_string()).collect() };
+        let panel = self.cached.panel.clone();
+        b.section(tr("On the dock"));
+        b.text(tr("Drag them on the dock to change their order. A right click on the dock or the panel offers the same."), false);
+        for (name, called) in APPLETS {
+            let places = texts(&["Not on the dock", "Before the programs", "After the programs"]);
+            b.choice(ico::APPS, tr(called), "", places, panel.dock_find(name).map_or(0, |f| f.0 + 1), true, move |s, i| s.change_panel(|p| p.dock_put(name, i.checked_sub(1))));
+        }
+        b.button(ico::RESTART, tr("As on COSMIC"), tr("Launcher, workspaces and applications before the programs"), tr("Reset"), panel.dock_wings != usual_dock(), false, |s| s.change_panel(|p| p.dock_wings = usual_dock()));
+        b.section(tr("On the panel"));
+        for (name, called) in APPLETS {
+            let places = texts(&["Not on the panel", "On the left", "In the middle", "On the right"]);
+            b.choice(ico::APPS, tr(called), "", places, panel.find(name).map_or(0, |f| f.0 + 1), true, move |s, i| s.change_panel(|p| p.put(name, i.checked_sub(1))));
+        }
+        b.button(ico::RESTART, tr("As on COSMIC"), tr("Everything where it was at first"), tr("Reset"), panel.wings != usual_wings(), false, |s| s.change_panel(|p| p.wings = usual_wings()));
+    }
+
     /// Under the wallpaper: one for each monitor, and a slideshow.
     pub(super) fn wall_rows(&mut self, b: &mut Rows) {
         let w = self.look.walls.clone();

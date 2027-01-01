@@ -336,6 +336,8 @@ pub struct Dock {
     /// Where it was last put: left, top, right, bottom.
     pub at: [i32; 4],
     minis: Rc<VecModel<MiniItem>>,
+    /// Applets before the programs, and after them.
+    pub wings: [Rc<VecModel<super::DockCell>>; 2],
     pub hidden_windows: Vec<(isize, String, bool)>,
     /// Along the whole edge, while a window is maximised.
     spread: Glide,
@@ -350,9 +352,9 @@ impl Dock {
         ui.set_tasks(tasks);
         let minis = Rc::new(VecModel::<MiniItem>::default());
         ui.set_minis(ModelRc::from(minis.clone()));
-        ui.set_launcher_text(tr("Launcher").into());
-        ui.set_workspaces_text(tr("Workspaces").into());
-        ui.set_apps_text(tr("Applications").into());
+        let wings: [Rc<VecModel<super::DockCell>>; 2] = Default::default();
+        ui.set_head(ModelRc::from(wings[0].clone()));
+        ui.set_tail(ModelRc::from(wings[1].clone()));
         macro_rules! pass {
             ($($on:ident => $invoke:ident($($a:ident),*);)*) => {$({
                 let p = panel.as_weak();
@@ -364,19 +366,15 @@ impl Dock {
             })*};
         }
         pass! {
-            on_launcher => invoke_launcher();
-            on_workspaces => invoke_workspaces();
-            on_apps => invoke_apps();
             on_task_left => invoke_task_left(id);
             on_task_middle => invoke_task_middle(id);
             on_task_right => invoke_task_right(id);
-            on_panel_right => invoke_panel_right();
         }
         ui.on_mini_left(|id| win::switch_to(id as isize));
         crate::glass::dress(&ui);
         ui.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
         ui.show()?;
-        Ok(Dock { ui, title, hwnd: 0, at: [0; 4], minis, hidden_windows: Vec::new(), spread: Glide::default(), hide: Hide::default() })
+        Ok(Dock { ui, title, hwnd: 0, at: [0; 4], minis, wings, hidden_windows: Vec::new(), spread: Glide::default(), hide: Hide::default() })
     }
 
     /// The minimised windows, at its end.
@@ -401,11 +399,11 @@ impl Dock {
     /// Where Windows draws a window shrinking to, and growing from.
     pub fn mini_rect(&self, h: isize) -> [i32; 4] {
         let l = layout();
-        let i = l.dock.size.min(4) as usize;
         let scale = self.ui.window().scale_factor();
-        let step = ((ICON[i] + 2.0 * ICON_BESIDE[i]) * scale) as i32;
+        let step = (self.ui.get_step() * scale) as i32;
         let n = self.hidden_windows.len() as i32;
-        let place = self.hidden_windows.iter().position(|w| w.0 == h).map_or(0, |k| n - 1 - k as i32);
+        // (Counted from the end, where the applets are.)
+        let place = slint::Model::row_count(&self.wings[1]) as i32 + self.hidden_windows.iter().position(|w| w.0 == h).map_or(0, |k| n - 1 - k as i32);
         let [x0, y0, x1, y1] = self.at;
         if matches!(l.dock.side, 1 | 2) { [x0, y1 - (place + 1) * step, x1, y1 - place * step] } else { [x1 - (place + 1) * step, y0, x1 - place * step, y1] }
     }
@@ -543,37 +541,52 @@ pub fn show_numbers(s: &State) {
 }
 
 /// What can be done with something on the panel. (Waits for a choice: hold nothing.)
-pub fn configure(state: &Rc<RefCell<State>>, name: &str) {
+pub fn configure(state: &Rc<RefCell<State>>, name: &str, dock: bool) {
     use crate::popup::{check, item, Entry};
     use crate::shell::panelcfg::{PanelCfg, APPLETS};
     #[derive(Clone, Copy)]
     enum Act {
-        Put(usize, Option<usize>),
-        Shift(usize, bool),
+        /// (Of the dock: true.)
+        Put(bool, usize, Option<usize>),
+        Shift(bool, usize, bool),
         Usual,
         Settings,
     }
     let Some(owner) = state.try_borrow().ok().and_then(|s| s.panels.first().map(|p| p.hwnd)).filter(|h| *h != 0) else { return };
     let mut c = PanelCfg::load();
-    let places = |i: usize| -> Vec<Entry<Act>> {
-        let at = c.find(APPLETS[i].0);
-        let mut e: Vec<Entry<Act>> = [tr("On the left"), tr("In the middle"), tr("On the right")].iter().enumerate().map(|(w, t)| check(t, "", at.is_some_and(|a| a.0 == w), Act::Put(i, Some(w)))).collect();
+    let places = |dock: bool, i: usize| -> Vec<Entry<Act>> {
+        let at = if dock { c.dock_find(APPLETS[i].0) } else { c.find(APPLETS[i].0) };
+        let names: &[&'static str] = if dock { &[tr("Before the programs"), tr("After the programs")] } else { &[tr("On the left"), tr("In the middle"), tr("On the right")] };
+        let mut e: Vec<Entry<Act>> = names.iter().enumerate().map(|(w, t)| check(t, "", at.is_some_and(|a| a.0 == w), Act::Put(dock, i, Some(w)))).collect();
         if at.is_some() {
-            e.extend([Entry::Line, item(tr("Move left"), "", Act::Shift(i, false)), item(tr("Move right"), "", Act::Shift(i, true)), Entry::Line, item(tr("Remove from the panel"), "", Act::Put(i, None))]);
+            let upright = dock && matches!(layout().dock.side, 1 | 2);
+            let (back, on) = if upright { (tr("Move up"), tr("Move down")) } else { (tr("Move left"), tr("Move right")) };
+            e.extend([Entry::Line, item(back, "", Act::Shift(dock, i, false)), item(on, "", Act::Shift(dock, i, true)), Entry::Line]);
+            e.push(item(if dock { tr("Remove from the dock") } else { tr("Remove from the panel") }, "", Act::Put(dock, i, None)));
         }
         e
     };
-    let mut entries = APPLETS.iter().position(|a| a.0 == name).map(places).unwrap_or_default();
-    entries.push(Entry::Line);
-    entries.push(Entry::Sub(tr("Applets").into(), (0..APPLETS.len()).map(|i| Entry::Sub(tr(APPLETS[i].1).into(), places(i))).collect()));
+    let mut entries = APPLETS.iter().position(|a| a.0 == name).map(|i| places(dock, i)).unwrap_or_default();
+    if !entries.is_empty() {
+        entries.push(Entry::Line);
+    }
+    let all = |dock: bool| (0..APPLETS.len()).map(|i| Entry::Sub(tr(APPLETS[i].1).into(), places(dock, i))).collect();
+    let mut subs = [Entry::Sub(tr("Applets on the panel").into(), all(false)), Entry::Sub(tr("Applets on the dock").into(), all(true))];
+    if dock {
+        subs.reverse();
+    }
+    entries.extend(subs);
     entries.push(item(tr("As on COSMIC"), "", Act::Usual));
-    entries.push(item(tr("Panel settings…"), "", Act::Settings));
+    entries.push(item(tr("Panel and dock settings…"), "", Act::Settings));
     let Some(act) = crate::popup::show(owner, entries) else { return };
     match act {
-        Act::Put(i, w) => c.put(APPLETS[i].0, w),
-        Act::Shift(i, right) => c.shift(APPLETS[i].0, right),
+        Act::Put(false, i, w) => c.put(APPLETS[i].0, w),
+        Act::Put(true, i, w) => c.dock_put(APPLETS[i].0, w),
+        Act::Shift(false, i, on) => c.shift(APPLETS[i].0, on),
+        Act::Shift(true, i, on) => c.dock_shift(APPLETS[i].0, on),
+        Act::Usual if dock => c.dock_wings = crate::shell::panelcfg::usual_dock(),
         Act::Usual => c.wings = crate::shell::panelcfg::usual_wings(),
-        Act::Settings => return win::shell_open("ms-settings:personalization"),
+        Act::Settings => return win::shell_open("ms-settings:applets"),
     }
     c.save();
     super::LOOK_CHANGED.store(true, Ordering::Relaxed);

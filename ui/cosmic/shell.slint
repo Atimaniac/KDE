@@ -46,8 +46,9 @@ component Applet inherits Rectangle {
     // The pointer rested on it for half a second (only while `watch`).
     in property <bool> watch;
     callback rested();
-    // Dragged along the panel: where the pointer is.
+    // Dragged along the panel: where the pointer is. (`upright`: on a dock that stands.)
     in property <bool> loose;
+    in property <bool> upright;
     callback dragged(length);
     callback dropped(length);
     property <bool> dragging;
@@ -76,9 +77,9 @@ component Applet inherits Rectangle {
         double-clicked => { root.double(); }
         changed has-hover => { root.hover(self.has-hover); }
         moved => {
-            if root.loose && self.pressed && (root.dragging || abs(self.mouse-x - self.pressed-x) > 12px) {
+            if root.loose && self.pressed && (root.dragging || abs(root.upright ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x) > 12px) {
                 root.dragging = true;
-                root.dragged(self.absolute-position.x + self.mouse-x);
+                root.dragged(root.upright ? self.absolute-position.y + self.mouse-y : self.absolute-position.x + self.mouse-x);
             }
         }
         scroll-event(e) => {
@@ -94,7 +95,7 @@ component Applet inherits Rectangle {
                 root.dragging = false;
             }
             if root.dragging && e.button == PointerEventButton.left && e.kind != PointerEventKind.move {
-                root.dropped(e.kind == PointerEventKind.up ? self.absolute-position.x + self.mouse-x : -1px);
+                root.dropped(e.kind != PointerEventKind.up ? -1px : root.upright ? self.absolute-position.y + self.mouse-y : self.absolute-position.x + self.mouse-x);
             }
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
                 root.middle();
@@ -827,6 +828,46 @@ component DockIcon inherits Applet {
     }
 }
 
+// One place of an applet on the dock. (The workspaces and the notification area take several.)
+export struct DockCell {
+    name: string,       // as in src/shell/panelcfg.rs
+    id: int,            // of a workspace, of an icon of the notification area
+    sign: string,       // what it shows: a sign…
+    text: string,       // …or words, with smaller ones below
+    sub: string,
+    image: image,       // …or a picture
+    has-image: bool,
+    tip: string,
+    on: bool,           // the workspace in use
+    part: float,        // how far downloads are: -1 none
+}
+
+component DockApplet inherits Applet {
+    in property <DockCell> c;
+    in property <length> size: 48px;
+    property <length> small: root.size * 0.6667;
+    label: root.c.tip;
+    // (Another applet came under the pointer, or it says something else.)
+    changed label => {
+        if root.hovered {
+            root.hover(true);
+        }
+    }
+    loose: root.c.name != "Tray";
+    if root.c.name == "Launcher": Image { width: root.size; height: root.size; source: @image-url("launcher.png"); image-rendering: smooth; }
+    if root.c.name == "Workspaces": Image { width: root.size; height: root.size; source: @image-url("workspaces.png"); image-rendering: smooth; }
+    if root.c.name == "Apps": Image { width: root.size; height: root.size; source: @image-url("app.png"); image-rendering: smooth; }
+    if root.c.has-image: Image { width: root.small; height: root.small; source: root.c.image; image-rendering: smooth; }
+    if root.c.sign != "": Sign { name: root.c.sign; size: root.small; ink: Theme.text; }
+    if root.c.on: Rectangle { width: root.small * 1.2; height: self.width; border-radius: Math.min(self.width / 2, Theme.r-xl); background: Theme.accent; }
+    if root.c.text != "": VerticalLayout {
+        alignment: center;
+        Text { text: root.c.text; color: root.c.on ? Theme.bright : Theme.text; font-size: root.size * (root.c.sub != "" ? 0.36 : 0.42); font-weight: 600; horizontal-alignment: center; }
+        if root.c.sub != "": Text { text: root.c.sub; color: Theme.text; font-size: root.size * 0.25; horizontal-alignment: center; }
+    }
+    if root.c.part >= 0: Progress { y: (parent.height + root.small) / 2 + 2px; width: root.small; height: 3px; part: root.c.part; }
+}
+
 export component CosmicDock inherits Window {
     in property <string> dock-title: "Delfin Dock (Slint)";
     title: root.dock-title;
@@ -837,9 +878,10 @@ export component CosmicDock inherits Window {
     in property <[TaskItem]> tasks;
     in property <int> pins;             // so many of them are pinned
     in property <[MiniItem]> minis;
-    in property <string> launcher-text;
-    in property <string> workspaces-text;
-    in property <string> apps-text;
+    in property <[DockCell]> head;      // applets before the programs, and after them
+    in property <[DockCell]> tail;
+    in property <bool> popup-open;      // resting on another applet opens that one's
+    property <string> opened;
     in property <int> side;             // 0 bottom, 1 left, 2 right, 3 top
     in property <length> icon-size: 40px;
     in property <length> pad-along: 12px;
@@ -847,19 +889,23 @@ export component CosmicDock inherits Window {
     in property <length> room: 1900px;  // how long it may get
     in property <float> spread;         // 1: along the whole edge (a window is maximised)
     property <bool> upright: root.side == 1 || root.side == 2;
-    property <int> count: 3 + root.tasks.length + root.minis.length;
+    property <int> count: Math.max(1, root.head.length + root.tasks.length + root.minis.length + root.tail.length);
     property <bool> parted: root.pins > 0 && root.tasks.length > root.pins;
     property <length> line: root.parted ? 9px : 0px;
     // More icons than fit: all of them get smaller.
-    property <length> step: Math.min(root.icon-size + 2 * root.pad-along, (root.room - 8px - root.line) / root.count);
+    out property <length> step: Math.min(root.icon-size + 2 * root.pad-along, (root.room - 8px - root.line) / root.count);
     property <length> shown: Math.min(root.icon-size, root.step - 4px);
     property <length> across: root.icon-size + 2 * root.pad-across;
     out property <length> wanted: 8px + root.count * root.step + root.line;
-    property <length> start: ((root.upright ? root.height : root.width) - root.wanted) / 2 + 4px;
+    out property <length> start: ((root.upright ? root.height : root.width) - root.wanted) / 2 + 4px;
     property <length> cross: ((root.upright ? root.width : root.height) - root.across) / 2;
-    callback launcher();
-    callback workspaces();
-    callback apps();
+    // An applet (its name, its number): what was done, as in Applet: 0 left, 1 right, 2 double, 3 middle, 4 the wheel up, 5 down.
+    callback applet(string, int, int);
+    callback applet-over(string, int, length, bool);
+    callback applet-dragged(string, length) -> length;       // where it would go: the place of a line
+    callback applet-dropped(string, length);
+    property <string> lifted;
+    property <length> mark;
     callback hover(int, string, length, bool);   // the middle of the icon along the dock
     callback task-left(int);
     callback task-middle(int);
@@ -872,6 +918,11 @@ export component CosmicDock inherits Window {
     property <int> dragged: -1;
     property <length> pulled;
     property <int> drop-at: Math.clamp(round((root.dragged * root.step + root.pulled + (root.dragged >= root.pins ? root.line : 0px)) / root.step + 0.5), 0, root.tasks.length);
+
+    // (The others do something at once: resting on them must not.)
+    pure function opens(name: string) -> bool {
+        return name != "Launcher" && name != "Workspaces" && name != "Apps" && name != "Numbers" && name != "Input" && name != "Tray";
+    }
 
     pure function along(i: int, gap: length) -> length {
         return root.start + i * root.step + gap;
@@ -888,28 +939,57 @@ export component CosmicDock inherits Window {
             }
         }
     }
-    for b[i] in [
-        { icon: @image-url("launcher.png"), text: root.launcher-text },
-        { icon: @image-url("workspaces.png"), text: root.workspaces-text },
-        { icon: @image-url("app.png"), text: root.apps-text },
-    ]: DockIcon {
+    for c[i] in root.head: DockApplet {
         property <length> at: root.along(i, 0px);
         x: root.upright ? root.cross : self.at;
         y: root.upright ? self.at : root.cross;
         width: root.upright ? root.across : root.step;
         height: root.upright ? root.step : root.across;
+        opacity: root.lifted == c.name ? 0.4 : 1;
         size: root.shown;
-        side: root.side;
-        icon: b.icon;
-        label: b.text;
-        left => {
-            if i == 0 { root.launcher(); } else if i == 1 { root.workspaces(); } else { root.apps(); }
+        c: c;
+        upright: root.upright;
+        watch: root.popup-open && root.opened != c.name && root.opens(c.name);
+        rested => { root.opened = c.name; root.applet(c.name, c.id, 0); }
+        left => { root.opened = c.name; root.applet(c.name, c.id, 0); }
+        right => { root.applet(c.name, c.id, 1); }
+        double => { root.applet(c.name, c.id, 2); }
+        middle => { root.applet(c.name, c.id, 3); }
+        wheel(d) => { root.applet(c.name, c.id, d > 0 ? 4 : 5); }
+        hover(on) => {
+            root.applet-over(c.name, c.id, self.at, on);
+            root.hover(0, c.tip, self.at + root.step / 2, on);
         }
-        hover(on) => { root.hover(0, b.text, self.at + root.step / 2, on); }
+        dragged(v) => { root.lifted = c.name; root.mark = root.applet-dragged(c.name, v); }
+        dropped(v) => { root.lifted = ""; root.applet-dropped(c.name, v); }
+    }
+    for c[i] in root.tail: DockApplet {
+        property <length> at: root.along(root.head.length + root.tasks.length + root.minis.length + i, root.line);
+        x: root.upright ? root.cross : self.at;
+        y: root.upright ? self.at : root.cross;
+        width: root.upright ? root.across : root.step;
+        height: root.upright ? root.step : root.across;
+        opacity: root.lifted == c.name ? 0.4 : 1;
+        size: root.shown;
+        c: c;
+        upright: root.upright;
+        watch: root.popup-open && root.opened != c.name && root.opens(c.name);
+        rested => { root.opened = c.name; root.applet(c.name, c.id, 0); }
+        left => { root.opened = c.name; root.applet(c.name, c.id, 0); }
+        right => { root.applet(c.name, c.id, 1); }
+        double => { root.applet(c.name, c.id, 2); }
+        middle => { root.applet(c.name, c.id, 3); }
+        wheel(d) => { root.applet(c.name, c.id, d > 0 ? 4 : 5); }
+        hover(on) => {
+            root.applet-over(c.name, c.id, self.at, on);
+            root.hover(0, c.tip, self.at + root.step / 2, on);
+        }
+        dragged(v) => { root.lifted = c.name; root.mark = root.applet-dragged(c.name, v); }
+        dropped(v) => { root.lifted = ""; root.applet-dropped(c.name, v); }
     }
     // Between the pinned apps and the others.
     if root.parted: Rectangle {
-        property <length> at: root.along(3 + root.pins, 4px);
+        property <length> at: root.along(root.head.length + root.pins, 4px);
         x: root.upright ? root.cross + 8px : self.at;
         y: root.upright ? self.at : root.cross + 8px;
         width: root.upright ? root.across - 16px : 1px;
@@ -917,7 +997,7 @@ export component CosmicDock inherits Window {
         background: Theme.line;
     }
     for t[i] in root.tasks: one := DockIcon {
-        property <length> at: root.along(3 + i, i >= root.pins ? root.line : 0px);
+        property <length> at: root.along(root.head.length + i, i >= root.pins ? root.line : 0px);
         property <length> off: root.dragged == i ? root.pulled : 0px;
         property <length> from;
         x: root.upright ? root.cross : self.at + self.off;
@@ -984,8 +1064,15 @@ export component CosmicDock inherits Window {
             background: grab.pressed ? Theme.pressed : grab.has-hover && !t.active ? Theme.hover : transparent;
         }
     }
+    if root.lifted != "": Rectangle {
+        x: root.upright ? root.cross + 6px : root.mark - 1px;
+        y: root.upright ? root.mark - 1px : root.cross + 6px;
+        width: root.upright ? root.across - 12px : 2px;
+        height: root.upright ? 2px : root.across - 12px;
+        background: Theme.accent;
+    }
     if root.dragged >= 0: Rectangle {
-        property <length> at: root.along(3 + root.drop-at, root.drop-at > root.pins ? root.line : 0px) - 1px;
+        property <length> at: root.along(root.head.length + root.drop-at, root.drop-at > root.pins ? root.line : 0px) - 1px;
         x: root.upright ? root.cross + 6px : self.at;
         y: root.upright ? self.at : root.cross + 6px;
         width: root.upright ? root.across - 12px : 2px;
@@ -993,7 +1080,7 @@ export component CosmicDock inherits Window {
         background: Theme.accent;
     }
     for m[i] in root.minis: DockIcon {
-        property <length> at: root.along(3 + root.tasks.length + i, root.line);
+        property <length> at: root.along(root.head.length + root.tasks.length + i, root.line);
         x: root.upright ? root.cross : self.at;
         y: root.upright ? self.at : root.cross;
         width: root.upright ? root.across : root.step;

@@ -123,6 +123,9 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
 - a **panel along the top** (workspaces, applications, clock, notification area, accessibility, tiling, sound, network,
   notifications, power; right-click it to choose what is on it, and drag things where you want them: numbered workspaces and a
   launcher button can be added) and a **dock** with a dot under running programs
+- **applets on the dock** too, before the programs or after them: clock, sound, network, workspaces, notification area and all the
+  others; drag them to change their order, right-click to add or remove them (also Settings › Personalization › *Applets*).
+  The dock's own three buttons are applets like the rest: they can move or go
 - one icon a program: a click shows the list when it has several windows, a middle click starts another one,
   minimised windows wait at the end of the dock with a picture of them, and icons are dragged to pin and sort them
 - with a maximised window the dock becomes a bar over the whole width; both can sit on other edges, in five

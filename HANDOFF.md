@@ -133,6 +133,12 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
   w X11 bywa wtedy inna niż w Windows. Kompilacja testowa wywraca wineserver przy skrótach z klawiszem Windows; wydanie nie.
 - Nie na Windows: wygląd narożników na cieniu DWM, akryl pod oknem, PrintWindow programów z GPU.
 
+## Aplety na doku (runda 13)
+
+- `slint_shell/dockwings.rs`: komórki (`DockCell`) powstają cztery razy na sekundę z tego, co wie pasek tego monitora; kliknięcia idą do
+  wywołań paska, a `asks()` mówi okienkom, że mają się otworzyć przy doku. Nowy aplet: także w `cells` i `acted`.
+- `dock_wings=` w `panel.ini` (przed programami; za programami). Ten sam aplet może być na pasku i na doku.
+
 ## Motywy, tapety, głośność programów (runda 12)
 
 - Kolory: tylko `palette.rs` (`Config::palette`), stamtąd do `Theme` (`glass.rs`), pasków tytułowych (`deco.rs`) i DWM (`frames.rs`).

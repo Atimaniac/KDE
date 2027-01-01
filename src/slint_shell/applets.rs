@@ -347,7 +347,7 @@ fn line() -> AppletRow {
     row(LINE, 0, "")
 }
 
-fn wifi_sign(signal: u32) -> &'static str {
+pub fn wifi_sign(signal: u32) -> &'static str {
     match signal {
         75.. => "WifiFull",
         50.. => "WifiGood",

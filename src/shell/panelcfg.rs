@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+#[derive(Clone)]
 pub struct PanelCfg {
     /// File names (lower case) of programs whose tray icons are always shown.
     pub tray_shown: BTreeSet<String>,
@@ -31,6 +32,8 @@ pub struct PanelCfg {
     pub pinned: u8,
     /// COSMIC: what is on the panel: on the left, in the middle, on the right.
     pub wings: [Vec<String>; 3],
+    /// What is on the dock, before the programs and after them. (The same can be on the panel too.)
+    pub dock_wings: [Vec<String>; 2],
     /// Screenshots: a part, a window or a screen (0..2); to the clipboard, Pictures or Documents (0..2).
     pub shot_mode: u8,
     pub shot_place: u8,
@@ -85,8 +88,38 @@ pub fn usual_wings() -> [Vec<String>; 3] {
     [&["Workspaces", "Apps"][..], &["Time"], &["Input", "Access", "Tray", "Downloads", "Devices", "Tiling", "Sound", "Bluetooth", "Network", "Battery", "Bell", "Power"]].map(|w| w.iter().map(|s| s.to_string()).collect())
 }
 
+/// The three buttons of COSMIC's dock.
+pub fn usual_dock() -> [Vec<String>; 2] {
+    [["Launcher", "Workspaces", "Apps"].map(String::from).to_vec(), Vec::new()]
+}
+
+fn find_in(wings: &[Vec<String>], name: &str) -> Option<(usize, usize)> {
+    wings.iter().enumerate().find_map(|(w, l)| l.iter().position(|n| n == name).map(|i| (w, i)))
+}
+
+fn put_in(wings: &mut [Vec<String>], name: &str, wing: Option<usize>) {
+    wings.iter_mut().for_each(|l| l.retain(|n| n != name));
+    if let Some(l) = wing.and_then(|w| wings.get_mut(w)) {
+        l.push(name.to_string());
+    }
+}
+
+fn shift_in(wings: &mut [Vec<String>], name: &str, right: bool) {
+    let Some((w, i)) = find_in(wings, name) else { return };
+    let last = wings[w].len() - 1;
+    if right && i < last {
+        wings[w].swap(i, i + 1);
+    } else if !right && i > 0 {
+        wings[w].swap(i, i - 1);
+    } else if let Some(to) = if right { Some(w + 1).filter(|t| *t < wings.len()) } else { w.checked_sub(1) } {
+        let n = wings[w].remove(i);
+        let at = if right { 0 } else { wings[to].len() };
+        wings[to].insert(at, n);
+    }
+}
+
 /// What is known, each once.
-fn read_wings(v: &str) -> [Vec<String>; 3] {
+fn read_wings<const N: usize>(v: &str) -> [Vec<String>; N] {
     let mut seen = BTreeSet::new();
     let mut parts = v.trim().split(';');
     std::array::from_fn(|_| {
@@ -98,15 +131,36 @@ fn read_wings(v: &str) -> [Vec<String>; 3] {
 impl PanelCfg {
     /// Which wing something is on, and where in it.
     pub fn find(&self, name: &str) -> Option<(usize, usize)> {
-        self.wings.iter().enumerate().find_map(|(w, l)| l.iter().position(|n| n == name).map(|i| (w, i)))
+        find_in(&self.wings, name)
     }
 
     /// Put it at the end of a wing (None: off the panel).
     pub fn put(&mut self, name: &str, wing: Option<usize>) {
-        self.wings.iter_mut().for_each(|l| l.retain(|n| n != name));
-        if let Some(l) = wing.and_then(|w| self.wings.get_mut(w)) {
-            l.push(name.to_string());
+        put_in(&mut self.wings, name, wing);
+    }
+
+    /// The same for the dock: 0 before the programs, 1 after them.
+    pub fn dock_find(&self, name: &str) -> Option<(usize, usize)> {
+        find_in(&self.dock_wings, name)
+    }
+
+    pub fn dock_put(&mut self, name: &str, wing: Option<usize>) {
+        put_in(&mut self.dock_wings, name, wing);
+    }
+
+    pub fn dock_shift(&mut self, name: &str, on: bool) {
+        shift_in(&mut self.dock_wings, name, on);
+    }
+
+    /// Put it before another one (None: at the end of that side).
+    pub fn dock_before(&mut self, name: &str, wing: usize, before: Option<&str>) {
+        if before == Some(name) {
+            return;
         }
+        self.dock_put(name, None);
+        let l = &mut self.dock_wings[wing.min(1)];
+        let at = before.and_then(|b| l.iter().position(|n| n == b)).unwrap_or(l.len());
+        l.insert(at, name.to_string());
     }
 
     /// Where something dropped at `x` goes, among what is on the panel (name,
@@ -142,17 +196,7 @@ impl PanelCfg {
 
     /// One place to the left or right; beyond the end of its wing into the next.
     pub fn shift(&mut self, name: &str, right: bool) {
-        let Some((w, i)) = self.find(name) else { return };
-        let last = self.wings[w].len() - 1;
-        if right && i < last {
-            self.wings[w].swap(i, i + 1);
-        } else if !right && i > 0 {
-            self.wings[w].swap(i, i - 1);
-        } else if let Some(to) = if right { Some(w + 1).filter(|t| *t < 3) } else { w.checked_sub(1) } {
-            let n = self.wings[w].remove(i);
-            let at = if right { 0 } else { self.wings[to].len() };
-            self.wings[to].insert(at, n);
-        }
+        shift_in(&mut self.wings, name, right);
     }
 }
 
@@ -201,6 +245,7 @@ impl Default for PanelCfg {
             wrap: false,
             pinned: 0,
             wings: usual_wings(),
+            dock_wings: usual_dock(),
             shot_mode: 0,
             shot_place: 1,
             shot_part: [0; 4],
@@ -254,6 +299,7 @@ impl PanelCfg {
                 Some(("wrap", v)) => c.wrap = v.trim() == "1",
                 Some(("pinned", v)) => c.pinned = v.trim().parse().unwrap_or(0).min(19),
                 Some(("wings", v)) => c.wings = read_wings(v),
+                Some(("dock_wings", v)) => c.dock_wings = read_wings(v),
                 Some(("wings_know", v)) => knows = v.split(',').map(|n| n.trim().to_string()).collect(),
                 Some(("active_hint", v)) => c.active_hint = v.trim() != "0",
                 Some(("tiling", v)) => c.tiling = v.trim() == "1",
@@ -294,6 +340,9 @@ impl PanelCfg {
             s += &format!("wings_know={}\n", APPLETS.map(|a| a.0).join(","));
             s += &format!("wings={}\n", self.wings.iter().map(|w| w.join(",")).collect::<Vec<_>>().join(";"));
         }
+        if self.dock_wings != usual_dock() {
+            s += &format!("dock_wings={}\n", self.dock_wings.iter().map(|w| w.join(",")).collect::<Vec<_>>().join(";"));
+        }
         for (name, b) in [("dock", self.dock), ("bar", self.bar)] {
             s += &format!("{name}={},{},{}\n", b.side, b.size, b.hide);
         }
@@ -317,6 +366,26 @@ impl PanelCfg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_the_dock() {
+        let mut c = PanelCfg::default();
+        assert_eq!(c.dock_find("Apps"), Some((0, 2)));
+        c.dock_put("Sound", Some(1));
+        c.dock_put("Time", Some(1));
+        assert!(c.find("Sound").is_some(), "on the panel as before");
+        c.dock_before("Time", 1, Some("Sound"));
+        assert_eq!(c.dock_wings[1], ["Time", "Sound"]);
+        c.dock_before("Time", 0, Some("Workspaces"));
+        assert_eq!(c.dock_wings, [vec!["Launcher", "Time", "Workspaces", "Apps"], vec!["Sound"]].map(|l| l.into_iter().map(String::from).collect::<Vec<_>>()));
+        c.dock_before("Time", 0, Some("Time"));
+        c.dock_before("Time", 0, None);
+        assert_eq!(c.dock_find("Time"), Some((0, 3)));
+        c.dock_shift("Time", true);
+        c.dock_shift("Sound", true);
+        assert_eq!(c.dock_wings[1], ["Time", "Sound"], "over to the other side; nowhere to go at the end");
+        assert_eq!(read_wings::<2>(";Sound,Sound,Nonsense"), [vec![], vec!["Sound".to_string()]], "the three buttons can be taken away");
+    }
 
     #[test]
     fn wings_read_and_moved() {

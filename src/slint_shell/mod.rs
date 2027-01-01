@@ -11,6 +11,7 @@
 
 mod applets;
 mod cosmic;
+mod dockwings;
 pub(crate) use cosmic::bare;
 mod extras;
 mod flyouts;
@@ -697,6 +698,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             s.popup_open = workspaces::is_open() || applets::is_open() || menus.cosmic.borrow().is_open() || fly.borrow().any_open() || extra.borrow().any_open();
             for p in &s.panels {
                 p.ui.set_popup_open(s.popup_open);
+                if let Some(d) = &p.dock {
+                    d.ui.set_popup_open(s.popup_open);
+                }
             }
             cosmic::step(&mut s);
             take_shots(&mut s);
@@ -727,6 +731,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             x.tick(&s);
             applets::tick(&s, &mut x);
             show_loading(&s, &mut x);
+            dockwings::show(&s);
         });
     }
 
@@ -908,6 +913,7 @@ fn build_panels(
                     x.hover(&s, i, on.then_some((id, text.as_str())), at, true);
                 }
             });
+            dockwings::wire(&d.ui, &ui, i, state);
             let (st, menu) = (state.clone(), menus.menu.clone());
             d.ui.on_task_dropped(move |id, to| {
                 if let (Ok(mut s), Ok(menu)) = (st.try_borrow_mut(), menu.try_borrow()) {
@@ -1002,7 +1008,7 @@ fn wire_panel(
         ui.on_configure(move |name| {
             let st = st.clone();
             applets::close();
-            Timer::single_shot(Duration::from_millis(10), move || cosmic::configure(&st, &name));
+            Timer::single_shot(Duration::from_millis(10), move || cosmic::configure(&st, &name, false));
         });
         // (Where everything is, for dragging: the panel says so itself.)
         let shown: Rc<RefCell<Vec<(String, f32, f32)>>> = Rc::default();
@@ -1182,7 +1188,7 @@ fn wire_panel(
         ui.on_panel_right(move || {
             let st = st.clone();
             applets::close();
-            Timer::single_shot(Duration::from_millis(10), move || cosmic::configure(&st, ""));
+            Timer::single_shot(Duration::from_millis(10), move || cosmic::configure(&st, "", false));
         });
     }
     {
