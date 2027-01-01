@@ -4,8 +4,7 @@
 //! `shell::win` registers them and runs the keyboard hook. Its thread hands
 //! each key to the UI thread, which acts on it here.
 
-use super::{extras, flyouts, pickers, switcher, Menus, Slot, State};
-use crate::i18n::tr;
+use super::{extras, flyouts, pickers, switcher, Menus, State};
 use crate::shell::startmenu::Launch;
 use crate::shell::win::{self, Hotkey, MediaKey};
 use crate::shell::{kbd, media, quick, snap};
@@ -97,7 +96,7 @@ pub fn overview() {
     handle(Hotkey::Overview);
 }
 
-/// With the COSMIC look some of Windows' keys do what they do there.
+/// Some of Windows' keys do what they do in COSMIC.
 fn as_cosmic(key: Hotkey) -> Hotkey {
     use super::cosmic::Key;
     use crate::shell::tiling::Dir;
@@ -124,7 +123,7 @@ fn as_cosmic(key: Hotkey) -> Hotkey {
 }
 
 fn handle(key: Hotkey) {
-    let key = if super::cosmic::on() { as_cosmic(key) } else { key };
+    let key = as_cosmic(key);
     CTX.with(|c| {
         let Ok(mut c) = c.try_borrow_mut() else { return };
         let Some(c) = c.as_mut() else { return };
@@ -157,7 +156,7 @@ fn handle(key: Hotkey) {
                 super::cosmic::key(&mut c.state.borrow_mut(), k);
                 c.extra.borrow_mut().show_mode(&c.state.borrow());
             }
-            Hotkey::Launcher | Hotkey::LauncherOrClose | Hotkey::LauncherOrStack | Hotkey::LauncherOrResize => {
+            Hotkey::Launcher => {
                 super::workspaces::close();
                 c.extra.borrow_mut().close_all();
                 super::toggle_launcher(&c.state, &c.menus, &c.fly, 0);
@@ -169,7 +168,6 @@ fn handle(key: Hotkey) {
                     c.restore();
                 }
             }
-            Hotkey::MinimizeAll => c.minimize(0),
             Hotkey::RestoreAll => c.restore(),
             Hotkey::MinimizeOthers => {
                 if c.shown_desktop.is_empty() {
@@ -178,28 +176,24 @@ fn handle(key: Hotkey) {
                     c.restore();
                 }
             }
-            Hotkey::Clipboard | Hotkey::Emoji | Hotkey::EmojiOrZoom | Hotkey::Screens => {
+            Hotkey::Clipboard | Hotkey::Emoji | Hotkey::Screens => {
                 c.close_all();
                 let (s, mut p) = (c.state.borrow(), c.pick.borrow_mut());
                 match key {
                     Hotkey::Clipboard => p.clipboard(&s),
-                    Hotkey::Emoji | Hotkey::EmojiOrZoom => p.open_emoji(&s),
+                    Hotkey::Emoji => p.open_emoji(&s),
                     _ => p.screens(&s),
                 }
             }
-            Hotkey::Overview if super::cosmic::on() => {
+            Hotkey::Overview => {
                 c.close_all();
                 super::workspaces::toggle(&c.state);
-            }
-            Hotkey::Overview | Hotkey::OverviewOrSwitch => {
-                c.close_all();
-                c.switch.borrow_mut().overview(&c.state.borrow());
             }
             Hotkey::Screenshot(full) => {
                 if let Ok(exe) = std::env::current_exe() {
                     let mut cmd = std::process::Command::new(exe);
                     cmd.arg("--screenshot");
-                    if !full && super::cosmic::on() {
+                    if !full {
                         cmd.arg("--pick");
                     }
                     if full {
@@ -214,7 +208,6 @@ fn handle(key: Hotkey) {
                 (false, true) => super::vdesk::Cmd::TakePrev,
                 (true, true) => super::vdesk::Cmd::TakeNext,
             }),
-            Hotkey::ToMonitor(d) => snap::to_monitor(d),
             Hotkey::NextLayout => kbd::next(),
             Hotkey::Run(what) => {
                 super::workspaces::close();
@@ -249,56 +242,27 @@ fn handle(key: Hotkey) {
                     }
                 }
                 super::show_status(&s);
-                c.fly.borrow_mut().refresh_mixer(&s);
                 c.extra.borrow_mut().show_volume(&s);
             }
             Hotkey::TaskManager => self_with("--taskmgr"),
             Hotkey::SystemInfo => super::launch(&Launch::Cmd("ms-settings:about".into())),
-            Hotkey::Snap(d) => snap::key(d),
             Hotkey::Settings => super::launch(&Launch::Cmd("ms-settings:".into())),
-            Hotkey::QuickSettings => {
-                c.fly.borrow_mut().close_all();
-                c.extra.borrow_mut().toggle_quick(&c.state.borrow());
-            }
             Hotkey::Notifications => {
-                c.fly.borrow_mut().close_all();
-                c.extra.borrow_mut().toggle_centre(&c.state.borrow());
+                c.close_all();
+                super::applets::toggle(super::applets::Kind::Notifications, 0, &c.state, &c.extra);
             }
-            Hotkey::PowerMenu => {
-                let at = flyouts::Anchor::of(&c.state.borrow(), 0);
-                if let Some(mut at) = at {
-                    at.x = at.monitor[0]; // above the launcher button
-                    let cmd = |c: &str| flyouts::Cmd::Launch(Launch::Cmd(c.to_string()));
-                    let hidden = |c: &str| flyouts::Cmd::Hidden(c.to_string());
-                    let items = vec![
-                        (tr("Installed apps").to_string(), cmd("ms-settings:appsfeatures")),
-                        (tr("System").to_string(), cmd("ms-settings:about")),
-                        (tr("Device Manager").to_string(), cmd("devmgmt.msc")),
-                        (tr("Terminal").to_string(), cmd("wt.exe")),
-                        (tr("Task Manager").to_string(), flyouts::Cmd::SelfArg("--taskmgr")),
-                        (tr("Settings").to_string(), cmd("ms-settings:")),
-                        ("Delfin".to_string(), cmd("delfin")),
-                        // Signing out and shutting down are in the launcher, where they take two clicks.
-                        (tr("Lock").to_string(), hidden("rundll32.exe user32.dll,LockWorkStation")),
-                    ];
-                    c.fly.borrow_mut().open_menu(at, "Delfin", items);
-                }
-            }
-            Hotkey::Pin(i) => {
-                // Like a click on the pin: switch to its window, or start it.
-                let s = c.state.borrow();
-                let Some(pin) = s.pins.get(i) else { return };
-                let window = s.panels.first().and_then(|p| {
-                    p.slots.iter().find_map(|slot| match slot {
-                        Slot::Pin { index, windows } if *index == i => windows.first().copied(),
-                        _ => None,
-                    })
-                });
-                match window {
-                    Some(h) => win::switch_to(h),
-                    None => super::launch(&pin.target),
-                }
-            }
+            // (`as_cosmic` made something else of these.)
+            Hotkey::Snap(_)
+            | Hotkey::ToMonitor(_)
+            | Hotkey::Pin(_)
+            | Hotkey::QuickSettings
+            | Hotkey::MinimizeAll
+            | Hotkey::LauncherOrClose
+            | Hotkey::LauncherOrStack
+            | Hotkey::LauncherOrResize
+            | Hotkey::OverviewOrSwitch
+            | Hotkey::PowerMenu
+            | Hotkey::EmojiOrZoom => {}
         }
     });
 }

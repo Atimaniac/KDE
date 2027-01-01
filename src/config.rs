@@ -31,9 +31,6 @@ pub struct Config {
     /// Glass colour (RGB) and how strong it is (0–100).
     pub aero_color: [u8; 3],
     pub aero_strength: u8,
-    /// Opening and closing effect of the shell's pop-ups (see shell::anim) and its speed (0 fast, 1 normal, 2 slow).
-    pub win_fx: u8,
-    pub win_fx_speed: u8,
     /// Task Manager's update speed in ms (0 = paused).
     pub tm_update_ms: u64,
     /// Frosted glass in every Delfin window, and how much colour covers it (0–100).
@@ -51,9 +48,6 @@ pub struct Config {
     /// The text editor: wrap long lines, and the size of its letters.
     pub edit_wrap: bool,
     pub edit_size: f32,
-    /// The look of the COSMIC desktop: its colours everywhere, and in the shell its
-    /// panel, dock, launcher and shortcuts.
-    pub cosmic: bool,
     /// COSMIC's accent colour (see `ACCENTS`) and corners: 0 round, 1 slightly, 2 square.
     pub accent: u8,
     pub corners: u8,
@@ -76,8 +70,6 @@ impl Default for Config {
             aero: false,
             aero_color: [0x74, 0xb8, 0xfc],
             aero_strength: 45,
-            win_fx: 3,
-            win_fx_speed: 1,
             tm_update_ms: 1000,
             frost: false,
             frost_strength: 45,
@@ -87,7 +79,6 @@ impl Default for Config {
             eco_games: true,
             edit_wrap: true,
             edit_size: 14.0,
-            cosmic: false,
             accent: 0,
             corners: 0,
         }
@@ -145,11 +136,8 @@ impl Config {
                         c.aero_color = [(x >> 16) as u8, (x >> 8) as u8, x as u8];
                     }
                 }
-                "win_fx" => c.win_fx = v.parse().unwrap_or(3),
-                "win_fx_speed" => c.win_fx_speed = v.parse().unwrap_or(1),
                 "frost" => c.frost = v == "1",
                 "chrome" => c.chrome = v == "1",
-                "cosmic" => c.cosmic = v == "1",
                 "accent" => c.accent = v.parse().ok().filter(|a| (*a as usize) < ACCENTS.len()).unwrap_or(0),
                 "corners" => c.corners = v.parse().ok().filter(|a| *a < 3).unwrap_or(0),
                 "soft_icons" => c.soft_icons = v == "1",
@@ -219,11 +207,10 @@ impl Config {
         s += &format!("aero={}\n", b(self.aero));
         s += &format!("aero_color={:02x}{:02x}{:02x}\n", self.aero_color[0], self.aero_color[1], self.aero_color[2]);
         s += &format!("aero_strength={}\n", self.aero_strength);
-        s += &format!("win_fx={}\nwin_fx_speed={}\n", self.win_fx, self.win_fx_speed);
         s += &format!("tm_update_ms={}\n", self.tm_update_ms);
         s += &format!("frost={}\nfrost_strength={}\n", b(self.frost), self.frost_strength);
         s += &format!("chrome={}\nsoft_icons={}\n", b(self.chrome), b(self.soft_icons));
-        s += &format!("cosmic={}\naccent={}\ncorners={}\n", b(self.cosmic), self.accent, self.corners);
+        s += &format!("accent={}\ncorners={}\n", self.accent, self.corners);
         s += &format!("eco_games={}\n", b(self.eco_games));
         s += &format!("own_viewers={}\nedit_wrap={}\nedit_size={}\n", b(self.own_viewers), b(self.edit_wrap), self.edit_size);
         for p in &self.places {

@@ -828,7 +828,7 @@ impl Files {
                 tr("Restore Explorer"),
                 tr("Cancel"),
             ),
-            Dialog::About => (tr("About Delfin"), format!("Delfin {}\n{}", crate::update::CURRENT, tr("A KDE Dolphin-style file manager and desktop for Windows.")), tr("Close"), ""),
+            Dialog::About => (tr("About Delfin"), format!("Delfin {}\n{}", crate::update::CURRENT, tr("The COSMIC desktop and a file manager for Windows.")), tr("Close"), ""),
         };
         ui.set_box_title(title.into());
         ui.set_box_text(text.into());

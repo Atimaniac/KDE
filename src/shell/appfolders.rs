@@ -1,4 +1,4 @@
-//! The folders of the app library (COSMIC's look), as the user arranged them.
+//! The folders of the app library, as the user arranged them.
 //!
 //! A folder that comes with it is filled by kind of program; what was put in
 //! or taken out by hand is written down. One of the user's own has only what

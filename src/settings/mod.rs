@@ -1833,55 +1833,52 @@ impl Settings {
             s.change_look(|c| c.dark = dark);
             sys::set_windows_light(!dark);
         });
-        b.switch(ico::APPS, tr("COSMIC look"), tr("The colours of the COSMIC desktop, its panel along the top, dock, launcher, app library and shortcuts"), look.cosmic, |s, on| s.change_look(|c| c.cosmic = on));
-        if look.cosmic {
-            use crate::config::ACCENTS;
-            b.choice(ico::BRUSH, tr("Accent color"), tr("Of buttons, selected things and the line around the active window"), ACCENTS.iter().map(|a| tr(a.0).to_string()).collect(), look.accent as usize, true, |s, i| s.change_look(|c| c.accent = i as u8));
-            b.choice(ico::SLIDERS, tr("Style"), tr("How round the corners are"), vec![tr("Round").into(), tr("Slightly round").into(), tr("Square").into()], look.corners as usize, true, |s, i| s.change_look(|c| c.corners = i as u8));
-            b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
-            self.float_rows(b);
-            let panel = &self.cached.panel;
-            b.switch(ico::BRUSH, tr("Title bars in COSMIC's colours"), tr("Of every program whose title bar Windows draws (Windows 11)"), panel.frames, |s, on| s.change_panel(|p| p.frames = on));
-            b.switch(ico::BRUSH, tr("COSMIC's header bars"), tr("Title in the middle and COSMIC's buttons, over the title bars Windows draws"), panel.headers, |s, on| s.change_panel(|p| p.headers = on));
-            b.switch(ico::SLIDERS, tr("Window corners as on COSMIC"), tr("Rounder than Windows draws them, where the desktop is behind"), panel.round, |s, on| s.change_panel(|p| p.round = on));
-            b.switch(ico::MONITOR, tr("Windows fly into the dock"), tr("COSMIC's animation when a window is minimised or comes back"), panel.fly, |s, on| s.change_panel(|p| p.fly = on));
-            b.slider(ico::SLIDERS, tr("Frosted windows"), tr("Every program lets through what is behind it, blurred. Its text becomes paler too. 0: off"), panel.glass as i32, (0, 50), " %", |s, v, done| {
-                if done {
-                    s.change_panel(|p| p.glass = v as u8);
-                }
-            });
-            use crate::shell::panelcfg::Bar;
-            let texts = |v: &[&'static str]| -> Vec<String> { v.iter().map(|t| tr(t).to_string()).collect() };
-            let bar = |b: &mut Rows, heads: [(&'static str, &'static str); 3], sides: &'static [(&'static str, u8)], now: Bar, set: fn(&mut PanelCfg) -> &mut Bar| {
-                let names: Vec<String> = sides.iter().map(|x| tr(x.0).to_string()).collect();
-                let at = sides.iter().position(|x| x.1 == now.side).unwrap_or(0);
-                b.choice(ico::MONITOR, tr(heads[0].0), tr(heads[0].1), names, at, true, move |s, i| s.change_panel(|p| set(p).side = sides[i].1));
-                b.choice(ico::SLIDERS, tr(heads[1].0), tr(heads[1].1), texts(&["Extra small", "Small", "Medium", "Large", "Extra large"]), now.size as usize, true, move |s, i| s.change_panel(|p| set(p).size = i as u8));
-                b.choice(ico::CLOCK, tr(heads[2].0), tr(heads[2].1), texts(&["Never", "When a window is over it", "Always"]), now.hide as usize, true, move |s, i| s.change_panel(|p| set(p).hide = i as u8));
-            };
-            bar(b, [("Panel position", ""), ("Panel size", ""), ("Hide the panel", "")], &[("Top", 3), ("Bottom", 0)], panel.bar, |p| &mut p.bar);
-            bar(b, [("Dock position", ""), ("Dock size", ""), ("Hide the dock", "")], &[("Bottom", 0), ("Left", 1), ("Right", 2), ("Top", 3)], panel.dock, |p| &mut p.dock);
-            b.switch(ico::MONITOR, tr("Sliding workspaces"), tr("The windows slide away when you go to another workspace"), panel.desk_slide, |s, on| s.change_panel(|p| p.desk_slide = on));
-            b.slider(ico::SLIDERS, tr("Gaps around tiled windows"), "", panel.gap as i32, (0, 32), " px", |s, v, done| {
-                if done {
-                    s.change_panel(|p| p.gap = v as u8);
-                }
-            });
-            b.slider(ico::SLIDERS, tr("Active window hint size"), "", panel.hint as i32, (1, 12), " px", |s, v, done| {
-                if done {
-                    s.change_panel(|p| p.hint = v as u8);
-                }
-            });
-            b.switch(ico::MONITOR, tr("Workspaces go around"), tr("After the last one comes the first"), panel.wrap, |s, on| s.change_panel(|p| p.wrap = on));
-            b.switch(ico::MOUSE, tr("Focus follows cursor"), tr("The window under the pointer becomes the active one, without a click"), sys::focus_follows(), |_, on| sys::set_focus_follows(on));
-            b.switch(ico::MOUSE, tr("Cursor follows focus"), tr("Going to another window with the keyboard takes the pointer there"), panel.pointer_along, |s, on| s.change_panel(|p| p.pointer_along = on));
-            for (name, called) in crate::shell::panelcfg::APPLETS {
-                let places = texts(&["Not on the panel", "On the left", "In the middle", "On the right"]);
-                b.choice(ico::APPS, tr(called), tr("Applet on the panel"), places, panel.find(name).map_or(0, |f| f.0 + 1), true, move |s, i| s.change_panel(|p| p.put(name, i.checked_sub(1))));
+        use crate::config::ACCENTS;
+        b.choice(ico::BRUSH, tr("Accent color"), tr("Of buttons, selected things and the line around the active window"), ACCENTS.iter().map(|a| tr(a.0).to_string()).collect(), look.accent as usize, true, |s, i| s.change_look(|c| c.accent = i as u8));
+        b.choice(ico::SLIDERS, tr("Style"), tr("How round the corners are"), vec![tr("Round").into(), tr("Slightly round").into(), tr("Square").into()], look.corners as usize, true, |s, i| s.change_look(|c| c.corners = i as u8));
+        b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
+        self.float_rows(b);
+        let panel = &self.cached.panel;
+        b.switch(ico::BRUSH, tr("Title bars in COSMIC's colours"), tr("Of every program whose title bar Windows draws (Windows 11)"), panel.frames, |s, on| s.change_panel(|p| p.frames = on));
+        b.switch(ico::BRUSH, tr("COSMIC's header bars"), tr("Title in the middle and COSMIC's buttons, over the title bars Windows draws"), panel.headers, |s, on| s.change_panel(|p| p.headers = on));
+        b.switch(ico::SLIDERS, tr("Window corners as on COSMIC"), tr("Rounder than Windows draws them, where the desktop is behind"), panel.round, |s, on| s.change_panel(|p| p.round = on));
+        b.switch(ico::MONITOR, tr("Windows fly into the dock"), tr("COSMIC's animation when a window is minimised or comes back"), panel.fly, |s, on| s.change_panel(|p| p.fly = on));
+        b.slider(ico::SLIDERS, tr("Frosted windows"), tr("Every program lets through what is behind it, blurred. Its text becomes paler too. 0: off"), panel.glass as i32, (0, 50), " %", |s, v, done| {
+            if done {
+                s.change_panel(|p| p.glass = v as u8);
             }
-            b.switch(ico::IMAGE, tr("Window previews over the dock"), tr("Live pictures of the windows instead of the name only"), panel.dock_previews, |s, on| s.change_panel(|p| p.dock_previews = on));
-            self.search_row(b);
+        });
+        use crate::shell::panelcfg::Bar;
+        let texts = |v: &[&'static str]| -> Vec<String> { v.iter().map(|t| tr(t).to_string()).collect() };
+        let bar = |b: &mut Rows, heads: [(&'static str, &'static str); 3], sides: &'static [(&'static str, u8)], now: Bar, set: fn(&mut PanelCfg) -> &mut Bar| {
+            let names: Vec<String> = sides.iter().map(|x| tr(x.0).to_string()).collect();
+            let at = sides.iter().position(|x| x.1 == now.side).unwrap_or(0);
+            b.choice(ico::MONITOR, tr(heads[0].0), tr(heads[0].1), names, at, true, move |s, i| s.change_panel(|p| set(p).side = sides[i].1));
+            b.choice(ico::SLIDERS, tr(heads[1].0), tr(heads[1].1), texts(&["Extra small", "Small", "Medium", "Large", "Extra large"]), now.size as usize, true, move |s, i| s.change_panel(|p| set(p).size = i as u8));
+            b.choice(ico::CLOCK, tr(heads[2].0), tr(heads[2].1), texts(&["Never", "When a window is over it", "Always"]), now.hide as usize, true, move |s, i| s.change_panel(|p| set(p).hide = i as u8));
+        };
+        bar(b, [("Panel position", ""), ("Panel size", ""), ("Hide the panel", "")], &[("Top", 3), ("Bottom", 0)], panel.bar, |p| &mut p.bar);
+        bar(b, [("Dock position", ""), ("Dock size", ""), ("Hide the dock", "")], &[("Bottom", 0), ("Left", 1), ("Right", 2), ("Top", 3)], panel.dock, |p| &mut p.dock);
+        b.switch(ico::MONITOR, tr("Sliding workspaces"), tr("The windows slide away when you go to another workspace"), panel.desk_slide, |s, on| s.change_panel(|p| p.desk_slide = on));
+        b.slider(ico::SLIDERS, tr("Gaps around tiled windows"), "", panel.gap as i32, (0, 32), " px", |s, v, done| {
+            if done {
+                s.change_panel(|p| p.gap = v as u8);
+            }
+        });
+        b.slider(ico::SLIDERS, tr("Active window hint size"), "", panel.hint as i32, (1, 12), " px", |s, v, done| {
+            if done {
+                s.change_panel(|p| p.hint = v as u8);
+            }
+        });
+        b.switch(ico::MONITOR, tr("Workspaces go around"), tr("After the last one comes the first"), panel.wrap, |s, on| s.change_panel(|p| p.wrap = on));
+        b.switch(ico::MOUSE, tr("Focus follows cursor"), tr("The window under the pointer becomes the active one, without a click"), sys::focus_follows(), |_, on| sys::set_focus_follows(on));
+        b.switch(ico::MOUSE, tr("Cursor follows focus"), tr("Going to another window with the keyboard takes the pointer there"), panel.pointer_along, |s, on| s.change_panel(|p| p.pointer_along = on));
+        for (name, called) in crate::shell::panelcfg::APPLETS {
+            let places = texts(&["Not on the panel", "On the left", "In the middle", "On the right"]);
+            b.choice(ico::APPS, tr(called), tr("Applet on the panel"), places, panel.find(name).map_or(0, |f| f.0 + 1), true, move |s, i| s.change_panel(|p| p.put(name, i.checked_sub(1))));
         }
+        b.switch(ico::IMAGE, tr("Window previews over the dock"), tr("Live pictures of the windows instead of the name only"), panel.dock_previews, |s, on| s.change_panel(|p| p.dock_previews = on));
+        self.search_row(b);
         b.switch(ico::GLASS, tr("Frosted glass"), tr("The blurred wallpaper shows through every Delfin window, in light and dark mode"), look.frost, |s, on| s.change_look(|c| c.frost = on));
         if look.frost {
             b.slider(ico::SLIDERS, tr("Opacity"), tr("How much colour covers the glass"), look.frost_strength as i32, (0, 100), "%", |s, v, done| {
@@ -1897,21 +1894,7 @@ impl Settings {
         });
         b.switch(ico::FOLDER, tr("Soft folder icons"), tr("Softly coloured folders with a sign on Documents, Pictures and the like"), look.soft_icons, |s, on| s.change_look(|c| c.soft_icons = on));
 
-        b.section(tr("Taskbar and start menu"));
-        b.switch(ico::SLIDERS, tr("Taskbar icons in the middle"), tr("Pinned apps and open windows are centred on the panel"), panel.centre, |s, on| s.change_panel(|p| p.centre = on));
-        b.switch(ico::MONITOR, tr("Dock-like taskbar"), tr("Large icons that fill the panel, without window titles"), panel.slim, |s, on| s.change_panel(|p| p.slim = on));
-        b.switch(ico::APPS, tr("Full-screen start menu"), tr("Tiles and all apps on frosted glass instead of the menu window"), panel.full_menu, |s, on| s.change_panel(|p| p.full_menu = on));
-
-        // Opening and closing effects of Delfin's pop-ups, and Windows' own animations.
         b.section(tr("Effects"));
-        let effects = crate::shell::anim::EFFECTS;
-        let now = effects.iter().position(|e| e.index() == look.win_fx).unwrap_or(0);
-        let names = effects.iter().map(|e| tr(e.name()).to_string()).collect();
-        b.choice(ico::SLIDERS, tr("Window effects"), tr("How the start menu, quick settings and other Delfin pop-ups open and close"), names, now, true, move |s, i| {
-            s.change_look(|c| c.win_fx = effects[i].index());
-        });
-        let speeds = vec![tr("Fast").into(), tr("Normal speed").into(), tr("Slow").into()];
-        b.choice(ico::CLOCK, tr("Speed of the effects"), "", speeds, look.win_fx_speed.min(2) as usize, look.win_fx != 0, |s, i| s.change_look(|c| c.win_fx_speed = i as u8));
         b.switch(ico::MONITOR, tr("Windows animations"), tr("Windows minimizing and maximizing, controls inside windows"), self.cached.win_anim, |s, on| {
             sys::set_windows_animations(on);
             s.cached.win_anim = on;

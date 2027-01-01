@@ -299,10 +299,6 @@ impl Wifi {
         }
     }
 
-    pub fn scan(&self) {
-        let _ = self.tx.send(WifiCmd::Scan);
-    }
-
     pub fn connect(&self, net: Net, password: Option<String>) {
         let _ = self.tx.send(WifiCmd::Connect { net, password });
     }

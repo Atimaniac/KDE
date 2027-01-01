@@ -1501,7 +1501,7 @@ fn load_wallpaper(hwnd: HWND, w: i32, h: i32) {
                 }
             }
             None if path.is_empty() => {
-                // No wallpaper: a Breeze-like gradient.
+                // No wallpaper: a gradient.
                 for y in 0..h {
                     let t = y as f32 / h as f32;
                     let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;

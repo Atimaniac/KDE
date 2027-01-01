@@ -64,9 +64,6 @@ impl Settings {
 
     pub(super) fn shortcuts_page(&mut self, b: &mut Rows) {
         let s = self.keys.now.get_or_insert_with(Shortcuts::load).clone();
-        if !self.cached.look.cosmic {
-            b.text(tr("These shortcuts belong to the COSMIC look (Personalization)."), false);
-        }
         let names = |v: Vec<&'static str>| v.into_iter().map(|n| tr(n).to_string()).collect::<Vec<_>>();
         b.choice(ico::KEYBOARD, tr("Windows key"), tr("Pressed alone"), names(keymap::SUPER.iter().map(|x| x.1).collect()), s.alone, true, |s, i| s.change_keys(|k| k.alone = i));
         b.choice(ico::KEYBOARD, "Caps Lock", tr("What the key does"), names(keymap::CAPS.iter().map(|x| x.1).collect()), s.caps, true, |s, i| s.change_keys(|k| k.caps = i));

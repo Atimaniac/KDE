@@ -116,7 +116,7 @@ fn monitor_rect(m: isize) -> [i32; 4] {
 /// Cover the screens with pictures of the windows that leave. `down`: to a
 /// workspace further down.
 pub fn begin(leaving: &[isize], down: bool) -> Option<Slide> {
-    if !ON.load(Ordering::Relaxed) || !win::COSMIC.load(Ordering::Relaxed) {
+    if !ON.load(Ordering::Relaxed) {
         return None;
     }
     let screens: Vec<isize> = super::tiling::SCALES.lock().unwrap_or_else(|p| p.into_inner()).iter().map(|s| s.0).collect();

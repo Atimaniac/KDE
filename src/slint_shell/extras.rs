@@ -1,21 +1,16 @@
-//! The shell's small windows besides the launcher and the menus: quick
-//! settings, notifications (the centre and the pop-up of a new one), the
-//! volume display, tooltips and window previews.
+//! The shell's small windows besides the launcher and the menus: new
+//! notifications, the volume display, tooltips and window previews.
 //!
-//! Those that take the focus (quick settings, the centre) open and close like
-//! the other flyouts. The rest must never take it, least of all from a game:
+//! They must never take the focus, least of all from a game:
 //! Windows gives it to a window that is shown, so these are shown once, at the
 //! start, outside the screen, and only moved in and out of sight.
 
-use super::flyouts::{Anchor, Fly, Flyouts};
+use super::flyouts::Anchor;
 use super::{CosmicMode, CosmicOsd, CosmicToasts};
-use super::{image_from_rgba, launch, panel_h, NotifCard, NotificationCentre, Preview, PreviewTab, PreviewWindow, QuickSettings, QuickTile, Slot, State, ToastPopup, Tooltip, VolumeDisplay};
+use super::{image_from_rgba, NotifCard, Preview, PreviewTab, PreviewWindow, Slot, State, Tooltip};
 use crate::i18n::{tr, trf};
-use crate::settings::ico;
-use crate::shell::panelcfg::PanelCfg;
-use crate::shell::startmenu::Launch;
 use crate::shell::{media, notify, quick, source, tabs, toast_activate, tray, usb, win};
-use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Timer, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -23,13 +18,6 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-const QUICK_W: f32 = 400.0;
-const NOTIF_W: f32 = 400.0;
-const NOTIF_H: f32 = 620.0;
-const TOAST_W: f32 = 380.0;
-/// How long a new notification stays on screen.
-const TOAST_TIME: Duration = Duration::from_secs(6);
-const OSD_SIZE: (f32, f32) = (300.0, 56.0);
 const OSD_TIME: Duration = Duration::from_millis(1600);
 /// The previews, as `Preview` in `ui/quick.slint` lays them out (logical
 /// pixels): the edge, a window's column and the gap after it, the title, the
@@ -44,9 +32,6 @@ const PREVIEW_ROWS: usize = 12;
 /// The pointer rests this long on a preview before the desktop shows it.
 const PEEK_DELAY: Duration = Duration::from_millis(150);
 const HOVER_DELAY: Duration = Duration::from_millis(450);
-
-pub const POWER: [&str; 4] = ["Lock", "Log Out", "Restart", "Shut Down"];
-pub const POWER_GLYPHS: [&str; 4] = [ico::LOCK, "M14 4 H5 V20 H14 M10 12 H21 M17 8 L21 12 L17 16", ico::RESTART, ico::POWER];
 
 /// Lock, log out, restart, shut down.
 pub fn power(i: usize) {
@@ -143,11 +128,6 @@ fn stack_id(t: &notify::Toast) -> i32 {
     -((n >> 1) as i32) - 1
 }
 
-/// How much of a track was played, 0 to 1.
-fn played(t: &media::Track) -> f32 {
-    if t.duration > 0.0 { (t.position_now() / t.duration) as f32 } else { 0.0 }
-}
-
 /// The windows a program can be found by.
 fn candidates(s: &State) -> Vec<source::Candidate> {
     win::task_windows(s.own_pid)
@@ -157,35 +137,17 @@ fn candidates(s: &State) -> Vec<source::Candidate> {
 }
 
 pub struct Extras {
-    /// The cover shown on the panel.
-    panel_art: Option<u64>,
-    quick: QuickSettings,
-    quick_fly: Fly,
-    /// The height it was last given.
-    quick_h: std::cell::Cell<f32>,
     pub(super) bright: quick::Brightness,
-    editing: bool,
-    hidden_tiles: u16,
-    tiles: Rc<VecModel<QuickTile>>,
-    armed: Option<(usize, Instant)>,
     pub media: media::Media,
     art: Option<(u64, Image)>,
 
-    centre: NotificationCentre,
-    centre_fly: Fly,
-    cards: Rc<VecModel<NotifCard>>,
     pub(super) notifier: notify::Notifier,
     pub dnd: bool,
     logos: HashMap<String, Image>,
-    toast: ToastPopup,
-    toast_ghost: Ghost,
     queue: VecDeque<notify::Toast>,
-    toast_now: Option<(notify::Toast, Instant)>,
 
-    osd: VolumeDisplay,
-    osd_ghost: Ghost,
     osd_at: Option<Instant>,
-    /// The same with COSMIC's look.
+    /// The volume display.
     cosmic_osd: CosmicOsd,
     cosmic_osd_ghost: Ghost,
     stack: CosmicToasts,
@@ -226,36 +188,8 @@ pub struct Extras {
     eject: Option<Receiver<(String, Result<(), String>)>>,
 }
 
-// Bits of `PanelCfg::hidden_tiles`.
-const FILES: i32 = 0;
-const TERMINAL: i32 = 1;
-const TASKS: i32 = 2;
-const NET: i32 = 3;
-const DND: i32 = 4;
-const SHOT: i32 = 5;
-
-const BELL: &str = "M6 17 V11 A6 6 0 0 1 18 11 V17 L20 19 H4 Z M10 21.5 H14";
-const TERMINAL_GLYPH: &str = "M3 5 H21 V19 H3 Z M7 9 L10 12 L7 15 M12 15 H17";
-const SHOT_GLYPH: &str = "M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15 M9 12 H15 M12 9 V15";
-
-fn self_with(args: &[&str]) {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).args(args).spawn();
-    }
-}
-
-fn strings(v: &[&'static str]) -> ModelRc<SharedString> {
-    crate::ui::list(v.iter().map(|s| SharedString::from(tr(s))).collect())
-}
-
-pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<Rc<RefCell<Extras>>, slint::PlatformError> {
-    let quick_ui = QuickSettings::new()?;
-    let centre = NotificationCentre::new()?;
-    let (toast, osd, tip, preview) = (ToastPopup::new()?, VolumeDisplay::new()?, Tooltip::new()?, Preview::new()?);
-    crate::glass::dress(&quick_ui);
-    crate::glass::dress(&centre);
-    crate::glass::dress(&toast);
-    crate::glass::dress(&osd);
+pub fn setup(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<Extras>>, slint::PlatformError> {
+    let (tip, preview) = (Tooltip::new()?, Preview::new()?);
     let (cosmic_osd, stack, mode_ui) = (CosmicOsd::new()?, CosmicToasts::new()?, CosmicMode::new()?);
     crate::glass::dress(&cosmic_osd);
     crate::glass::dress(&stack);
@@ -264,42 +198,14 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
     stack.set_cards(ModelRc::from(stack_rows.clone()));
     crate::glass::dress(&tip);
     crate::glass::dress(&preview);
-    let tiles = Rc::new(VecModel::<QuickTile>::default());
-    let cards = Rc::new(VecModel::<NotifCard>::default());
-    quick_ui.set_tiles(ModelRc::from(tiles.clone()));
-    quick_ui.set_power(strings(&POWER));
-    quick_ui.set_power_glyphs(crate::ui::list(POWER_GLYPHS.iter().map(|g| SharedString::from(*g)).collect()));
-    quick_ui.set_edit_hint(tr("Click the tiles you want to see, then the pencil again.").into());
-    quick_ui.set_armed_text(tr("Click again to confirm").into());
-    centre.set_cards(ModelRc::from(cards.clone()));
-    centre.set_heading(tr("Notifications").into());
-    centre.set_dnd_text(tr("Do not disturb").into());
-    centre.set_clear_text(tr("Clear all").into());
-
     let x = Rc::new(RefCell::new(Extras {
-        quick: quick_ui,
-        quick_fly: Fly::new("Delfin Quick Settings (Slint)"),
-        quick_h: Default::default(),
-        panel_art: None,
         bright: quick::Brightness::start(),
-        editing: false,
-        hidden_tiles: PanelCfg::load().hidden_tiles,
-        tiles,
-        armed: None,
         media: media::Media::start(),
         art: None,
-        centre,
-        centre_fly: Fly::new("Delfin Notifications (Slint)"),
-        cards,
         notifier: notify::Notifier::start(),
         dnd: false,
         logos: HashMap::new(),
-        toast_ghost: Ghost::new("Delfin Toast (Slint)", toast.window(), || toast.show()),
-        toast,
         queue: VecDeque::new(),
-        toast_now: None,
-        osd_ghost: Ghost::new("Delfin Volume (Slint)", osd.window(), || osd.show()),
-        osd,
         osd_at: None,
         cosmic_osd_ghost: Ghost::new("Delfin COSMIC OSD (Slint)", cosmic_osd.window(), || cosmic_osd.show()),
         cosmic_osd,
@@ -337,11 +243,11 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
         e.me = Rc::downgrade(&x);
         e.preview.set_windows(ModelRc::from(e.preview_rows.clone()));
     }
-    wire(&x, state, fly);
+    wire(&x, state);
     Ok(x)
 }
 
-fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) {
+fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>) {
     let e = x.borrow();
     /// Connect a callback: `$x` is this, `$s` the panel's state.
     macro_rules! on {
@@ -356,100 +262,6 @@ fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Fl
             });
         }};
     }
-    on!(quick.on_tile, |x, s, id| x.tile(&s, id));
-    on!(quick.on_set_brightness, |x, s, v| {
-        x.bright.set(v as u32);
-        x.quick.set_brightness(v)
-    });
-    on!(quick.on_set_volume, |x, s, v| {
-        if let Some(vol) = &s.volume {
-            vol.set_level(v as f32 / 100.0);
-            if vol.muted() && v > 0 {
-                vol.set_muted(false);
-            }
-        }
-        super::show_status(&s);
-        x.refresh_quick(&s)
-    });
-    on!(quick.on_mute, |x, s| {
-        if let Some(vol) = &s.volume {
-            vol.set_muted(!vol.muted());
-        }
-        super::show_status(&s);
-        x.refresh_quick(&s)
-    });
-    on!(quick.on_media, |x, s, what| {
-        if what == 4 {
-            x.close_quick();
-        }
-        x.media_do(&s, what)
-    });
-    on!(quick.on_seek, |x, s, at| if let Some(t) = x.media.current() {
-        x.media.send(media::Cmd::Seek(t.duration * at as f64 / 1000.0));
-    });
-    on!(quick.on_edit, |x, s| {
-        x.editing = !x.editing;
-        x.refresh_quick(&s);
-        x.fit_quick(&s)
-    });
-    on!(quick.on_settings, |x, s| {
-        x.close_quick();
-        launch(&Launch::Cmd("ms-settings:".into()))
-    });
-    on!(quick.on_power_clicked, |x, s, i| {
-        let i = i.max(0) as usize;
-        // Locking does no harm; the others take two clicks.
-        if i == 0 || x.armed.is_some_and(|(j, t)| j == i && t.elapsed() < Duration::from_secs(3)) {
-            x.close_quick();
-            power(i);
-        } else {
-            x.armed = Some((i, Instant::now()));
-            x.quick.set_armed(i as i32);
-        }
-    });
-    on!(quick.on_close_requested, |x, s| x.close_quick());
-    {
-        // The mixer is another flyout: it opens where this one was.
-        let (weak, st, f) = (Rc::downgrade(x), state.clone(), fly.clone());
-        e.quick.on_mixer(move || {
-            let Some(x) = weak.upgrade() else { return };
-            x.borrow_mut().close_quick();
-            let s = st.borrow();
-            if let Some(mut at) = Anchor::of(&s, 0) {
-                at.x = at.monitor[2];
-                f.borrow_mut().toggle_mixer(at, &s);
-            }
-        });
-    }
-    on!(centre.on_set_dnd, |x, s, on| {
-        x.dnd = on;
-        x.centre.set_dnd(on);
-        x.show_bell(&s)
-    });
-    on!(centre.on_clear, |x, s| {
-        x.notifier.clear();
-        x.refresh_centre();
-        x.show_bell(&s)
-    });
-    on!(centre.on_opened, |x, s, id| {
-        let t = x.notifier.all().into_iter().find(|t| t.id == id as u32);
-        x.close_centre();
-        if let Some(t) = t {
-            x.open_notification(&s, &t, None);
-        }
-    });
-    on!(centre.on_dismissed, |x, s, id| {
-        x.notifier.remove(id as u32);
-        x.refresh_centre();
-        x.show_bell(&s)
-    });
-    on!(centre.on_action, |x, s, id, i| {
-        let t = x.notifier.all().into_iter().find(|t| t.id == id as u32);
-        x.close_centre();
-        if let Some(t) = t {
-            x.open_notification(&s, &t, Some(i.max(0) as usize));
-        }
-    });
     on!(stack.on_opened, |x, s, id| if let Some(t) = x.unstack(id) {
         x.open_notification(&s, &t, None);
     });
@@ -461,21 +273,6 @@ fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Fl
         x.show_bell(&s);
     });
     on!(stack.on_action, |x, s, id, i| if let Some(t) = x.unstack(id) {
-        x.open_notification(&s, &t, Some(i.max(0) as usize));
-    });
-    on!(centre.on_close_requested, |x, s| x.close_centre());
-    on!(toast.on_opened, |x, s| if let Some((t, _)) = x.toast_now.take() {
-        x.open_notification(&s, &t, None);
-    });
-    on!(toast.on_dismissed, |x, s| if let Some((t, _)) = x.toast_now.take() {
-        if let Some(b) = &t.balloon {
-            tray::balloon_done(b, false);
-        }
-        if t.id != 0 {
-            x.notifier.remove(t.id);
-        }
-    });
-    on!(toast.on_action, |x, s, i| if let Some((t, _)) = x.toast_now.take() {
         x.open_notification(&s, &t, Some(i.max(0) as usize));
     });
     on!(preview.on_picked, |x, s, i, tab| {
@@ -511,202 +308,25 @@ fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Fl
             }
         });
     });
-    // Closed by the system (Alt+F4): Slint hides the window, we note it.
-    let weak = Rc::downgrade(x);
-    e.quick.window().on_close_requested(move || {
-        if let Some(mut x) = weak.upgrade().as_ref().and_then(|x| x.try_borrow_mut().ok()) {
-            x.quick_fly.open = false;
-        }
-        slint::CloseRequestResponse::HideWindow
-    });
-    let weak = Rc::downgrade(x);
-    e.centre.window().on_close_requested(move || {
-        if let Some(mut x) = weak.upgrade().as_ref().and_then(|x| x.try_borrow_mut().ok()) {
-            x.centre_fly.open = false;
-        }
-        slint::CloseRequestResponse::HideWindow
-    });
-    for w in [e.toast.window(), e.osd.window(), e.tip.window(), e.preview.window()] {
+    for w in [e.tip.window(), e.preview.window()] {
         w.on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
     }
 }
 
 impl Extras {
     pub fn close_all(&mut self) {
-        self.close_quick();
-        self.close_centre();
         self.over = None;
         self.hide_preview();
         self.tip_ghost.away(self.tip.window());
     }
 
     pub fn any_open(&self) -> bool {
-        self.quick_fly.open || self.centre_fly.open || self.listed
-    }
-
-    /// The settings were changed.
-    pub fn reload(&mut self) {
-        self.hidden_tiles = PanelCfg::load().hidden_tiles;
+        self.listed
     }
 
     // ------------------------------------------------------------- quick settings
 
-    fn close_quick(&mut self) {
-        if self.quick_fly.open {
-            self.quick_fly.closing();
-            let _ = self.quick.hide();
-        }
-    }
-
-    pub fn toggle_quick(&mut self, s: &State) {
-        if self.quick_fly.open {
-            return self.close_quick();
-        }
-        self.close_all();
-        self.editing = false;
-        self.armed = None;
-        self.quick.set_armed(-1);
-        s.wifi.scan();
-        self.refresh_quick(s);
-        self.quick_fly.open = true;
-        self.fit_quick(s);
-        let _ = self.quick.show();
-        self.quick_fly.shown();
-        self.quick.invoke_focus_keys();
-    }
-
-    /// As high as its contents, in the corner above the panel.
-    fn fit_quick(&self, s: &State) {
-        let Some(at) = Anchor::of(s, 0).filter(|_| self.quick_fly.open) else { return };
-        let h = self.quick.get_wanted_height();
-        self.quick_h.set(h);
-        let w = self.quick.window();
-        w.set_size(slint::LogicalSize::new(QUICK_W, h));
-        w.set_position(at.place(QUICK_W, h, None));
-        crate::glass::window_moved();
-    }
-
-    fn tile(&mut self, s: &State, id: i32) {
-        if self.editing {
-            self.hidden_tiles ^= 1 << id;
-            let mut c = PanelCfg::load();
-            c.hidden_tiles = self.hidden_tiles;
-            c.save();
-            return self.refresh_quick(s);
-        }
-        match id {
-            DND => {
-                self.dnd = !self.dnd;
-                self.show_bell(s);
-                return self.refresh_quick(s);
-            }
-            NET => launch(&Launch::Cmd("ms-settings:network".into())),
-            FILES => win::spawn_self(None),
-            TERMINAL => launch(&Launch::Cmd("wt.exe".into())),
-            TASKS => self_with(&["--taskmgr"]),
-            _ => {
-                // After the flyout is gone from the screen.
-                slint::Timer::single_shot(Duration::from_millis(400), || self_with(&["--screenshot"]));
-            }
-        }
-        self.close_quick();
-    }
-
-    fn refresh_quick(&mut self, s: &State) {
-        let ui = &self.quick;
-        let wifi = {
-            let w = s.wifi.state.lock().unwrap_or_else(|p| p.into_inner());
-            w.networks.iter().find(|n| n.connected).map(|n| n.ssid.clone())
-        };
-        let (net, icon, on) = match (&s.wired, wifi) {
-            (Some(n), _) => (n.clone(), ico::ETHERNET, true),
-            (None, Some(n)) => (n, ico::WIFI, true),
-            (None, None) => (tr("Not connected").to_string(), ico::GLOBE, false),
-        };
-        let tile = |id: i32, title: &str, sub: &str, glyph: &str, on: bool| QuickTile {
-            id,
-            title: title.into(),
-            sub: sub.into(),
-            glyph: glyph.into(),
-            on,
-            off_list: self.hidden_tiles & (1 << id) != 0,
-        };
-        let all = vec![
-            tile(NET, tr("Network"), &net, icon, on),
-            tile(DND, tr("Do not disturb"), if self.dnd { tr("On") } else { tr("Off") }, BELL, self.dnd),
-            tile(FILES, tr("Files"), "", ico::FOLDER, false),
-            tile(TERMINAL, tr("Terminal"), "", TERMINAL_GLYPH, false),
-            tile(SHOT, tr("Screenshot"), "", SHOT_GLYPH, false),
-            tile(TASKS, tr("Task Manager"), "", ico::SLIDERS, false),
-        ];
-        let shown = all.into_iter().filter(|t| self.editing || !t.off_list).collect();
-        crate::ui::sync_rows(&self.tiles, shown);
-        ui.set_editing(self.editing);
-        let bright = *self.bright.value.lock().unwrap_or_else(|p| p.into_inner());
-        ui.set_has_brightness(bright.is_some());
-        ui.set_brightness(bright.unwrap_or(0) as i32);
-        let vol = s.volume.as_ref().map(|v| ((v.level() * 100.0).round() as i32, v.muted()));
-        ui.set_has_volume(vol.is_some());
-        let (level, muted) = vol.unwrap_or_default();
-        ui.set_volume(level);
-        ui.set_muted(muted);
-        let battery = quick::battery().map(|(p, charging)| format!("{p}%  {}", if charging { tr("Charging") } else { tr("On battery") })).unwrap_or_default();
-        ui.set_battery(battery.into());
-
-        let track = self.media.current().filter(|t| !t.title.is_empty());
-        ui.set_has_track(track.is_some());
-        if let Some(t) = track {
-            ui.set_track(t.title.as_str().into());
-            ui.set_artist(if t.artist.is_empty() { t.app.as_str() } else { t.artist.as_str() }.into());
-            ui.set_playing(t.playing);
-            ui.set_played(played(&t));
-            let known = t.duration > 0.0;
-            ui.set_time(if known { media::fmt_time(t.position_now()) } else { String::new() }.into());
-            ui.set_time_left(if known { format!("-{}", media::fmt_time(t.duration - t.position_now())) } else { String::new() }.into());
-            ui.set_can_seek(known && t.can_seek);
-            ui.set_can_shuffle(t.can_shuffle);
-            ui.set_shuffle(t.shuffle);
-            ui.set_can_repeat(t.can_repeat);
-            ui.set_repeat(match t.repeat {
-                media::Repeat::Off => 0,
-                media::Repeat::List => 1,
-                media::Repeat::Track => 2,
-            });
-            if self.art.as_ref().is_none_or(|a| a.0 != t.art_gen) {
-                self.art = t.art.as_ref().and_then(|a| image_from_rgba(a.0, a.1, &a.2)).map(|i| (t.art_gen, i));
-                ui.set_art(self.art.as_ref().map(|a| a.1.clone()).unwrap_or_default());
-            }
-            ui.set_has_art(self.art.is_some());
-        }
-    }
-
     // ------------------------------------------------------------- what is playing
-
-    /// The player on the panel.
-    fn show_media(&mut self, s: &State) {
-        let Some(ui) = s.panels.first().map(|p| &p.ui) else { return };
-        let Some(t) = self.media.current().filter(|t| !t.title.is_empty()) else {
-            if ui.get_media() {
-                ui.set_media(false);
-            }
-            return;
-        };
-        ui.set_media_title(t.title.as_str().into());
-        ui.set_media_artist(if t.artist.is_empty() { t.app.as_str() } else { t.artist.as_str() }.into());
-        ui.set_media_playing(t.playing);
-        // In steps of half a percent: each change draws.
-        let part = (played(&t) * 200.0).round() / 200.0;
-        ui.set_media_played(part);
-        ui.set_media_time(if t.duration > 0.0 { format!("-{}", media::fmt_time(t.duration - t.position_now())) } else { String::new() }.into());
-        ui.set_media_tip(trf("Go to {}\nRight-click: player controls", &[&if t.app.is_empty() { tr("the player") } else { t.app.as_str() }]).into());
-        if self.panel_art != Some(t.art_gen) {
-            self.panel_art = Some(t.art_gen);
-            let art = t.art.as_ref().and_then(|a| image_from_rgba(a.0, a.1, &a.2));
-            ui.set_media_has_art(art.is_some());
-            ui.set_media_art(art.unwrap_or_default());
-        }
-        ui.set_media(true);
-    }
 
     /// The buttons of the player (here and on the panel).
     pub fn media_do(&mut self, s: &State, what: i32) {
@@ -754,32 +374,6 @@ impl Extras {
 
     // ------------------------------------------------------------- notifications
 
-    fn close_centre(&mut self) {
-        if self.centre_fly.open {
-            self.centre_fly.closing();
-            let _ = self.centre.hide();
-        }
-    }
-
-    pub fn toggle_centre(&mut self, s: &State) {
-        if self.centre_fly.open {
-            return self.close_centre();
-        }
-        self.close_all();
-        let Some(at) = Anchor::of(s, 0) else { return };
-        self.toast_now = None;
-        self.refresh_centre();
-        let room = (at.monitor[3] - at.monitor[1]) as f32 / at.scale - panel_h() - 40.0;
-        let h = NOTIF_H.min(room);
-        let w = self.centre.window();
-        w.set_size(slint::LogicalSize::new(NOTIF_W, h));
-        w.set_position(at.place(NOTIF_W, h, None));
-        let _ = self.centre.show();
-        self.centre_fly.open = true;
-        self.centre_fly.shown();
-        self.centre.invoke_focus_keys();
-    }
-
     /// The cover of what plays.
     pub(super) fn cover(&mut self, t: &media::Track) -> Option<Image> {
         if self.art.as_ref().map(|a| a.0) != Some(t.art_gen) {
@@ -805,16 +399,6 @@ impl Extras {
             icon: icon.unwrap_or_default(),
             actions: crate::ui::list(t.details.actions.iter().map(|a| a.label.as_str().into()).collect()),
         }
-    }
-
-    fn refresh_centre(&mut self) {
-        let all = self.notifier.all();
-        let cards: Vec<NotifCard> = all.iter().map(|t| self.card(t)).collect();
-        self.cards.set_vec(cards);
-        self.centre.set_dnd(self.dnd);
-        self.centre.set_note(
-            if self.notifier.allowed() { tr("No new notifications") } else { tr("Windows doesn't let Delfin read notifications (Settings › Privacy › Notifications).") }.into(),
-        );
     }
 
     pub(super) fn show_bell(&self, s: &State) {
@@ -884,42 +468,7 @@ impl Extras {
         if !self.dnd && !win::EXPLORER_PRESENT.load(Ordering::Relaxed) {
             self.queue.extend(fresh);
         }
-        if super::cosmic::on() {
-            return self.tick_stack(s);
-        }
-        if self.toast_now.as_ref().is_some_and(|(_, since)| since.elapsed() > TOAST_TIME) {
-            if let Some((notify::Toast { balloon: Some(b), .. }, _)) = self.toast_now.take() {
-                tray::balloon_done(&b, false);
-            }
-        }
-        if self.toast_now.is_none() {
-            // While a game or video fills the screen they appear on, they wait:
-            // a window above a full-screen one makes Windows draw it through
-            // the compositor, a frame later. (They are in the notifications
-            // list meanwhile and come up when the game is left.)
-            let held = s.panels.first().is_some_and(|p| p.cover != 0);
-            match (if held { None } else { self.queue.pop_front() }, Anchor::of(s, 0)) {
-                (Some(t), Some(at)) => {
-                    let card = self.card(&t);
-                    self.toast.set_card(card);
-                    self.toast.window().set_size(slint::LogicalSize::new(TOAST_W, 120.0));
-                    // Its rows are only made when it is drawn, and without them it is too low:
-                    // draw it once, out of sight.
-                    let _ = self.toast.window().take_snapshot();
-                    let h = self.toast.get_wanted_height();
-                    // COSMIC shows them in the middle of the top edge.
-                    let cosmic = super::cosmic::on();
-                    let mut pos = at.place(TOAST_W, h, cosmic.then(|| (at.monitor[0] + at.monitor[2]) / 2));
-                    if !cosmic {
-                        let gap = (12.0 * at.scale) as i32;
-                        (pos.x, pos.y) = (pos.x - gap, pos.y - gap);
-                    }
-                    self.toast_ghost.at(self.toast.window(), TOAST_W, h, pos);
-                    self.toast_now = Some((t, Instant::now()));
-                }
-                _ => self.toast_ghost.away(self.toast.window()),
-            }
-        }
+        self.tick_stack(s);
     }
 
     /// (Balloons have no number of their own: they are told apart by place.)
@@ -930,7 +479,7 @@ impl Extras {
         Some(t)
     }
 
-    /// COSMIC: three at once, two of a program, for five seconds.
+    /// Three at once, two of a program, for five seconds.
     fn tick_stack(&mut self, s: &State) {
         const SHOWN: Duration = Duration::from_secs(5);
         #[cfg(debug_assertions)]
@@ -1005,7 +554,7 @@ impl Extras {
 
     // ------------------------------------------------------------- volume display
 
-    /// COSMIC: near the bottom edge, for a moment.
+    /// Near the bottom edge, for a moment.
     fn show_osd(&mut self, s: &State, sign: &str, value: i32, text: &str) {
         let Some(at) = Anchor::of(s, 0) else { return };
         self.cosmic_osd.set_sign(sign.into());
@@ -1025,26 +574,14 @@ impl Extras {
 
     /// Another keyboard layout is in use.
     pub fn show_layout(&mut self, s: &State, name: &str) {
-        if super::cosmic::on() {
-            self.show_osd(s, "Keyboard", -1, name);
-        }
+        self.show_osd(s, "Keyboard", -1, name);
     }
 
     /// A volume key was pressed.
     pub fn show_volume(&mut self, s: &State) {
-        if super::cosmic::on() {
-            let Some(v) = &s.volume else { return };
-            let (level, muted) = ((v.level() * 100.0).round() as i32, v.muted());
-            return self.show_osd(s, super::applets::speaker_sign(level, muted), if muted { 0 } else { level }, "");
-        }
-        let (Some(v), Some(at)) = (&s.volume, Anchor::of_tasks(s, 0)) else { return };
-        self.osd.set_volume((v.level() * 100.0).round() as i32);
-        self.osd.set_muted(v.muted());
-        let (w, h) = OSD_SIZE;
-        let mut pos = at.place(w, h, Some((at.monitor[0] + at.monitor[2]) / 2));
-        pos.y -= (24.0 * at.scale) as i32;
-        self.osd_ghost.at(self.osd.window(), w, h, pos);
-        self.osd_at = Some(Instant::now());
+        let Some(v) = &s.volume else { return };
+        let (level, muted) = ((v.level() * 100.0).round() as i32, v.muted());
+        self.show_osd(s, super::applets::speaker_sign(level, muted), if muted { 0 } else { level }, "");
     }
 
     // ------------------------------------------------------------- tooltips and previews
@@ -1066,11 +603,10 @@ impl Extras {
         if dock && matches!(super::cosmic::layout().dock.side, 1 | 2) {
             at.y = at.monitor[1] + (x * at.scale) as i32;
         }
-        let cosmic = super::cosmic::on();
         let over = match super::slot_of(s, panel, id).filter(|_| text.is_empty()) {
-            // COSMIC: only the name of the program.
-            Some(Slot::App(windows)) if cosmic && !s.look.dock_previews => Over::Text(super::app_name(s, &windows)),
-            Some(Slot::Pin { index, .. }) if cosmic && !s.look.dock_previews => Over::Text(s.pins.get(index).map(|p| p.name.clone()).unwrap_or_default()),
+            // Only the name of the program.
+            Some(Slot::App(windows)) if !s.look.dock_previews => Over::Text(super::app_name(s, &windows)),
+            Some(Slot::Pin { index, .. }) if !s.look.dock_previews => Over::Text(s.pins.get(index).map(|p| p.name.clone()).unwrap_or_default()),
             Some(Slot::App(_)) => Over::Windows(windows_of(s, panel, id)),
             Some(Slot::Pin { index, .. }) if windows_of(s, panel, id).is_empty() => Over::Text(s.pins.get(index).map(|p| p.name.clone()).unwrap_or_default()),
             Some(Slot::Pin { .. }) => Over::Windows(windows_of(s, panel, id)),
@@ -1090,7 +626,7 @@ impl Extras {
         }
     }
 
-    /// COSMIC: a click on an icon with several windows shows them, to choose
+    /// A click on an icon with several windows shows them, to choose
     /// one; another click puts them away.
     pub fn toggle_list(&mut self, s: &State, panel: usize, id: i32) {
         if self.listed {
@@ -1155,10 +691,7 @@ impl Extras {
             Over::Text(t) => {
                 self.tip.set_text(t.into());
                 let (w, h) = (self.tip.get_wanted_width(), self.tip.get_wanted_height());
-                let mut pos = at.place(w, h, Some(at.x));
-                if !super::cosmic::on() {
-                    pos.y -= (6.0 * at.scale) as i32;
-                }
+                let pos = at.place(w, h, Some(at.x));
                 self.tip_ghost.at(self.tip.window(), w, h, pos);
             }
             Over::Windows(list) => self.show_preview(s, &list, at),
@@ -1347,28 +880,12 @@ impl Extras {
 
     /// Four times a second.
     pub fn tick(&mut self, s: &State) {
-        for g in [&mut self.cosmic_osd_ghost, &mut self.stack_ghost, &mut self.mode_ghost, &mut self.toast_ghost, &mut self.osd_ghost, &mut self.tip_ghost, &mut self.preview_ghost] {
+        for g in [&mut self.cosmic_osd_ghost, &mut self.stack_ghost, &mut self.mode_ghost, &mut self.tip_ghost, &mut self.preview_ghost] {
             g.settle();
-        }
-        if self.quick_fly.lost_focus() {
-            self.close_quick();
-        }
-        if self.centre_fly.lost_focus() {
-            self.close_centre();
-        }
-        if self.armed.is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(3)) {
-            self.armed = None;
-            self.quick.set_armed(-1);
         }
         if self.osd_at.is_some_and(|t| t.elapsed() > OSD_TIME) {
             self.osd_at = None;
-            self.osd_ghost.away(self.osd.window());
             self.cosmic_osd_ghost.away(self.cosmic_osd.window());
-        }
-        // Rows that come and go (the volume, what plays) change the height, and
-        // the first of them are only known once the window was laid out.
-        if self.quick_fly.open && self.quick.get_wanted_height() != self.quick_h.get() {
-            self.fit_quick(s);
         }
         self.tick_toasts(s);
         self.show_mode(s);
@@ -1379,30 +896,6 @@ impl Extras {
     pub fn slow_tick(&mut self, s: &State) {
         self.tick_usb();
         self.show_bell(s);
-        self.show_media(s);
-        if self.quick_fly.open {
-            self.refresh_quick(s);
-        }
-        if self.centre_fly.open && self.cards.iter().count() != self.notifier.count() {
-            self.refresh_centre();
-        }
-    }
-
-    /// `--snap`: pictures of them.
-    pub fn snapshot(&self) {
-        if self.quick_fly.open {
-            super::save_snapshot(self.quick.window(), "snap-quick.png");
-        }
-        if self.centre_fly.open {
-            super::save_snapshot(self.centre.window(), "snap-notifications.png");
-        }
-        if self.toast_ghost.seen {
-            super::save_snapshot(self.toast.window(), "snap-toast.png");
-        }
-    }
-
-    pub fn snapshot_volume(&self) {
-        super::save_snapshot(self.osd.window(), "snap-volume.png");
     }
 }
 

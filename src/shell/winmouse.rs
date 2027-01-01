@@ -1,6 +1,6 @@
 //! With the Windows key held, the left button moves the window under the
 //! pointer and the right one resizes it from the nearest edges, wherever in
-//! the window it is pressed (COSMIC's look).
+//! the window it is pressed.
 //!
 //! A hook sees every movement of the mouse, which costs time: it is only
 //! there while the key is held.

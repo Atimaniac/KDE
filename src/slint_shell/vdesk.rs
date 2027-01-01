@@ -1,7 +1,7 @@
 //! Virtual desktops without Explorer.
 //!
 //! Windows' own virtual desktops are run by Explorer: without it there are
-//! none, and Win+Ctrl+arrows do nothing. Delfin keeps its own, like KDE's:
+//! none, and Win+Ctrl+arrows do nothing. Delfin keeps its own, like COSMIC's:
 //! four desktops; switching hides the windows of the desktop you leave and
 //! shows those of the one you go to. The panel only lists the current one.
 //!

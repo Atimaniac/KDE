@@ -7,9 +7,8 @@ Notatka do dalszej pracy w Claude Code na komputerze z Windows.
 Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek: pulpit
 (`src/shell/desktop.rs`) to zwykłe okno Win32 rysowane przez GDI i tak ma zostać.
 
-- `src/slint_shell/`: panel na każdym monitorze (`mod.rs`), launcher, pełnoekranowe
-  Start (`start.rs`), menu, kalendarz i mikser (`flyouts.rs`), szybkie ustawienia,
-  powiadomienia, odtwarzacz, podpowiedzi i podglądy okien (`extras.rs`), Alt+Tab
+- `src/slint_shell/`: panel na każdym monitorze (`mod.rs`), dok, launcher i biblioteka (`cosmic.rs`), lista programów
+  (`apps.rs`), menu (`flyouts.rs`, `appmenu.rs`), powiadomienia, podpowiedzi i podglądy okien (`extras.rs`), Alt+Tab
   (`switcher.rs`), skróty (`keys.rs`), wirtualne pulpity (`vdesk.rs`).
 - `src/shell/`: część systemowa bez interfejsu.
 - Okna: `ui/*.slint` i moduł Rusta o tej samej nazwie; wspólne rzeczy w `src/ui.rs`,
@@ -24,12 +23,12 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   `delfin.exe --settings-do <argumenty w hex>` (tylko znane polecenia).
 - Testy na osobnym, ukrytym pulpicie Windows; powłoka testowa zawsze z `--apart`.
 
-## Wygląd COSMIC (gałąź `cosmic`)
+## COSMIC (jedyny wygląd; gałąź `cosmic` scalona z `main` 1 stycznia 2027)
 
-- Przełącznik: `cosmic` w `config.ini` (Ustawienia › Personalizacja), kafelkowanie: `tiling` w `panel.ini`.
+- Wygląd KDE usunięty: ostatnia wersja z nim to tag `v0.10.8`, ostatni stan z obydwoma to commit `d4fb3aec`. Kafelkowanie: `tiling` w `panel.ini`.
 - `ui/cosmic/shell.slint` (pasek, dok, launcher, biblioteka), `src/slint_shell/cosmic.rs`,
   `src/shell/tiling.rs` (układ i animacja okien, z testami), `src/shell/hint.rs` (ramka aktywnego okna).
-  Pasek to zwykły `Panel` z `cosmic: true`; dok przekazuje kliknięcia do jego wywołań.
+  Dok przekazuje kliknięcia do jego wywołań.
 - Ikony: `tools/cosmic-icons.py`. Wymiary i kolory pochodzą ze źródeł COSMIC z grudnia 2026.
 - Sprawdzone pod Wine 9 (obraz, mysz, kafelkowanie, skróty wysyłane jako WM_HOTKEY). **Nie na Windows**:
   przezroczyste rogi doku i okienek (kanał alfa przez DWM), prawdziwe skróty z klawiaturą, kilka monitorów,

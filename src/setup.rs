@@ -133,7 +133,7 @@ fn register_uninstall(exe: &Path) -> Result<(), String> {
     s("DisplayIcon", format!("{},0", exe.display()))?;
     s("InstallLocation", install_dir().display().to_string())?;
     s("UninstallString", format!("\"{}\" --uninstall", exe.display()))?;
-    s("URLInfoAbout", "https://github.com/Atimaniac/kde".into())?;
+    s("URLInfoAbout", "https://github.com/Atimaniac/Cosmic".into())?;
     k.set_value("NoModify", &1u32).map_err(|e| e.to_string())?;
     k.set_value("NoRepair", &1u32).map_err(|e| e.to_string())?;
     k.set_value("EstimatedSize", &size_kb).map_err(|e| e.to_string())?;
@@ -438,7 +438,7 @@ impl Wizard {
         match &self.page {
             Page::Options if installing => {
                 let o = self.opts;
-                text = tr("Delfin replaces Windows Explorer: a Plasma-style panel, launcher, desktop and system tray, plus the Delfin file manager.").into();
+                text = tr("Delfin replaces Windows Explorer: COSMIC's panel, dock, tiling and workspaces on Windows, plus the Delfin file manager.").into();
                 options = vec![
                     (tr("Use Delfin as the Windows shell (panel, launcher, desktop)"), o.shell, true),
                     (tr("Open folders in Delfin instead of Explorer"), o.folders, !o.shell),

@@ -8,7 +8,7 @@
 
 use super::flyouts::Fly;
 use crate::shell::appfolders::{self, Folders};
-use super::{launch, LibraryWords, launcher, monitor_of, CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, MiniItem, Monitor, Slot, State};
+use super::{launch, LibraryWords, apps, monitor_of, CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, MiniItem, Monitor, Slot, State};
 use crate::i18n::{lang, month_in_date, tr, trf, Lang};
 use crate::shell::panelcfg::Bar;
 use crate::shell::startmenu::{self, Launch};
@@ -94,10 +94,6 @@ impl Layout {
         let shown = |b: Bar| Bar { hide: 0, ..b };
         Layout { bar: shown(self.bar), dock: shown(self.dock) }.insets()
     }
-}
-
-pub fn on() -> bool {
-    win::COSMIC.load(Ordering::Relaxed)
 }
 
 /// What the shortcuts of COSMIC do.
@@ -261,7 +257,7 @@ thread_local! {
 /// Look where the panel and the dock should be, and move them: called four
 /// times a second, and much more often while something moves or may hide.
 pub fn step(s: &mut State) {
-    let next = if on() { step_all(s) } else { None };
+    let next = step_all(s);
     STEPS.with(|t| match next {
         None => t.stop(),
         Some(ms) => {
@@ -475,7 +471,7 @@ impl Dock {
 
 /// An icon was dragged to before the task number `to` of its dock: pin it,
 /// take the pin away, or put it in another place.
-pub fn dropped(s: &mut State, panel: usize, id: i32, to: usize, apps: &launcher::Menu) {
+pub fn dropped(s: &mut State, panel: usize, id: i32, to: usize, apps: &apps::Menu) {
     let Some(p) = s.panels.get(panel) else { return };
     let Some(from) = p.slots.iter().position(|x| super::slot_id(x) == id) else { return };
     let pins = p.slots.iter().filter(|x| matches!(x, Slot::Pin { .. })).count();
@@ -600,7 +596,7 @@ pub struct Menus {
     fly: Fly,
     library: CosmicLibrary,
     lib_fly: Fly,
-    menu: Rc<RefCell<launcher::Menu>>,
+    menu: Rc<RefCell<apps::Menu>>,
     state: std::rc::Weak<RefCell<State>>,
     found: Vec<Found>,
     /// 0: home, else the folder with this number, counted from 1.
@@ -613,7 +609,7 @@ pub struct Menus {
     me: std::rc::Weak<RefCell<Menus>>,
 }
 
-pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> Result<Rc<RefCell<Menus>>, slint::PlatformError> {
+pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<apps::Menu>>) -> Result<Rc<RefCell<Menus>>, slint::PlatformError> {
     let (launcher, library) = (CosmicLauncher::new()?, CosmicLibrary::new()?);
     crate::glass::dress(&launcher);
     crate::glass::dress(&library);
@@ -705,8 +701,8 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
             let Some(x) = weak.upgrade() else { return };
             let found = x.try_borrow().ok().and_then(|x| Some((x.found.get(i.max(0) as usize)?.clone(), x.lib_fly.hwnd, x.group > 0)));
             let Some((Found::App(name, target), owner, in_folder)) = found else { return };
-            use super::start::Chosen;
-            match super::start::app_menu(owner, &name, &target, in_folder) {
+            use super::appmenu::Chosen;
+            match super::appmenu::app_menu(owner, &name, &target, in_folder) {
                 Chosen::Home => x.borrow_mut().move_app(i, 0),
                 Chosen::Open => x.borrow_mut().run(i),
                 Chosen::Elsewhere => x.borrow_mut().close(),
@@ -720,10 +716,10 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
         slint::Timer::single_shot(Duration::from_millis(10), move || {
             let Some(x) = weak.upgrade() else { return };
             let found = x.try_borrow().ok().and_then(|x| Some((x.found.get(i.max(0) as usize)?.clone(), x.fly.hwnd)));
-            use super::start::Chosen;
+            use super::appmenu::Chosen;
             let chosen = match found {
-                Some((Found::App(name, target), owner)) => super::start::app_menu(owner, &name, &target, false),
-                Some((Found::File(p, _), owner)) => super::start::file_menu(owner, &p),
+                Some((Found::App(name, target), owner)) => super::appmenu::app_menu(owner, &name, &target, false),
+                Some((Found::File(p, _), owner)) => super::appmenu::file_menu(owner, &p),
                 _ => return,
             };
             match chosen {
@@ -820,7 +816,7 @@ impl Menus {
         self.library.invoke_focus_search();
     }
 
-    fn app(&self, m: &launcher::Menu, a: &startmenu::AppEntry) -> (Found, FoundItem) {
+    fn app(&self, m: &apps::Menu, a: &startmenu::AppEntry) -> (Found, FoundItem) {
         let icon = m.icon_of(&a.name, &a.target);
         (Found::App(a.name.clone(), a.target.clone()), item(&a.name, &a.desc, icon, false))
     }
@@ -960,12 +956,7 @@ impl Menus {
                 crate::shellops::set_text(&t);
             }
             Found::File(p, folder) => open_file(p, folder),
-            Found::App(name, target) => {
-                if let Ok(mut m) = self.menu.try_borrow_mut() {
-                    m.used(&name);
-                }
-                launch(&target);
-            }
+            Found::App(_, target) => launch(&target),
         }
     }
 

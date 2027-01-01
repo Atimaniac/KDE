@@ -836,24 +836,24 @@ pub enum Hotkey {
     Run(&'static str),
     /// The next workspace (or the one before), with the window in front.
     Workspace(bool, bool),
-    /// What COSMIC does with the key (only with its look).
+    /// What COSMIC does with the key.
     Cosmic(crate::slint_shell::CosmicKey),
-    /// Win+Q: closes the window in COSMIC, else the launcher.
+    /// Win+Q: closes the window.
     LauncherOrClose,
-    /// Win+R: resizes the window in COSMIC, else the launcher.
+    /// Win+R: resizes the window.
     LauncherOrResize,
     /// To the front with it: it is being moved with the mouse.
     Raise(isize),
-    /// COSMIC: the menu of a window: of the one in front (0), or of the one under the pointer.
+    /// The menu of a window: of the one in front (0), or of the one under the pointer.
     WindowMenu(isize),
-    /// COSMIC: the screen larger or smaller; else Windows' magnifier, or emoji.
+    /// The screen larger or smaller.
     Zoom(i32),
     EmojiOrZoom,
-    /// COSMIC: the Windows key was let go.
+    /// The Windows key was let go.
     WinUp,
-    /// Win+Tab: the switcher in COSMIC, else all windows.
+    /// Win+Tab: the switcher.
     OverviewOrSwitch,
-    /// Win+S: stacks windows in COSMIC, else the launcher.
+    /// Win+S: stacks windows.
     LauncherOrStack,
     /// Keyboard media keys: next, previous, play / pause, stop.
     Media(MediaKey),
@@ -869,10 +869,10 @@ pub enum SwitchKey {
     Down,
     Confirm,
     Cancel,
-    /// Alt+` and Alt+Shift+`, with COSMIC: the windows of the program in front.
+    /// Alt+` and Alt+Shift+`: the windows of the program in front.
     NextSame,
     PrevSame,
-    /// Win+Tab and Win+Shift+Tab, with COSMIC.
+    /// Win+Tab and Win+Shift+Tab.
     NextByWin,
     PrevByWin,
 }
@@ -880,8 +880,6 @@ pub enum SwitchKey {
 /// The window switcher is on screen: the keyboard hook then also takes the
 /// arrows, Enter and Esc (the switcher never takes the keyboard focus).
 pub static SWITCHER_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// It was opened with Win+Tab: letting go of Alt means nothing then.
-pub static SWITCHER_STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MEDIA_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A Windows key is held down, and no other key was pressed since.
 static WIN_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -945,7 +943,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
         if matches!(k.vkCode, 0x12 | 0xA4 | 0xA5) && (down || up) {
             ALT_HELD.store(down, Ordering::Relaxed);
         }
-        if matches!(k.vkCode, 0x5B | 0x5C) && (down || up) && COSMIC.load(Ordering::Relaxed) {
+        if matches!(k.vkCode, 0x5B | 0x5C) && (down || up) {
             super::winmouse::key(down);
             if up {
                 hook_send(if open && SWITCHER_BY_WIN.load(Ordering::Relaxed) { Hotkey::Switch(SwitchKey::Confirm) } else { Hotkey::WinUp });
@@ -963,8 +961,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
                 } else if up {
                     WIN_DOWN.store(false, Ordering::Relaxed);
                     if WIN_ALONE.swap(false, Ordering::Relaxed) {
-                        let does = if COSMIC.load(Ordering::Relaxed) { super::keymap::alone() } else { Some(Hotkey::Launcher) };
-                        if let Some(h) = does {
+                        if let Some(h) = super::keymap::alone() {
                             hook_send(h);
                         }
                     }
@@ -975,7 +972,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
             }
         }
         // The user's own shortcuts.
-        if !open && (down || up) && COSMIC.load(Ordering::Relaxed) {
+        if !open && (down || up) {
             match super::keymap::take(k.vkCode, down, k.flags & 0x10 == 0) {
                 super::keymap::Fate::Usual => {}
                 super::keymap::Fate::Taken => return 1,
@@ -985,7 +982,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
         // Letting go of Alt switches to the highlighted window, like Windows.
         // The key itself must pass through, or Windows would think Alt is
         // still held down.
-        if open && up && matches!(k.vkCode, 0x12 | 0xA4 | 0xA5) && !SWITCHER_STAYS.load(Ordering::Relaxed) {
+        if open && up && matches!(k.vkCode, 0x12 | 0xA4 | 0xA5)  {
             hook_send(Hotkey::Switch(SwitchKey::Confirm));
             return CallNextHookEx(null_mut(), code, wp, lp);
         }
@@ -1019,9 +1016,8 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
             hook_send(Hotkey::TaskManager);
             return 1;
         }
-        let cosmic = COSMIC.load(Ordering::Relaxed);
         // Alt+Space: COSMIC's menu of the window instead of Windows'.
-        if cosmic && alt && !open && k.vkCode == 0x20 && GetAsyncKeyState(0x11) >= 0 {
+        if alt && !open && k.vkCode == 0x20 && GetAsyncKeyState(0x11) >= 0 {
             if down {
                 mask_alt_menu();
                 hook_send(Hotkey::WindowMenu(0));
@@ -1029,7 +1025,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
             return 1;
         }
         // Print Screen alone: COSMIC's screenshots. (With Alt or Ctrl it stays Windows'.)
-        if cosmic && !alt && !shift && k.vkCode == 0x2C && GetAsyncKeyState(0x11) >= 0 && !win_key_down() {
+        if !alt && !shift && k.vkCode == 0x2C && GetAsyncKeyState(0x11) >= 0 && !win_key_down() {
             static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !HELD.swap(down, Ordering::Relaxed) && down {
                 hook_send(Hotkey::Screenshot(false));
@@ -1037,7 +1033,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
             return 1;
         }
         let key = match k.vkCode {
-            0xC0 if cosmic && (alt || open) => Some(if shift { SwitchKey::PrevSame } else { SwitchKey::NextSame }),
+            0xC0 if alt || open => Some(if shift { SwitchKey::PrevSame } else { SwitchKey::NextSame }),
             0x09 if alt || open => Some(if shift { SwitchKey::Prev } else { SwitchKey::Next }),
             0x25 if open => Some(SwitchKey::Prev),  // Left
             0x27 if open => Some(SwitchKey::Next),  // Right
@@ -1086,9 +1082,6 @@ const WIN_KEYS: &[(i32, u32, u32, Hotkey)] = &[
     (56, 0, 0x6B /* + of the number pad */, Hotkey::Run("magnify.exe")),
     (57, CTRL, b'O' as u32, Hotkey::Run("osk.exe")),
 ];
-
-/// The COSMIC look is on.
-pub static COSMIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The shortcuts of COSMIC that aren't Windows' too (those are given another
 /// meaning in `slint_shell::keys`). Win+L stays with Windows: it always locks.
@@ -1158,8 +1151,7 @@ unsafe fn win_keys(taken: &mut Vec<i32>, said: &mut bool) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
     let active = !explorer_running();
     let mut missing = Vec::new();
-    let cosmic = COSMIC.load(std::sync::atomic::Ordering::Relaxed);
-    for (&(id, m, vk, _), active) in WIN_KEYS.iter().map(|k| (k, active)).chain(COSMIC_KEYS.iter().map(|k| (k, active && cosmic))) {
+    for &(id, m, vk, _) in WIN_KEYS.iter().chain(COSMIC_KEYS) {
         let have = taken.contains(&id);
         if active && !have {
             if RegisterHotKey(null_mut(), id, 0x8 | 0x4000 | m, vk) != 0 {
@@ -1186,7 +1178,7 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
         const NOREPEAT: u32 = 0x4000;
         let keys: [(i32, u32, u32); 13] = [
             (1, MOD_WIN | NOREPEAT, b'E' as u32), // Win+E  → file manager
-            (2, MOD_ALT | NOREPEAT, 0x70),        // Alt+F1 → launcher (KDE default)
+            (2, MOD_ALT | NOREPEAT, 0x70),        // Alt+F1 → launcher (as on Linux)
             (3, MOD_WIN | NOREPEAT, b'D' as u32), // Win+D  → show desktop
             (4, MOD_WIN | NOREPEAT, b'R' as u32), // Win+R  → launcher (run)
             (5, MOD_WIN | NOREPEAT, 0x13),        // Win+Pause → system specification

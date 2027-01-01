@@ -162,40 +162,12 @@ fn builtin(name: &str, cmd: &str, desc: &str) -> AppEntry {
 /// apps, so they're guessed from names and Start Menu folders.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Category {
-    All,
     Office,
     Graphics,
     Internet,
     Multimedia,
     System,
     Games,
-    Recent,
-}
-
-impl Category {
-    pub const LIST: [Category; 8] = [
-        Category::All,
-        Category::Office,
-        Category::Graphics,
-        Category::Internet,
-        Category::Multimedia,
-        Category::System,
-        Category::Games,
-        Category::Recent,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Category::All => crate::i18n::tr("All Applications"),
-            Category::Office => crate::i18n::tr("Office"),
-            Category::Graphics => crate::i18n::tr("Graphics"),
-            Category::Internet => crate::i18n::tr("Internet"),
-            Category::Multimedia => crate::i18n::tr("Multimedia"),
-            Category::System => crate::i18n::tr("System Tools"),
-            Category::Games => crate::i18n::tr("Games"),
-            Category::Recent => crate::i18n::tr("Recently Used"),
-        }
-    }
 }
 
 const KEYWORDS: &[(Category, &[&str])] = &[
@@ -286,30 +258,6 @@ pub fn search(apps: &[AppEntry], query: &str) -> Vec<usize> {
 }
 
 // ------------------------------------------------------------------ recently used
-
-fn recent_file() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("delfin").join("recent-apps.txt"))
-}
-
-/// Names of recently launched apps, newest first.
-pub fn load_recent() -> Vec<String> {
-    recent_file()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|t| t.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect())
-        .unwrap_or_default()
-}
-
-pub fn push_recent(list: &mut Vec<String>, name: &str) {
-    list.retain(|n| n != name);
-    list.insert(0, name.to_string());
-    list.truncate(10);
-    if let Some(p) = recent_file() {
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(p, list.join("\n"));
-    }
-}
 
 // ------------------------------------------------------------------ descriptions
 

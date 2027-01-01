@@ -6,23 +6,15 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 pub struct PanelCfg {
-    /// One bit per quick settings tile (see `tiles`); set = hidden.
-    pub hidden_tiles: u16,
     /// File names (lower case) of programs whose tray icons are always shown.
     pub tray_shown: BTreeSet<String>,
-    /// Pinned apps and windows in the middle of the panel.
-    pub centre: bool,
-    /// The start menu fills the screen.
-    pub full_menu: bool,
-    /// Lower panel with round icons.
-    pub slim: bool,
     /// COSMIC: windows share the screen by themselves.
     pub tiling: bool,
     /// COSMIC's dock and panel. Sides: 0 bottom, 1 left, 2 right, 3 top (the panel: 0 or 3).
     /// Sizes: 0 (XS) to 4 (XL). Hiding: 0 never, 1 when a window is over it, 2 always.
     pub dock: Bar,
     pub bar: Bar,
-    /// COSMIC: live pictures of the windows over an icon of the dock, not only its name.
+    /// Live pictures of the windows over an icon of the dock, not only its name.
     pub dock_previews: bool,
     /// COSMIC: the line around the window in front.
     pub active_hint: bool,
@@ -35,7 +27,7 @@ pub struct PanelCfg {
     pub pointer_along: bool,
     /// COSMIC: after the last workspace comes the first.
     pub wrap: bool,
-    /// COSMIC: so many workspaces from the first on stay when they are empty.
+    /// So many workspaces from the first on stay when they are empty.
     pub pinned: u8,
     /// COSMIC: what is on the panel: on the left, in the middle, on the right.
     pub wings: [Vec<String>; 3],
@@ -184,11 +176,7 @@ impl Bar {
 impl Default for PanelCfg {
     fn default() -> Self {
         PanelCfg {
-            hidden_tiles: 0,
             tray_shown: BTreeSet::new(),
-            centre: false,
-            full_menu: false,
-            slim: false,
             tiling: false,
             dock: Bar { side: 0, size: 3, hide: 0 },
             bar: Bar { side: 3, size: 0, hide: 0 },
@@ -232,10 +220,6 @@ impl PanelCfg {
         let mut look = 1;
         for line in text.lines() {
             match line.split_once('=') {
-                Some(("hidden_tiles", v)) => c.hidden_tiles = v.trim().parse().unwrap_or(0),
-                Some(("centre", v)) => c.centre = v.trim() == "1",
-                Some(("full_menu", v)) => c.full_menu = v.trim() == "1",
-                Some(("slim", v)) => c.slim = v.trim() == "1",
                 Some(("dock", v)) => c.dock = Bar::read(v, c.dock),
                 Some(("bar", v)) => c.bar = Bar::read(v, c.bar),
                 Some(("dock_previews", v)) => c.dock_previews = v.trim() == "1",
@@ -300,7 +284,7 @@ impl PanelCfg {
 
     pub fn save(&self) {
         let Some(f) = file() else { return };
-        let mut s = format!("look=2\nhidden_tiles={}\ncentre={}\nfull_menu={}\nslim={}\ntiling={}\n", self.hidden_tiles, self.centre as u8, self.full_menu as u8, self.slim as u8, self.tiling as u8);
+        let mut s = format!("look=2\ntiling={}\n", self.tiling as u8);
         s += &format!("gap={}\nhint={}\npointer_along={}\nwrap={}\npinned={}\n", self.gap, self.hint, self.pointer_along as u8, self.wrap as u8, self.pinned);
         s += &format!("shot_mode={}\nshot_place={}\n", self.shot_mode, self.shot_place);
         if self.shot_part != [0; 4] {

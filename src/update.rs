@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-const API: &str = "https://api.github.com/repos/Atimaniac/kde/releases/latest";
+const API: &str = "https://api.github.com/repos/Atimaniac/Cosmic/releases/latest";
 const ASSET: &str = "delfin.exe";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
