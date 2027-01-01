@@ -257,8 +257,6 @@ pub fn search(apps: &[AppEntry], query: &str) -> Vec<usize> {
     scored.into_iter().map(|(_, i)| i).collect()
 }
 
-// ------------------------------------------------------------------ recently used
-
 // ------------------------------------------------------------------ descriptions
 
 /// Read app descriptions in the background: the shortcut's comment, or else the
@@ -313,8 +311,19 @@ unsafe fn com_release(obj: *mut std::ffi::c_void) {
     }
 }
 
-/// (comment, target .exe) of a .lnk file, via IShellLinkW.
+/// (comment, target .exe) of a .lnk file.
 pub(crate) fn shortcut_info(lnk: &Path) -> Option<(String, Option<PathBuf>)> {
+    let (comment, target) = read_shortcut(lnk)?;
+    Some((comment, target.filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))))
+}
+
+/// What a .lnk file points to, whatever that is.
+pub(crate) fn shortcut_target(lnk: &Path) -> Option<PathBuf> {
+    read_shortcut(lnk)?.1
+}
+
+/// (comment, target) of a .lnk file, via IShellLinkW.
+fn read_shortcut(lnk: &Path) -> Option<(String, Option<PathBuf>)> {
     use std::ffi::c_void;
     use windows_sys::core::GUID;
     use windows_sys::Win32::System::Com::CoCreateInstance;
@@ -343,7 +352,7 @@ pub(crate) fn shortcut_info(lnk: &Path) -> Option<(String, Option<PathBuf>)> {
                 let get_path: unsafe extern "system" fn(*mut c_void, *mut u16, i32, *mut c_void, u32) -> i32 = com_fn(link, 3);
                 let target = (get_path(link, path.as_mut_ptr(), path.len() as i32, std::ptr::null_mut(), 0) == 0)
                     .then(|| PathBuf::from(from_wide(&path)))
-                    .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));
+                    .filter(|p| !p.as_os_str().is_empty());
                 result = Some((from_wide(&desc), target));
             }
             com_release(pf);

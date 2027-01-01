@@ -19,6 +19,8 @@ pub struct Config {
     pub show_hidden: bool,
     pub info_panel: bool,
     pub places_panel: bool,
+    /// The place "Recent", and that Delfin adds to it.
+    pub recent: bool,
     pub dark: bool,
     pub sort: SortBy,
     pub sort_asc: bool,
@@ -67,6 +69,7 @@ impl Default for Config {
             show_hidden: false,
             info_panel: false,
             places_panel: true,
+            recent: true,
             dark: true,
             sort: SortBy::Name,
             sort_asc: true,
@@ -126,6 +129,7 @@ impl Config {
                 "show_hidden" => c.show_hidden = v == "1",
                 "info_panel" => c.info_panel = v == "1",
                 "places_panel" => c.places_panel = v == "1",
+                "recent" => c.recent = v != "0",
                 "dark" => c.dark = v == "1",
                 "folders_first" => c.folders_first = v == "1",
                 "sort_asc" => c.sort_asc = v == "1",
@@ -182,6 +186,7 @@ impl Config {
         c.show_hidden = self.show_hidden;
         c.info_panel = self.info_panel;
         c.places_panel = self.places_panel;
+        c.recent = self.recent;
         c.dark = self.dark;
         c.sort = self.sort;
         c.sort_asc = self.sort_asc;
@@ -205,7 +210,7 @@ impl Config {
         s += &format!("icon_size={}\n", self.icon_size.round());
         s += &format!("show_hidden={}\n", b(self.show_hidden));
         s += &format!("info_panel={}\n", b(self.info_panel));
-        s += &format!("places_panel={}\n", b(self.places_panel));
+        s += &format!("places_panel={}\nrecent={}\n", b(self.places_panel), b(self.recent));
         s += &format!("dark={}\n", b(self.dark));
         s += &format!("folders_first={}\n", b(self.folders_first));
         s += &format!("sort_asc={}\n", b(self.sort_asc));

@@ -172,6 +172,16 @@ export component FileIcon inherits Rectangle {
             background: Theme.accent;
         }
     }
+    if root.data.kind == 5: Path {
+        width: root.size * 0.72;
+        height: root.size * 0.72;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.text;
+        stroke-width: Math.max(1.4px, root.size * 0.05);
+        fill: transparent;
+        commands: "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 M12 6.5 V12 L16 14.5";
+    }
     if root.data.kind == 3: Path {
         width: root.size;
         height: root.size;
@@ -454,6 +464,9 @@ export component FileManager inherits Window {
     in property <FileIconData> info-icon;
     in property <string> info-title;
     in property <[Info]> info-rows;
+    in property <string> info-text;         // how the selected file begins
+    in property <image> info-picture;
+    in property <bool> info-has-picture;
 
     // Status bar.
     in property <string> status;
@@ -886,12 +899,18 @@ export component FileManager inherits Window {
                     width: root.info-width;
                     padding: 12px;
                     spacing: 8px;
-                    alignment: start;
                     Rectangle {
-                        height: 128px;
-                        FileIcon {
+                        height: root.info-has-picture ? Math.min(240px, (root.info-width - 24px) * root.info-picture.height / Math.max(1, root.info-picture.width)) : 128px;
+                        if !root.info-has-picture: FileIcon {
                             size: 112px;
                             data: root.info-icon;
+                        }
+                        if root.info-has-picture: Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.info-picture;
+                            image-fit: contain;
+                            image-rendering: smooth;
                         }
                     }
                     Text {
@@ -912,6 +931,26 @@ export component FileManager inherits Window {
                             text: r.value;
                             color: Theme.text;
                             wrap: char-wrap;
+                        }
+                    }
+                    if root.info-text == "": Rectangle { vertical-stretch: 1; min-height: 0px; preferred-height: 0px; }
+                    if root.info-text != "": Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        preferred-height: 0px;
+                        border-radius: Theme.round-field;
+                        background: Theme.field;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        clip: true;
+                        Text {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            text: root.info-text;
+                            color: Theme.text;
+                            font-family: Theme.mono;
+                            font-size: 8pt;
                         }
                     }
                 }

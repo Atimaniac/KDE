@@ -7,6 +7,7 @@
 
 mod look;
 mod pane;
+mod preview;
 
 use crate::config::{Config, ViewMode};
 use crate::fsops::{self, SortBy};
@@ -57,6 +58,12 @@ enum Action {
     NewFolder,
     CopyPath,
     Terminal(PathBuf),
+    /// The folder of a file, with the file selected.
+    Location(PathBuf),
+    /// Files used lately: take the selected ones off the list, all of them, have that place at all.
+    Forget,
+    ForgetAll,
+    ToggleRecent,
     AddPlace(PathBuf),
     RemovePlace(PathBuf),
     ToggleHidden,
@@ -119,6 +126,7 @@ enum Place {
     /// A folder; the user's own can be removed.
     Folder(PathBuf, bool),
     Computer,
+    Recent,
 }
 
 /// The left button is down on an item.
@@ -183,6 +191,7 @@ struct Files {
     m_places: Rc<VecModel<PlaceRow>>,
     m_panes: Rc<VecModel<PaneData>>,
     m_info: Rc<VecModel<Info>>,
+    previews: preview::Previews,
 }
 
 const SORTS: [(SortBy, &str); 4] = [(SortBy::Name, "Name"), (SortBy::Size, "Size"), (SortBy::Modified, "Modified"), (SortBy::Type, "Type")];
@@ -234,6 +243,9 @@ fn display_name(p: &Path) -> String {
     if crate::device::is_root(p) {
         return tr("This PC").to_string();
     }
+    if crate::recent::is_root(p) {
+        return tr("Recent").to_string();
+    }
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
 }
 
@@ -243,6 +255,9 @@ fn joined(paths: &[PathBuf]) -> String {
 
 /// Path → breadcrumb segments (label, full path).
 fn crumbs(p: &Path) -> Vec<(String, PathBuf)> {
+    if crate::recent::is_root(p) {
+        return vec![(tr("Recent").to_string(), p.to_path_buf())];
+    }
     use std::path::Component;
     let mut acc = PathBuf::new();
     let mut out: Vec<(String, PathBuf)> = Vec::new();
@@ -471,6 +486,9 @@ impl Files {
             });
             return;
         }
+        if self.cfg.recent {
+            crate::recent::add(&p);
+        }
         if !crate::viewers::open(&p) {
             if let Err(e) = platform::open(&p) {
                 self.err(e);
@@ -530,6 +548,10 @@ impl Files {
                 }
                 _ => {}
             }
+        }
+        // The files used lately are only a list: what happens to a file there happens to the file itself.
+        if crate::recent::is_root(&self.pane().cwd) && matches!(a, Action::Paste | Action::NewFolder | Action::NewTextFile | Action::Duplicate | Action::Shortcut(false) | Action::Compress(_) | Action::Extract(_) | Action::AddPlace(_)) {
+            return self.err(tr("Nothing can be put here"));
         }
         if self.in_archive() {
             match &a {
@@ -660,6 +682,29 @@ impl Files {
             Action::Terminal(p) => {
                 if let Err(e) = platform::open_terminal(&p) {
                     self.err(e);
+                }
+            }
+            Action::Location(p) => {
+                if let Some(d) = p.parent() {
+                    self.navigate(d.to_path_buf());
+                    self.with_pane(|q, _| q.select_when_loaded(&p));
+                }
+            }
+            Action::Forget => {
+                let sel = self.pane().selected_paths();
+                self.spawn(move || {
+                    crate::recent::forget(&sel);
+                    Ok(tr("Taken off the list").to_string())
+                });
+            }
+            Action::ForgetAll => self.spawn(|| {
+                crate::recent::forget_all();
+                Ok(tr("The list is empty now").to_string())
+            }),
+            Action::ToggleRecent => {
+                self.cfg.recent = !self.cfg.recent;
+                if !self.cfg.recent && crate::recent::is_root(&self.pane().cwd) {
+                    self.navigate(dirs::home_dir().unwrap_or_else(|| PathBuf::from(crate::device::ROOT)));
                 }
             }
             Action::AddPlace(p) => {
@@ -1178,12 +1223,16 @@ impl Files {
             v.push(item(tr("Copy Name"), "", Action::CopyName));
             return v;
         }
+        let lately = crate::recent::is_root(&p.cwd);
         let ext = if is_dir { String::new() } else { path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() };
         let mut v = vec![item(tr("Open"), "Enter", Action::OpenSelected)];
         if is_dir && one {
             v.push(item(tr("Open in New Tab"), tr("Middle click"), Action::NewTab(path.clone())));
             v.push(item(tr("Open in New Window"), "", Action::NewWindow(path.clone())));
             v.push(item(tr("Open Terminal Here"), "", Action::Terminal(path.clone())));
+        }
+        if lately && one {
+            v.push(item(tr("Open file location"), "", Action::Location(path.clone())));
         }
         if !is_dir && one {
             v.push(item(tr("Open With…"), "", Action::OpenWith(path.clone())));
@@ -1196,6 +1245,18 @@ impl Files {
             if shellops::can_be_wallpaper(&ext) {
                 v.push(item(tr("Set as Wallpaper"), "", Action::Wallpaper(path.clone())));
             }
+        }
+        if lately {
+            v.push(Entry::Line);
+            v.push(item(tr("Take off this list"), "", Action::Forget));
+            v.push(Entry::Line);
+            v.push(item(tr("Copy"), "Ctrl+C", Action::Copy));
+            v.push(Entry::Sub(tr("Copy to Clipboard").into(), vec![item(tr("Copy Location"), "", Action::CopyPath), item(tr("Copy Name"), "", Action::CopyName)]));
+            if one {
+                v.push(Entry::Line);
+                v.push(item(tr("Properties"), "Alt+Enter", Action::Props(path)));
+            }
+            return v;
         }
         v.push(Entry::Line);
         v.push(item(tr("Cut"), "Ctrl+X", Action::Cut));
@@ -1271,6 +1332,15 @@ impl Files {
             e => e,
         };
         let views = VIEWS.iter().map(|&(m, name)| check(tr(name), "", self.cfg.view == m, Action::View(m))).collect();
+        if crate::recent::is_root(&cwd) {
+            return vec![
+                Entry::Sub(tr("View Mode").into(), views),
+                item(tr("Refresh"), "F5", Action::Refresh),
+                Entry::Line,
+                item(tr("Empty this list"), "", Action::ForgetAll),
+                item(tr("Don't show recent files"), "", Action::ToggleRecent),
+            ];
+        }
         if self.in_archive() {
             return vec![
                 item(tr("Extract everything"), "", Action::Extract(true)),
@@ -1318,6 +1388,7 @@ impl Files {
             check(tr("Folders first"), "", self.cfg.folders_first, Action::ToggleFoldersFirst),
             check(tr("Places panel"), "F9", self.cfg.places_panel, Action::TogglePlaces),
             check(tr("Information Panel"), "F11", self.cfg.info_panel, Action::ToggleInfo),
+            check(tr("Recent files"), "", self.cfg.recent, Action::ToggleRecent),
             Entry::Sub(tr("Sort By").into(), self.sort_entries()),
             Entry::Line,
             check(tr("Open folders in Delfin by default"), "", handler, Action::FolderHandler(!handler)),
@@ -1337,6 +1408,7 @@ impl Files {
                 v
             }
             Some(Place::Computer) => vec![item(tr("Properties"), "", Action::PcProperties)],
+            Some(Place::Recent) => vec![item(tr("Empty this list"), "", Action::ForgetAll), item(tr("Don't show recent files"), "", Action::ToggleRecent)],
             _ => Vec::new(),
         }
     }
@@ -1347,6 +1419,8 @@ impl Files {
             (_, 1) => self.modal = Some(Modal::PlaceMenu(i)),
             (Some(Place::Folder(p, _)), 2) => self.new_tab(p.clone()),
             (Some(Place::Folder(p, _)), _) => self.navigate(p.clone()),
+            (Some(Place::Recent), 2) => self.new_tab(PathBuf::from(crate::recent::ROOT)),
+            (Some(Place::Recent), _) => self.navigate(PathBuf::from(crate::recent::ROOT)),
             (Some(Place::Computer), 2) => self.new_tab(PathBuf::from(crate::device::ROOT)),
             (Some(Place::Computer), _) => self.navigate(PathBuf::from(crate::device::ROOT)),
         }
@@ -1370,6 +1444,16 @@ impl Files {
                     changed = true;
                 }
             }
+        }
+        match self.previews.poll() {
+            Some(preview::Inside::Text(t)) => self.ui.set_info_text(t.into()),
+            Some(preview::Inside::Picture(w, h, px)) => {
+                if let Some(i) = crate::slint_shell::image_from_rgba(w, h, &px) {
+                    self.ui.set_info_picture(i);
+                    self.ui.set_info_has_picture(true);
+                }
+            }
+            _ => {}
         }
         // A drive or a phone was plugged in or taken away.
         let mut plugged = false;
@@ -1498,6 +1582,9 @@ impl Files {
             (Place::Folder(p.clone(), own), PlaceRow { label: name.into(), icon: icons.folder(p), active: p == cwd, ..Default::default() })
         };
         rows.push(section("Places"));
+        if self.cfg.recent {
+            rows.push((Place::Recent, PlaceRow { label: tr("Recent").into(), icon: Icons::recent(), active: crate::recent::is_root(cwd), ..Default::default() }));
+        }
         rows.extend(self.known_places.iter().map(|(name, p)| folder(name, p, false)));
         rows.extend(self.cfg.places.iter().map(|p| folder(&display_name(p), p, true)));
         rows.push(section("Devices"));
@@ -1538,7 +1625,9 @@ impl Files {
             let n = p.visible.len();
             // "This PC": drives and devices.
             let on_pc = crate::device::is_root(&p.cwd);
-            zones.push(([left, top, left + w, top + h], p.cwd.clone(), false));
+            if !crate::recent::is_root(&p.cwd) {
+                zones.push(([left, top, left + w, top + h], p.cwd.clone(), false));
+            }
             let mut items = Vec::new();
             for vi in grid.visible(p.scroll, h, n) {
                 let e = p.ent(vi);
@@ -1582,7 +1671,7 @@ impl Files {
                     ""
                 }
             } else if p.filter.is_empty() {
-                tr("Folder is empty")
+                if crate::recent::is_root(&p.cwd) { tr("No files were opened lately") } else { tr("Folder is empty") }
             } else {
                 tr("No items match the filter")
             };
@@ -1612,13 +1701,24 @@ impl Files {
         let t = &self.tabs[self.cur];
         let p = &t.panes[t.active];
         let sel: Vec<&fsops::Entry> = p.visible.iter().map(|&i| &p.entries[i]).filter(|e| p.selected.contains(&e.path)).collect();
+        // What is in it: read on another thread, taken in `tick`.
+        let one = match sel.as_slice() {
+            [e] if !e.is_dir && !crate::device::is_device(&e.path) && e.path.exists() => Some(e.path.clone()),
+            _ => None,
+        };
+        if self.previews.ask(one) {
+            self.ui.set_info_text("".into());
+            self.ui.set_info_has_picture(false);
+        }
         let mut rows: Vec<(&str, String)> = Vec::new();
         let (icon, title) = match sel.as_slice() {
             [] => {
                 let nd = p.visible.iter().filter(|&&i| p.entries[i].is_dir).count();
                 rows.push((tr("Type"), tr("Folder").into()));
                 rows.push((tr("Contents"), trf("{} folders, {} files", &[&nd, &(p.visible.len() - nd)])));
-                rows.push((tr("Location"), p.cwd.display().to_string()));
+                if !crate::recent::is_root(&p.cwd) {
+                    rows.push((tr("Location"), p.cwd.display().to_string()));
+                }
                 (self.icons.folder(&p.cwd), display_name(&p.cwd))
             }
             [e] => {
@@ -1859,6 +1959,7 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         m_places: Rc::default(),
         m_panes: Rc::default(),
         m_info: Rc::default(),
+        previews: preview::Previews::default(),
     }));
     {
         let s = files.borrow();

@@ -90,6 +90,12 @@ fn decode(b: &[u8]) -> (String, Encoding, bool, bool) {
     (text.replace("\r\n", "\n").replace('\r', "\n"), enc, windows, is_text)
 }
 
+/// For others that show a text: the text, whether it is one, and whether it is plain UTF-8 or marked as something else.
+pub fn as_text(b: &[u8]) -> (String, bool, bool) {
+    let (text, enc, _, is_text) = decode(b);
+    (text, is_text, enc != Encoding::Ansi)
+}
+
 /// Err: the encoding has no such letters.
 fn encode(s: &str, enc: Encoding, windows: bool) -> Result<Vec<u8>, ()> {
     let s = if windows { s.replace('\n', "\r\n") } else { s.to_string() };

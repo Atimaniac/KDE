@@ -120,6 +120,11 @@ impl Icons {
         FileIconData { kind: 2, ..Default::default() }
     }
 
+    /// Files used lately: a clock.
+    pub fn recent() -> FileIconData {
+        FileIconData { kind: 5, ..Default::default() }
+    }
+
     pub fn computer() -> FileIconData {
         FileIconData { kind: 3, ..Default::default() }
     }

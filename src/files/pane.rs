@@ -174,6 +174,10 @@ impl Pane {
                 let _ = tx.send(Loaded { seq, entries, space: None });
                 return;
             }
+            if crate::recent::is_root(&dir) {
+                let _ = tx.send(Loaded { seq, entries: Ok(crate::recent::list()), space: None });
+                return;
+            }
             // An archive, or a folder in one.
             let inside = if dir.is_dir() { None } else { crate::inside::split(&dir) };
             let space = crate::platform::space(inside.as_ref().and_then(|i| i.0.parent()).unwrap_or(&dir));
@@ -268,7 +272,11 @@ impl Pane {
                 (cfg.show_hidden || !e.hidden) && (f.is_empty() || e.name.to_lowercase().contains(&f))
             })
             .collect();
-        vis.sort_by(|&a, &b| fsops::compare(&entries[a], &entries[b], cfg.sort, cfg.sort_asc, cfg.folders_first));
+        // (The files used lately come in their order.)
+        let lately = crate::recent::is_root(&self.cwd) && cfg.sort == crate::fsops::SortBy::Name;
+        if !lately {
+            vis.sort_by(|&a, &b| fsops::compare(&entries[a], &entries[b], cfg.sort, cfg.sort_asc, cfg.folders_first));
+        }
         self.visible = vis;
         let n = self.visible.len();
         self.anchor = self.anchor.filter(|&a| a < n);
@@ -331,7 +339,7 @@ impl Pane {
 
     pub fn up(&mut self, cfg: &Config) {
         // (Above a drive is "This PC"; above that, nothing.)
-        if crate::device::is_root(&self.cwd) {
+        if crate::device::is_root(&self.cwd) || crate::recent::is_root(&self.cwd) {
             return;
         }
         if self.cwd.parent().is_none() && self.cwd.is_dir() {

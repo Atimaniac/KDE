@@ -1347,6 +1347,15 @@ const PL: &[(&str, &str)] = &[
     ("{} is installed.", "Zainstalowano: {}."),
     ("{} is up to date.", "Zaktualizowano: {}."),
     ("{} was removed.", "Usunięto: {}."),
+    // Recent files
+    ("Recent", "Ostatnie"),
+    ("Recent files", "Ostatnie pliki"),
+    ("Take off this list", "Usuń z tej listy"),
+    ("Empty this list", "Wyczyść tę listę"),
+    ("Don't show recent files", "Nie pokazuj ostatnich plików"),
+    ("Taken off the list", "Usunięto z listy"),
+    ("The list is empty now", "Lista jest teraz pusta"),
+    ("No files were opened lately", "Ostatnio nie otwierano plików"),
     // Applets on the dock
     ("Applets on the panel", "Aplety na pasku"),
     ("Applets on the dock", "Aplety na doku"),

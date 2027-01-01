@@ -34,6 +34,8 @@ mod platform;
 #[cfg(windows)]
 mod popup;
 #[cfg(windows)]
+mod recent;
+#[cfg(windows)]
 mod recyclebin;
 #[cfg(windows)]
 mod renamebox;
