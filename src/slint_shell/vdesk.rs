@@ -63,7 +63,8 @@ fn alive(h: isize) -> bool {
 
 /// Our own desktops are in use (Explorer isn't running).
 pub fn active() -> bool {
-    !win::explorer_running()
+    // (Wine always has an explorer.exe.)
+    !win::explorer_running() || cfg!(debug_assertions) && std::env::var_os("DELFIN_DESKS").is_some()
 }
 
 impl Desks {
@@ -106,6 +107,11 @@ impl Desks {
         if self.hidden.len() != before {
             self.save();
         }
+    }
+
+    /// The windows of a desktop.
+    pub fn on(&self, desk: usize) -> Vec<isize> {
+        self.assign.iter().filter(|(_, d)| **d == desk).map(|(h, _)| *h).collect()
     }
 
     pub fn switch(&mut self, to: usize) {

@@ -76,6 +76,22 @@ pub fn source() -> Source {
     Source { path, changed, style, color, aspect: (W as f32 * h.max(1) as f32 / w.max(1) as f32).round() as u32 }
 }
 
+/// The wallpaper as it fills a screen of this size, sharp: width, height, RGBA.
+pub fn whole(s: &Source, w: u32, h: u32) -> (usize, usize, Vec<u8>) {
+    let img = (!s.path.is_empty())
+        .then(|| image::ImageReader::open(PathBuf::from(&s.path)).ok()?.with_guessed_format().ok()?.decode().ok())
+        .flatten();
+    let out = match img {
+        None => image::RgbImage::from_pixel(8, 8, image::Rgb(s.color)),
+        Some(img) => {
+            let how = image::imageops::FilterType::Triangle;
+            if s.style == "2" { img.resize_exact(w, h, how).to_rgb8() } else { img.resize_to_fill(w, h, how).to_rgb8() }
+        }
+    };
+    let px = out.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+    (out.width() as usize, out.height() as usize, px)
+}
+
 /// The wallpaper as it fills the screen, 256 pixels wide, blurred.
 pub fn make(s: &Source) -> image::RgbImage {
     let (w, h) = (W, s.aspect.clamp(16, 1024));

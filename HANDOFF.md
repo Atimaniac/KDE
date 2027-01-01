@@ -34,8 +34,16 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
 - Sprawdzone pod Wine 9 (obraz, mysz, kafelkowanie, skróty wysyłane jako WM_HOTKEY). **Nie na Windows**:
   przezroczyste rogi doku i okienek (kanał alfa przez DWM), prawdziwe skróty z klawiaturą, kilka monitorów,
   skala inna niż 100%, ramka na Windows 11, płynność przesuwania ciężkich programów.
-- Do zrobienia: stosy okien (Win+S), widok obszarów roboczych jak w COSMIC (teraz jest przegląd okien Delfina),
-  aplety dokładnie jak w oryginale (teraz okienka Delfina w kolorach COSMIC), własne katalogi w bibliotece.
+- Stosy: `tiling::Stack` (drzewo zna tylko okno z przodu), karty: `slint_shell/stackbars.rs`, za oknem chodzą w wątku
+  `shell/hint.rs` (`follow_stacks`). Karty leżą tuż *pod* oknem, 24 px wystają, 8 px wypełnia zaokrąglone rogi.
+- Obszary robocze: `slint_shell/workspaces.rs`; duże obrazy to miniatury DWM, małe to `State::shots` (`shell/shots.rs`:
+  zdjęcie aktywnego okna co 3 s, tylko w pamięci).
+- Okienka paska: `slint_shell/applets.rs` buduje wiersze, `ui/cosmic/applets.slint` je rysuje. Foldery biblioteki:
+  `shell/appfolders.rs` (`library.txt`). Tryb zasilania: `shell/powermode.rs`, Bluetooth: `shell/bt.rs`.
+- Próby w kompilacji testowej: `DELFIN_SAMPLE=1` (przykładowe sieci, Bluetooth, powiadomienia), `DELFIN_DESKS=1`
+  (obszary robocze obok explorer.exe).
+- Różnice od oryginału: zawsze cztery obszary (w COSMIC przybywa ich), kafelkowanie jedno dla wszystkich obszarów,
+  łączenie urządzeń Bluetooth w ustawieniach Windows, brak VPN w okienku sieci.
 
 ## Szybkość (pomysły z WinRust, własny kod)
 

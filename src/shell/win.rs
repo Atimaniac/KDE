@@ -56,6 +56,13 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     1
 }
 
+/// Every top-level window, front to back.
+pub fn all_windows() -> Vec<isize> {
+    let mut all: Vec<isize> = Vec::new();
+    unsafe { EnumWindows(Some(enum_cb), &mut all as *mut Vec<isize> as LPARAM) };
+    all
+}
+
 /// Windows that belong on a taskbar (same rules Explorer uses, roughly).
 pub fn task_windows(own_pid: u32) -> Vec<TaskWindow> {
     let mut all: Vec<isize> = Vec::new();

@@ -153,7 +153,7 @@ pub struct Extras {
     quick_fly: Fly,
     /// The height it was last given.
     quick_h: std::cell::Cell<f32>,
-    bright: quick::Brightness,
+    pub(super) bright: quick::Brightness,
     editing: bool,
     hidden_tiles: u16,
     tiles: Rc<VecModel<QuickTile>>,
@@ -164,7 +164,7 @@ pub struct Extras {
     centre: NotificationCentre,
     centre_fly: Fly,
     cards: Rc<VecModel<NotifCard>>,
-    notifier: notify::Notifier,
+    pub(super) notifier: notify::Notifier,
     pub dnd: bool,
     logos: HashMap<String, Image>,
     toast: ToastPopup,
@@ -734,7 +734,15 @@ impl Extras {
         self.centre.invoke_focus_keys();
     }
 
-    fn card(&mut self, t: &notify::Toast) -> NotifCard {
+    /// The cover of what plays.
+    pub(super) fn cover(&mut self, t: &media::Track) -> Option<Image> {
+        if self.art.as_ref().map(|a| a.0) != Some(t.art_gen) {
+            self.art = t.art.as_ref().and_then(|a| image_from_rgba(a.0, a.1, &a.2)).map(|i| (t.art_gen, i));
+        }
+        self.art.as_ref().filter(|a| a.0 == t.art_gen).map(|a| a.1.clone())
+    }
+
+    pub(super) fn card(&mut self, t: &notify::Toast) -> NotifCard {
         if !self.logos.contains_key(&t.aumid) {
             if let Some(img) = t.icon.as_ref().and_then(|i| image_from_rgba(i.0, i.1, &i.2)) {
                 self.logos.insert(t.aumid.clone(), img);
@@ -763,7 +771,7 @@ impl Extras {
         );
     }
 
-    fn show_bell(&self, s: &State) {
+    pub(super) fn show_bell(&self, s: &State) {
         if let Some(p) = s.panels.first() {
             p.ui.set_unread(self.notifier.count() as i32);
             p.ui.set_dnd(self.dnd);
@@ -772,7 +780,7 @@ impl Extras {
 
     /// Open what a notification is about (`button`: do what that button says),
     /// and drop it.
-    fn open_notification(&mut self, s: &State, t: &notify::Toast, button: Option<usize>) {
+    pub(super) fn open_notification(&mut self, s: &State, t: &notify::Toast, button: Option<usize>) {
         if t.id != 0 {
             self.notifier.remove(t.id);
         }

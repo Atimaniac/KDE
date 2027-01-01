@@ -1,0 +1,947 @@
+//! The pop-ups of COSMIC's panel, with the contents and the order of its
+//! applets. What they show is made into rows here, four times a second while
+//! one is open; only rows that changed are touched, so a slider keeps its grip.
+
+use super::extras::{self, Extras};
+use super::flyouts::{Anchor, Fly};
+use super::{AppletDay, AppletRow, CosmicApplet, State};
+use crate::i18n::{tr, trf};
+use crate::shell::powermode::{self, Mode};
+use crate::shell::{audio, bt, quick, win};
+use chrono::Datelike;
+use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Sound,
+    Network,
+    Bluetooth,
+    Battery,
+    Notifications,
+    Tiling,
+    Session,
+    Calendar,
+}
+
+const LINE: i32 = 0;
+const SWITCH: i32 = 1;
+const ITEM: i32 = 2;
+const SLIDER: i32 = 3;
+const TEXTS: i32 = 4;
+const MEDIA: i32 = 5;
+const POWER: i32 = 6;
+const PASSWORD: i32 = 7;
+const CARD: i32 = 8;
+const SIGN: i32 = 9;
+const CALENDAR: i32 = 10;
+const RIGHT: i32 = 11;
+const SMALL: i32 = 12;
+const ANSWER: i32 = 13;
+
+// What a row does.
+const SETTINGS: i32 = 1;
+const OUT: i32 = 2;
+const IN: i32 = 3;
+const OUTS: i32 = 4;
+const INS: i32 = 5;
+const PLAYER: i32 = 6;
+const AIRPLANE: i32 = 7;
+const WIFI: i32 = 8;
+const OTHERS: i32 = 9;
+const SECRET: i32 = 10;
+const RADIO: i32 = 11;
+const DEVICES: i32 = 12;
+const BRIGHT: i32 = 13;
+const DND: i32 = 14;
+const CLEAR: i32 = 15;
+const TILE: i32 = 16;
+const HINT: i32 = 17;
+const LOCK: i32 = 18;
+const LEAVE: i32 = 19;
+const ENDING: i32 = 20;
+const MODE: i32 = 30;
+// From here on with a number.
+const DEVICE: i32 = 1000;
+const NET: i32 = 2000;
+const GROUP: i32 = 3000;
+const GROUP_CLEAR: i32 = 4000;
+/// Notifications have numbers of their own, of any size.
+const TOAST: i32 = 1 << 20;
+
+/// What takes a moment to find out: read on another thread.
+#[derive(Default, Clone)]
+struct Slow {
+    radio: Option<bool>,
+    devices: Vec<bt::Device>,
+    adapters: Vec<crate::settings::sys::Adapter>,
+    mode: Option<Mode>,
+}
+
+struct Applet {
+    ui: CosmicApplet,
+    fly: Fly,
+    kind: Kind,
+    at: Option<Anchor>,
+    state: std::rc::Weak<RefCell<State>>,
+    extra: std::rc::Weak<RefCell<Extras>>,
+    rows: Rc<VecModel<AppletRow>>,
+    height: f32,
+    slow: Arc<Mutex<Slow>>,
+    asked: Option<Instant>,
+    input: Option<quick::Volume>,
+    /// Lists that were opened: of devices, networks, notifications of a program.
+    open_list: i32,
+    groups: HashSet<String>,
+    joining: Option<quick::Net>,
+    /// Asked to log out, restart or shut down: which, when.
+    ending: Option<(usize, Instant)>,
+    /// The devices, networks and programs behind the rows' numbers.
+    outs: Vec<audio::Device>,
+    ins: Vec<audio::Device>,
+    nets: Vec<quick::Net>,
+    apps: Vec<String>,
+    day: chrono::NaiveDate,
+}
+
+thread_local! {
+    static APPLET: RefCell<Option<Rc<RefCell<Applet>>>> = const { RefCell::new(None) };
+}
+
+fn applet() -> Option<Rc<RefCell<Applet>>> {
+    APPLET.with(|a| a.borrow().clone())
+}
+
+/// Is there a Bluetooth radio, and is it on? (Looked up now and then.)
+static RADIO_NOW: Mutex<Option<bool>> = Mutex::new(None);
+
+pub fn radio() -> Option<bool> {
+    #[cfg(debug_assertions)]
+    if sample() {
+        return Some(true);
+    }
+    *RADIO_NOW.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub fn look_for_radio() {
+    std::thread::spawn(|| {
+        let r = crate::settings::sys::bluetooth();
+        *RADIO_NOW.lock().unwrap_or_else(|p| p.into_inner()) = r;
+    });
+}
+
+pub fn is_open() -> bool {
+    applet().is_some_and(|a| a.try_borrow().map_or(true, |a| a.fly.open))
+}
+
+pub fn close() {
+    if let Some(a) = applet() {
+        if let Ok(mut a) = a.try_borrow_mut() {
+            a.close();
+        }
+    }
+}
+
+/// A button of the panel was clicked (or rested on, while another one's is open).
+pub fn toggle(kind: Kind, panel: usize, state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) {
+    let a = match applet() {
+        Some(a) => a,
+        None => match make(state, extra) {
+            Ok(a) => a,
+            Err(e) => return crate::shell::shell_log(&format!("applets: {e}")),
+        },
+    };
+    let mut a = a.borrow_mut();
+    let same = a.fly.open && a.kind == kind;
+    a.close();
+    if !same {
+        a.open(kind, panel);
+    }
+}
+
+/// Four times a second.
+pub fn tick(s: &State, x: &mut Extras) {
+    let Some(a) = applet() else { return };
+    let Ok(mut a) = a.try_borrow_mut() else { return };
+    if !a.fly.open {
+        return;
+    }
+    if a.fly.lost_focus() {
+        return a.close_with(s);
+    }
+    if let Some((i, since)) = a.ending {
+        if since.elapsed() >= Duration::from_secs(60) {
+            a.close_with(s);
+            return extras::power(i);
+        }
+    }
+    if a.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+        a.ask();
+    }
+    a.show(s, x);
+}
+
+fn make(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) -> Result<Rc<RefCell<Applet>>, slint::PlatformError> {
+    let ui = CosmicApplet::new()?;
+    crate::glass::dress(&ui);
+    let rows = Rc::new(VecModel::<AppletRow>::default());
+    ui.set_rows(ModelRc::from(rows.clone()));
+    ui.set_weekdays(crate::ui::list((0..7).map(|d| crate::i18n::weekday_short(d).into()).collect()));
+    ui.set_password_label(tr("Enter the password or encryption key").into());
+    ui.set_cancel_text(tr("Cancel").into());
+    ui.set_connect_text(tr("Connect").into());
+    let a = Rc::new(RefCell::new(Applet {
+        ui,
+        fly: Fly::new("Delfin COSMIC Applet (Slint)"),
+        kind: Kind::Sound,
+        at: None,
+        state: Rc::downgrade(state),
+        extra: Rc::downgrade(extra),
+        rows,
+        height: 0.0,
+        slow: Arc::default(),
+        asked: None,
+        input: None,
+        open_list: 0,
+        groups: HashSet::new(),
+        joining: None,
+        ending: None,
+        outs: Vec::new(),
+        ins: Vec::new(),
+        nets: Vec::new(),
+        apps: Vec::new(),
+        day: chrono::Local::now().date_naive(),
+    }));
+    let b = a.borrow();
+    macro_rules! on {
+        ($name:ident, |$a:ident, $s:ident, $x:ident $(, $arg:ident)*| $body:expr) => {{
+            let weak = Rc::downgrade(&a);
+            b.ui.$name(move |$($arg),*| {
+                let Some(a) = weak.upgrade() else { return };
+                let Ok(mut $a) = a.try_borrow_mut() else { return };
+                let (Some(s), Some(x)) = ($a.state.upgrade(), $a.extra.upgrade()) else { return };
+                #[allow(unused_mut)]
+                let (Ok(mut $s), Ok(mut $x)) = (s.try_borrow_mut(), x.try_borrow_mut()) else { return };
+                $body;
+                if $a.fly.open {
+                    $a.show(&$s, &mut $x);
+                }
+                super::show_status(&$s);
+            });
+        }};
+    }
+    on!(on_clicked, |a, s, x, id| a.clicked(&mut s, &mut x, id));
+    on!(on_toggled, |a, s, x, id, on| a.toggled(&mut s, &mut x, id, on));
+    on!(on_slid, |a, s, x, id, v| a.slid(&s, &x, id, v));
+    on!(on_part, |a, s, x, id, k| a.part(&s, &mut x, id, k));
+    on!(on_typed, |a, s, x, _id, text| {
+        let _ = &mut x;
+        if let Some(n) = a.joining.take() {
+            s.wifi.connect(n, Some(text.to_string()));
+        }
+    });
+    let weak = Rc::downgrade(&a);
+    b.ui.on_close_requested(move || {
+        if let Some(mut a) = weak.upgrade().as_ref().and_then(|a| a.try_borrow_mut().ok()) {
+            a.close();
+        }
+    });
+    drop(b);
+    APPLET.with(|x| *x.borrow_mut() = Some(a.clone()));
+    Ok(a)
+}
+
+fn row(kind: i32, id: i32, text: &str) -> AppletRow {
+    AppletRow { kind, id, text: text.into(), ..Default::default() }
+}
+
+fn line() -> AppletRow {
+    row(LINE, 0, "")
+}
+
+fn wifi_sign(signal: u32) -> &'static str {
+    match signal {
+        75.. => "WifiFull",
+        50.. => "WifiGood",
+        25.. => "WifiOk",
+        _ => "WifiWeak",
+    }
+}
+
+fn speaker_sign(v: i32, muted: bool) -> &'static str {
+    match v {
+        _ if muted => "VolumeMuted",
+        0 => "VolumeMuted",
+        1..=32 => "VolumeLow",
+        33..=65 => "VolumeMedium",
+        _ => "VolumeHigh",
+    }
+}
+
+fn mic_sign(v: i32, muted: bool) -> &'static str {
+    match v {
+        _ if muted => "MicMuted",
+        0 => "MicMuted",
+        1..=32 => "MicLow",
+        33..=65 => "MicMedium",
+        _ => "MicHigh",
+    }
+}
+
+/// The battery's icon on the panel and in its pop-up.
+pub fn battery_sign(percent: u8, charging: bool) -> String {
+    let level = match percent {
+        90.. => 100,
+        65.. => 80,
+        35.. => 50,
+        15.. => 20,
+        _ => 10,
+    };
+    format!("{}{level}", if charging { "Charging" } else { "Battery" })
+}
+
+fn speed(bits: u64) -> String {
+    let mbit = bits as f64 / 1e6;
+    if bits == 0 || bits == u64::MAX {
+        String::new()
+    } else if mbit >= 1000.0 {
+        format!("{} Gb/s", (mbit / 100.0).round() / 10.0)
+    } else {
+        format!("{} Mb/s", mbit.round())
+    }
+}
+
+fn settings_page(k: Kind) -> &'static str {
+    match k {
+        Kind::Sound => "ms-settings:sound",
+        Kind::Network => "ms-settings:network",
+        Kind::Bluetooth => "ms-settings:bluetooth",
+        Kind::Battery => "ms-settings:powersleep",
+        Kind::Notifications => "ms-settings:notifications",
+        Kind::Tiling => "ms-settings:personalization",
+        Kind::Session => "ms-settings:",
+        Kind::Calendar => "ms-settings:dateandtime",
+    }
+}
+
+impl Applet {
+    fn open(&mut self, kind: Kind, panel: usize) {
+        let (Some(state), Some(extra)) = (self.state.upgrade(), self.extra.upgrade()) else { return };
+        let (Ok(s), Ok(mut x)) = (state.try_borrow(), extra.try_borrow_mut()) else { return };
+        let Some(at) = Anchor::of(&s, panel) else { return };
+        self.kind = kind;
+        self.at = Some(at);
+        self.open_list = 0;
+        self.groups.clear();
+        self.joining = None;
+        self.ending = None;
+        self.day = chrono::Local::now().date_naive();
+        if kind == Kind::Sound {
+            self.input = quick::Volume::open_input();
+        }
+        if kind == Kind::Network {
+            s.wifi.set_active(true);
+        }
+        self.ask();
+        self.rows.set_vec(Vec::new());
+        self.height = 0.0;
+        self.show(&s, &mut x);
+        let _ = self.ui.show();
+        self.fly.shown();
+        self.ui.invoke_focus_keys();
+        // (Texts are only measured once it has a window.)
+        self.fit();
+    }
+
+    fn close(&mut self) {
+        if self.fly.open {
+            self.fly.closing();
+            let _ = self.ui.hide();
+            if let Some(s) = self.state.upgrade() {
+                if let Ok(s) = s.try_borrow() {
+                    s.wifi.set_active(false);
+                };
+            }
+        }
+        self.joining = None;
+        self.ending = None;
+        self.input = None;
+    }
+
+    fn ask(&mut self) {
+        self.asked = Some(Instant::now());
+        let (slow, kind) = (self.slow.clone(), self.kind);
+        if !matches!(kind, Kind::Network | Kind::Bluetooth | Kind::Battery) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let mut new = slow.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            match kind {
+                Kind::Network => {
+                    new.adapters = crate::settings::sys::adapters();
+                    new.radio = crate::settings::sys::bluetooth();
+                }
+                Kind::Bluetooth => {
+                    new.radio = crate::settings::sys::bluetooth();
+                    new.devices = bt::devices();
+                }
+                _ => new.mode = powermode::get(),
+            }
+            *slow.lock().unwrap_or_else(|p| p.into_inner()) = new;
+        });
+    }
+
+    fn show(&mut self, s: &State, x: &mut Extras) {
+        #[allow(unused_mut)]
+        let mut slow = self.slow.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        #[cfg(debug_assertions)]
+        if sample() {
+            slow.radio = Some(true);
+            slow.devices = [("WH-1000XM5", true, "Headphones"), ("MX Master 3S", true, "Mouse"), ("Galaxy S25 Ultra", false, "Phone")].map(|(n, connected, sign)| bt::Device { name: n.into(), connected, sign }).to_vec();
+            slow.mode = Some(Mode::Balanced);
+        }
+        let rows = match self.kind {
+            Kind::Sound => self.sound(s, x),
+            Kind::Network => self.network(s, &slow),
+            Kind::Bluetooth => self.bluetooth(&slow),
+            Kind::Battery => self.battery(x, &slow),
+            Kind::Notifications => self.notifications(x),
+            Kind::Tiling => self.tiling(s),
+            Kind::Session => self.session(),
+            Kind::Calendar => self.calendar(),
+        };
+        let same_kinds = rows.len() == self.rows.row_count() && rows.iter().zip(self.rows.iter()).all(|(a, b)| a.kind == b.kind && a.id == b.id);
+        if same_kinds {
+            for (i, r) in rows.into_iter().enumerate() {
+                if self.rows.row_data(i).as_ref() != Some(&r) {
+                    self.rows.set_row_data(i, r);
+                }
+            }
+        } else {
+            self.rows.set_vec(rows);
+        }
+        self.fit();
+    }
+
+    /// As high as what is in it, on the edge the panel is at.
+    fn fit(&mut self) {
+        let Some(at) = self.at else { return };
+        let l = super::cosmic::layout();
+        let [_, top, _, bottom] = l.taken();
+        let most = (at.monitor[3] - at.monitor[1]) as f32 / at.scale - top - bottom - 8.0;
+        let h = self.ui.get_wanted_height().clamp(40.0, most.clamp(40.0, 1000.0));
+        if (h - self.height).abs() > 0.5 {
+            self.height = h;
+            let w = self.ui.window();
+            w.set_size(slint::LogicalSize::new(360.0, h));
+            w.set_position(at.place(360.0, h, Some(at.x)));
+        }
+    }
+
+    // ------------------------------------------------------------- the rows
+
+    fn sound(&mut self, s: &State, x: &mut Extras) -> Vec<AppletRow> {
+        let level = |v: &quick::Volume| ((v.level() * 100.0).round() as i32, v.muted());
+        let (out, out_muted) = s.volume.as_ref().map(level).unwrap_or((0, true));
+        let (inn, in_muted) = self.input.as_ref().map(level).unwrap_or((0, true));
+        self.outs = audio::devices(true);
+        self.ins = audio::devices(false);
+        let slider = |id: i32, v: i32, sign: &str| AppletRow { sign: sign.into(), value: v, right: format!("{v}%").into(), ..row(SLIDER, id, "") };
+        let mut r = vec![slider(OUT, out, speaker_sign(out, out_muted)), slider(IN, inn, mic_sign(inn, in_muted)), line()];
+        for (id, head, list, first) in [(OUTS, tr("Output"), &self.outs, 0), (INS, tr("Input"), &self.ins, 500)] {
+            let now = list.iter().find(|d| d.default).map_or(tr("No device selected"), |d| d.name.as_str());
+            r.push(AppletRow { sub: now.into(), ..row(ITEM, id, head) });
+            if self.open_list == id {
+                r.extend(list.iter().enumerate().map(|(i, d)| AppletRow { indent: true, ..row(ITEM, DEVICE + first + i as i32, &d.name) }));
+            }
+        }
+        if let Some(t) = x.media.current().filter(|t| !t.title.is_empty()) {
+            let cut = |s: &str, n: usize| if s.chars().count() > n { s.chars().take(n - 2).collect::<String>() + "…" } else { s.to_string() };
+            let art: Option<Image> = x.cover(&t);
+            r.push(line());
+            r.push(AppletRow {
+                sub: if t.artist.is_empty() { tr("Unknown artist").into() } else { cut(&t.artist, 27).into() },
+                has_picture: art.is_some(),
+                picture: art.unwrap_or_default(),
+                on: t.playing,
+                ..row(MEDIA, PLAYER, &cut(&t.title, 32))
+            });
+        }
+        r.extend([line(), row(ITEM, SETTINGS, tr("Sound settings…"))]);
+        r
+    }
+
+    fn network(&mut self, s: &State, slow: &Slow) -> Vec<AppletRow> {
+        let mut r = Vec::new();
+        #[cfg_attr(debug_assertions, allow(unused_mut))]
+        let (present, on, mut nets, status) = {
+            let w = s.wifi.state.lock().unwrap_or_else(|p| p.into_inner());
+            (w.present, w.radio_on, w.networks.clone(), w.status.clone())
+        };
+        #[cfg(debug_assertions)]
+        let (present, on, mut nets, status) = if sample() { (true, true, sample_nets(), status) } else { (present, on, nets, status) };
+        let address = |wifi: bool| slow.adapters.iter().find(|a| a.up && a.wifi == wifi && !a.gateway.is_empty());
+        if let Some(name) = &s.wired {
+            let a = address(false);
+            r.push(AppletRow {
+                sign: "Wired".into(),
+                sign_size: 40.0,
+                sub: a.and_then(|a| a.ipv4.first()).map(|ip| trf("IPv4 address: {}", &[ip])).unwrap_or_default().into(),
+                right: a.map(|a| speed(a.speed)).filter(|v| !v.is_empty()).unwrap_or_else(|| tr("Connected").into()).into(),
+                ..row(TEXTS, 0, name)
+            });
+            r.push(line());
+        }
+        let airplane = present && !on && slow.radio != Some(true);
+        if present {
+            r.push(AppletRow { on: airplane, ..row(SWITCH, AIRPLANE, tr("Airplane mode")) });
+            r.push(line());
+            r.push(AppletRow { on, ..row(SWITCH, WIFI, tr("Wi-Fi")) });
+        } else if s.wired.is_none() {
+            r.push(AppletRow { sign: "Offline".into(), sign_size: 40.0, ..row(SIGN, 0, tr("Not connected")) });
+        }
+        if airplane {
+            r.push(line());
+            r.push(AppletRow {
+                sign: "Airplane".into(),
+                sign_size: 48.0,
+                sub: tr("Turn it off to use Wi-Fi and Bluetooth.").into(),
+                ..row(SIGN, 0, tr("Airplane mode is on"))
+            });
+        } else if on {
+            r.push(line());
+            nets.sort_by_key(|n| (!n.connected, n.profile.is_empty(), std::cmp::Reverse(n.signal)));
+            let net = |i: usize, n: &quick::Net| AppletRow { sign: wifi_sign(n.signal).into(), ..row(ITEM, NET + i as i32, &n.ssid) };
+            for (i, n) in nets.iter().enumerate().filter(|(_, n)| n.connected || !n.profile.is_empty()) {
+                r.push(AppletRow {
+                    sub: if n.connected { address(true).and_then(|a| a.ipv4.first()).map(|ip| trf("IPv4 address: {}", &[ip])).unwrap_or_default().into() } else { "".into() },
+                    right: if n.connected { tr("Connected").into() } else { "".into() },
+                    ..net(i, n)
+                });
+            }
+            if r.last().is_some_and(|l| l.kind != LINE) {
+                r.push(line());
+            }
+            if !status.is_empty() {
+                r.push(row(SMALL, 0, &status));
+            }
+            let open = self.open_list == OTHERS;
+            r.push(AppletRow { arrow: if open { 2 } else { 1 }, ..row(ITEM, OTHERS, tr("Visible wireless networks")) });
+            if let Some(n) = self.joining.as_ref().filter(|_| open) {
+                r.push(AppletRow { sign: wifi_sign(n.signal).into(), ..row(PASSWORD, SECRET, &n.ssid) });
+            } else if open {
+                r.extend(nets.iter().enumerate().filter(|(_, n)| !n.connected && n.profile.is_empty()).map(|(i, n)| net(i, n)));
+            }
+        }
+        self.nets = nets;
+        r.extend([line(), row(ITEM, SETTINGS, tr("Network settings…"))]);
+        r
+    }
+
+    fn bluetooth(&mut self, slow: &Slow) -> Vec<AppletRow> {
+        let on = slow.radio == Some(true);
+        let mut r = vec![AppletRow { on, ..row(SWITCH, RADIO, tr("Bluetooth")) }];
+        if on {
+            let device = |d: &bt::Device| AppletRow {
+                sign: d.sign.into(),
+                sign_size: 16.0,
+                right: if d.connected { tr("Connected").into() } else { "".into() },
+                ..row(ITEM, SETTINGS, &d.name)
+            };
+            let connected: Vec<_> = slow.devices.iter().filter(|d| d.connected).map(device).collect();
+            if !connected.is_empty() {
+                r.push(line());
+                r.extend(connected);
+            }
+            r.push(line());
+            let open = self.open_list == DEVICES;
+            r.push(AppletRow { arrow: if open { 2 } else { 1 }, ..row(ITEM, DEVICES, tr("Other Bluetooth devices")) });
+            if open {
+                r.extend(slow.devices.iter().filter(|d| !d.connected).map(device));
+            }
+        }
+        r.extend([line(), row(ITEM, SETTINGS, tr("Bluetooth settings…"))]);
+        r
+    }
+
+    fn battery(&mut self, x: &mut Extras, slow: &Slow) -> Vec<AppletRow> {
+        let mut r = Vec::new();
+        if let Some((percent, charging)) = quick::battery() {
+            let left = quick::battery_left().filter(|_| !charging);
+            let sub = match left {
+                Some(s) => trf("{} until empty ({}%)", &[&if s >= 3600 { format!("{} h {} min", s / 3600, s % 3600 / 60) } else { format!("{} min", s / 60) }, &percent]),
+                None => format!("{percent}%"),
+            };
+            r.push(AppletRow { sign: battery_sign(percent, charging).into(), sub: sub.into(), ..row(TEXTS, 0, tr("Battery")) });
+            r.push(line());
+        }
+        for (i, (m, name, about)) in [
+            (Mode::Saver, tr("Power saver"), tr("Less power use, less performance.")),
+            (Mode::Balanced, tr("Balanced"), tr("Standard performance and battery use.")),
+            (Mode::Fast, tr("High performance"), tr("High performance and more power use.")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            r.push(AppletRow { sub: about.into(), check: slow.mode == Some(m), ..row(ITEM, MODE + i as i32, name) });
+        }
+        r.push(line());
+        if let Some(b) = *x.bright.value.lock().unwrap_or_else(|p| p.into_inner()) {
+            let sign = if b < 33 { "BrightLow" } else if b < 66 { "BrightMedium" } else { "BrightHigh" };
+            r.push(AppletRow { sign: sign.into(), value: b as i32, right: format!("{b}%").into(), ..row(SLIDER, BRIGHT, "") });
+            r.push(line());
+        }
+        r.push(row(ITEM, SETTINGS, tr("Power and battery settings…")));
+        r
+    }
+
+    fn notifications(&mut self, x: &mut Extras) -> Vec<AppletRow> {
+        let mut r = vec![AppletRow { on: x.dnd, ..row(SWITCH, DND, tr("Do not disturb")) }, line()];
+        let all = x.notifier.all();
+        #[cfg(debug_assertions)]
+        let all = if sample() { sample_toasts() } else { all };
+        self.apps = Vec::new();
+        for t in &all {
+            if !self.apps.contains(&t.app) {
+                self.apps.push(t.app.clone());
+            }
+        }
+        if all.is_empty() {
+            let allowed = x.notifier.allowed();
+            r.push(AppletRow {
+                sign: "Bell".into(),
+                sign_size: 40.0,
+                sub: if allowed { "".into() } else { tr("Windows doesn't let Delfin read notifications (Settings › Privacy › Notifications).").into() },
+                ..row(SIGN, 0, tr("No notifications"))
+            });
+            return r;
+        }
+        r.push(row(RIGHT, CLEAR, tr("Clear all notifications")));
+        for (g, app) in self.apps.iter().enumerate() {
+            // (Newest first; of each program only that one until asked for more.)
+            let of: Vec<_> = all.iter().filter(|t| t.app == *app).collect();
+            let open = self.groups.contains(app);
+            for t in of.iter().take(if open { usize::MAX } else { 1 }) {
+                let c = x.card(t);
+                r.push(AppletRow {
+                    kind: CARD,
+                    id: TOAST + t.id as i32,
+                    sign: c.app,
+                    right: c.when,
+                    text: c.title,
+                    sub: c.body,
+                    picture: c.icon,
+                    has_picture: c.has_icon,
+                    actions: c.actions,
+                    ..Default::default()
+                });
+            }
+            if of.len() > 1 {
+                r.push(row(RIGHT, GROUP + g as i32, &if open { tr("Show less").to_string() } else { trf("Show {} more", &[&(of.len() - 1)]) }));
+                if open {
+                    r.push(row(RIGHT, GROUP_CLEAR + g as i32, tr("Clear group")));
+                }
+            }
+        }
+        r
+    }
+
+    fn tiling(&mut self, s: &State) -> Vec<AppletRow> {
+        let key = |text: &str, keys: &str| AppletRow { right: keys.into(), ..row(TEXTS, 0, text) };
+        vec![
+            AppletRow { on: s.tiler.on, ..row(SWITCH, TILE, tr("Tile windows automatically")) },
+            line(),
+            key(tr("Navigate windows"), tr("Win + arrows")),
+            key(tr("Move window"), tr("Shift + Win + arrows")),
+            key(tr("Toggle floating window"), "Win + G"),
+            key(tr("Stack windows"), "Win + S"),
+            line(),
+            AppletRow { on: s.look.active_hint, ..row(SWITCH, HINT, tr("Outline of the active window")) },
+            line(),
+            row(ITEM, SETTINGS, tr("Window settings…")),
+        ]
+    }
+
+    fn session(&mut self) -> Vec<AppletRow> {
+        if let Some((i, since)) = self.ending {
+            let left = 60u64.saturating_sub(since.elapsed().as_secs());
+            let (sign, ask, does) = match i {
+                1 => ("LogOut", tr("Close all apps and log out?"), trf("You will be logged out in {} s.", &[&left])),
+                2 => ("Reboot", tr("Restart now?"), trf("The PC will restart in {} s.", &[&left])),
+                _ => ("Shutdown", tr("Shut down now?"), trf("The PC will shut down in {} s.", &[&left])),
+            };
+            return vec![
+                AppletRow { sign: sign.into(), sign_size: 40.0, sub: does.into(), ..row(SIGN, 0, ask) },
+                AppletRow { actions: crate::ui::list(vec![tr("Cancel").into(), match i { 1 => tr("Log Out"), 2 => tr("Restart"), _ => tr("Turn off") }.into()]), ..row(ANSWER, ENDING, "") },
+            ];
+        }
+        vec![
+            row(ITEM, SETTINGS, tr("Settings…")),
+            line(),
+            AppletRow { sign: "Lock".into(), right: "Win + L".into(), ..row(ITEM, LOCK, tr("Lock screen")) },
+            AppletRow { sign: "LogOut".into(), ..row(ITEM, LEAVE, tr("Log Out")) },
+            line(),
+            AppletRow { actions: crate::ui::list([tr("Sleep"), tr("Restart"), tr("Shut Down")].map(Into::into).to_vec()), ..row(POWER, ENDING, "") },
+        ]
+    }
+
+    fn calendar(&mut self) -> Vec<AppletRow> {
+        let today = chrono::Local::now().date_naive();
+        let first = self.day.with_day(1).unwrap_or(self.day);
+        let start = first - chrono::Duration::days(first.weekday().num_days_from_monday() as i64);
+        let days: Vec<AppletDay> = (0..42)
+            .map(|i| start + chrono::Duration::days(i))
+            .map(|d| AppletDay { day: d.day() as i32, other: d.month() != self.day.month(), today: d == today, chosen: d == self.day })
+            .collect();
+        if self.ui.get_days().iter().ne(days.iter().cloned()) {
+            self.ui.set_days(crate::ui::list(days));
+        }
+        let name = crate::i18n::weekday_name(self.day.weekday().num_days_from_monday());
+        let date = format!("{} {} {}", self.day.day(), crate::i18n::month_in_date(self.day.month()), self.day.year());
+        vec![AppletRow { sub: name.into(), ..row(CALENDAR, 0, &date) }, line(), row(ITEM, SETTINGS, tr("Date, time and calendar settings…"))]
+    }
+
+    // ------------------------------------------------------------- what they do
+
+    fn clicked(&mut self, s: &mut State, x: &mut Extras, id: i32) {
+        let list = |a: &mut Self, id: i32| a.open_list = if a.open_list == id { 0 } else { id };
+        match id {
+            SETTINGS => {
+                self.close_with(s);
+                win::shell_open(settings_page(self.kind));
+            }
+            OUT => {
+                if let Some(v) = &s.volume {
+                    v.set_muted(!v.muted());
+                }
+            }
+            IN => {
+                if let Some(v) = &self.input {
+                    v.set_muted(!v.muted());
+                }
+            }
+            OUTS | INS | OTHERS | DEVICES => {
+                self.joining = None;
+                list(self, id);
+            }
+            PLAYER => {
+                self.close_with(s);
+                x.media_do(s, 4);
+            }
+            SECRET => self.joining = None,
+            CLEAR => {
+                x.notifier.clear();
+                x.show_bell(s);
+            }
+            LOCK => {
+                self.close_with(s);
+                extras::power(0);
+            }
+            LEAVE => self.ending = Some((1, Instant::now())),
+            MODE..=32 => {
+                let m = [Mode::Saver, Mode::Balanced, Mode::Fast][(id - MODE) as usize];
+                let slow = self.slow.clone();
+                slow.lock().unwrap_or_else(|p| p.into_inner()).mode = Some(m);
+                std::thread::spawn(move || {
+                    powermode::set(m);
+                    let now = powermode::get();
+                    slow.lock().unwrap_or_else(|p| p.into_inner()).mode = now;
+                });
+            }
+            TOAST.. => {
+                let t = x.notifier.all().into_iter().find(|t| t.id as i32 == id - TOAST);
+                self.close_with(s);
+                if let Some(t) = t {
+                    x.open_notification(s, &t, None);
+                }
+            }
+            GROUP_CLEAR.. => {
+                if let Some(app) = self.apps.get((id - GROUP_CLEAR) as usize) {
+                    x.notifier.all().iter().filter(|t| t.app == *app).for_each(|t| x.notifier.remove(t.id));
+                    x.show_bell(s);
+                }
+            }
+            GROUP.. => {
+                if let Some(app) = self.apps.get((id - GROUP) as usize).cloned() {
+                    if !self.groups.remove(&app) {
+                        self.groups.insert(app);
+                    }
+                }
+            }
+            NET.. => {
+                let Some(n) = self.nets.get((id - NET) as usize).cloned() else { return };
+                if n.connected {
+                    s.wifi.disconnect();
+                } else if !n.secured || !n.profile.is_empty() {
+                    s.wifi.connect(n, None);
+                } else if n.security().is_none() {
+                    // Of a company or school: Windows asks for name and certificate.
+                    self.close_with(s);
+                    win::shell_open("ms-settings:network-wifi");
+                } else {
+                    self.joining = Some(n);
+                }
+            }
+            DEVICE.. => {
+                let i = (id - DEVICE) as usize;
+                let d = if i >= 500 { self.ins.get(i - 500) } else { self.outs.get(i) };
+                if let Some(d) = d {
+                    audio::set_default(&d.id);
+                    self.open_list = 0;
+                    if i >= 500 {
+                        self.input = quick::Volume::open_input();
+                    } else {
+                        s.volume = quick::Volume::open();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// (The state is borrowed already.)
+    fn close_with(&mut self, s: &State) {
+        s.wifi.set_active(false);
+        self.close();
+    }
+
+    fn toggled(&mut self, s: &mut State, x: &mut Extras, id: i32, on: bool) {
+        let radio = |slow: Arc<Mutex<Slow>>, on: bool| {
+            std::thread::spawn(move || {
+                let ok = crate::settings::sys::set_bluetooth(on);
+                let now = if ok { Some(on) } else { crate::settings::sys::bluetooth() };
+                slow.lock().unwrap_or_else(|p| p.into_inner()).radio = now;
+                *RADIO_NOW.lock().unwrap_or_else(|p| p.into_inner()) = now;
+            });
+        };
+        match id {
+            AIRPLANE => {
+                s.wifi.set_radio(!on);
+                if radio_known(&self.slow) {
+                    radio(self.slow.clone(), !on);
+                }
+            }
+            WIFI => s.wifi.set_radio(on),
+            RADIO => radio(self.slow.clone(), on),
+            DND => {
+                x.dnd = on;
+                x.show_bell(s);
+            }
+            TILE => super::cosmic::set_tiling(s, on),
+            HINT => {
+                let mut c = crate::shell::panelcfg::PanelCfg::load();
+                c.active_hint = on;
+                c.save();
+                s.look.active_hint = on;
+                super::show_hint(s);
+            }
+            _ => {}
+        }
+    }
+
+    fn slid(&mut self, s: &State, x: &Extras, id: i32, v: i32) {
+        let set = |vol: &Option<quick::Volume>| {
+            if let Some(vol) = vol {
+                vol.set_level(v as f32 / 100.0);
+                if v > 0 && vol.muted() {
+                    vol.set_muted(false);
+                }
+            }
+        };
+        match id {
+            OUT => set(&s.volume),
+            IN => set(&self.input),
+            BRIGHT => x.bright.set(v.max(1) as u32),
+            _ => {}
+        }
+    }
+
+    fn part(&mut self, s: &State, x: &mut Extras, id: i32, k: i32) {
+        match id {
+            PLAYER => x.media_do(s, k),
+            ENDING if self.ending.is_some() => {
+                let i = self.ending.take().map_or(0, |e| e.0);
+                if k == 1 {
+                    self.close_with(s);
+                    extras::power(i);
+                }
+            }
+            ENDING if k == 0 => {
+                self.close_with(s);
+                std::thread::spawn(|| unsafe {
+                    windows_sys::Win32::System::Power::SetSuspendState(0, 0, 0);
+                });
+            }
+            ENDING => self.ending = Some((k as usize + 1, Instant::now())),
+            0 if k >= 100 => {
+                let first = self.day.with_day(1).unwrap_or(self.day);
+                let start = first - chrono::Duration::days(first.weekday().num_days_from_monday() as i64);
+                self.day = start + chrono::Duration::days((k - 100) as i64);
+            }
+            0 => {
+                let m = chrono::Months::new(1);
+                self.day = if k < 0 { self.day.checked_sub_months(m) } else { self.day.checked_add_months(m) }.unwrap_or(self.day);
+            }
+            TOAST.. => {
+                let t = x.notifier.all().into_iter().find(|t| t.id as i32 == id - TOAST);
+                let Some(t) = t else { return };
+                if k < 0 {
+                    x.notifier.remove(t.id);
+                    x.show_bell(s);
+                } else {
+                    self.close_with(s);
+                    x.open_notification(s, &t, Some(k as usize));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Something to look at where there is no hardware (test builds only).
+#[cfg(debug_assertions)]
+pub fn sample() -> bool {
+    std::env::var_os("DELFIN_SAMPLE").is_some()
+}
+
+#[cfg(debug_assertions)]
+fn sample_nets() -> Vec<quick::Net> {
+    [("Dom 5 GHz", "Dom 5 GHz", 88, true), ("Biuro", "Biuro", 60, false), ("Sąsiad", "", 40, false), ("Kawiarnia", "", 20, false)]
+        .map(|(ssid, profile, signal, connected)| quick::Net { ssid: ssid.into(), profile: profile.into(), signal, secured: true, connected, auth: 7, cipher: 4 })
+        .to_vec()
+}
+
+#[cfg(debug_assertions)]
+fn sample_toasts() -> Vec<crate::shell::notify::Toast> {
+    let now = chrono::Local::now().timestamp();
+    [("Discord", "Nowa wiadomość", "Gramy dziś wieczorem?", 120), ("Discord", "Ala", "Wysłała zdjęcie", 900), ("Aktualizacje", "Gotowe do instalacji", "Zapisz pracę i uruchom komputer ponownie, kiedy Ci pasuje. Potrwa to kilka minut.", 7300)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (app, title, body, ago))| crate::shell::notify::Toast { id: i as u32 + 1, app: app.into(), aumid: app.into(), title: title.into(), body: body.into(), time: now - ago, ..Default::default() })
+        .collect()
+}
+
+fn radio_known(slow: &Arc<Mutex<Slow>>) -> bool {
+    slow.lock().unwrap_or_else(|p| p.into_inner()).radio.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signs_and_speeds() {
+        assert_eq!(battery_sign(100, false), "Battery100");
+        assert_eq!(battery_sign(64, true), "Charging50");
+        assert_eq!(battery_sign(3, false), "Battery10");
+        assert_eq!(speed(1_000_000_000), "1 Gb/s");
+        assert_eq!(speed(2_500_000_000), "2.5 Gb/s");
+        assert_eq!(speed(866_700_000), "867 Mb/s");
+        assert_eq!(speed(0), "");
+        assert_eq!((speaker_sign(50, false), speaker_sign(50, true), mic_sign(0, false)), ("VolumeMedium", "VolumeMuted", "MicMuted"));
+    }
+}

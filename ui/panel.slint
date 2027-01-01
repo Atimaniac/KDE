@@ -5,7 +5,8 @@ import { ListView } from "std-widgets.slint";
 import { Backdrop, Theme } from "theme.slint";
 import { TaskItem, TrayItem, CosmicBar } from "cosmic/shell.slint";
 export { TaskItem, TrayItem }
-export { CosmicDock, CosmicTabs, TabItem, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, LibraryWords, MiniItem } from "cosmic/shell.slint";
+export { CosmicApplet, AppletRow, AppletDay } from "cosmic/applets.slint";
+export { CosmicDock, CosmicWorkspaces, DeskItem, DeskWindow, ViewItem, CosmicTabs, TabItem, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, LibraryWords, MiniItem } from "cosmic/shell.slint";
 
 // Windows that are not part of the panel (their own files).
 export { RenameDialog } from "dialogs.slint";
@@ -139,6 +140,10 @@ export component Panel inherits Window {
     callback workspaces();
     callback apps();
     callback tiling-left();
+    callback bluetooth-left();
+    callback battery-left();
+    in property <string> battery-sign;
+    in property <int> radio;
     callback power();
     in property <bool> slim;            // a dock: large icons, no titles
     in property <int> pulse;            // changed by the Rust side to be told again where the task buttons are
@@ -229,6 +234,8 @@ export component Panel inherits Window {
         unread: root.unread;
         dnd: root.dnd;
         tiling: root.tiling;
+        battery-sign: root.battery-sign;
+        radio: root.radio;
         icon: root.cosmic-icon;
         pad: root.cosmic-pad;
         letters: root.cosmic-letters;
@@ -242,6 +249,8 @@ export component Panel inherits Window {
         tray-choose => { root.tray-choose(); }
         kbd-left => { root.kbd-left(); }
         tiling-left => { root.tiling-left(); }
+        bluetooth-left => { root.bluetooth-left(); }
+        battery-left => { root.battery-left(); }
         volume-left => { root.volume-left(); }
         volume-middle => { root.volume-middle(); }
         volume-right => { root.volume-right(); }

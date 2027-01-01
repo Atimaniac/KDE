@@ -114,6 +114,8 @@ export component CosmicBar inherits Rectangle {
     in property <string> kbd-name;
     in property <int> unread;
     in property <bool> dnd;
+    in property <string> battery-sign;
+    in property <int> radio;             // Bluetooth: 0 none, 1 off, 2 on
     in property <bool> tiling;
     // Of the chosen size.
     in property <length> icon: 16px;
@@ -137,6 +139,8 @@ export component CosmicBar inherits Rectangle {
     callback volume-wheel(int);
     callback net-left();
     callback bell-left();
+    callback bluetooth-left();
+    callback battery-left();
     callback bell-right();
     callback power();
 
@@ -212,7 +216,9 @@ export component CosmicBar inherits Rectangle {
         if root.status: IconApplet {
             icon: root.icon;
             pad: root.pad;
-            left => { root.tiling-left(); }
+            watch: root.popup-open && root.opened != 5;
+            rested => { root.opened = 5; root.tiling-left(); }
+            left => { root.opened = 5; root.tiling-left(); }
             if root.tiling: TilingOnIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.tiling: TilingOffIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
@@ -231,6 +237,15 @@ export component CosmicBar inherits Rectangle {
             if !root.muted && root.volume >= 33 && root.volume < 66: VolumeMediumIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.muted && root.volume >= 66: VolumeHighIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
+        if root.status && root.radio > 0: IconApplet {
+            icon: root.icon;
+            pad: root.pad;
+            label: "Bluetooth";
+            watch: root.popup-open && root.opened != 6;
+            rested => { root.opened = 6; root.bluetooth-left(); }
+            left => { root.opened = 6; root.bluetooth-left(); }
+            Sign { name: root.radio == 2 ? "Bluetooth" : "BluetoothOff"; size: root.icon; ink: Theme.text; }
+        }
         if root.status: IconApplet {
             icon: root.icon;
             pad: root.pad;
@@ -245,6 +260,14 @@ export component CosmicBar inherits Rectangle {
             if root.net-kind == 2 && root.net-signal >= 50 && root.net-signal < 75: WifiGoodIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if root.net-kind == 2 && root.net-signal >= 25 && root.net-signal < 50: WifiOkIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if root.net-kind == 2 && root.net-signal < 25: WifiWeakIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+        }
+        if root.status && root.battery-sign != "": IconApplet {
+            icon: root.icon;
+            pad: root.pad;
+            watch: root.popup-open && root.opened != 7;
+            rested => { root.opened = 7; root.battery-left(); }
+            left => { root.opened = 7; root.battery-left(); }
+            Sign { name: root.battery-sign; size: root.icon; ink: Theme.text; }
         }
         if root.status: IconApplet {
             icon: root.icon;
@@ -653,6 +676,259 @@ export component CosmicTabs inherits Window {
                 background: shut.has-hover ? Theme.hover : transparent;
                 shut := TouchArea { clicked => { root.closed(i); } }
                 CloseIcon { ink: one.on && root.front ? Theme.accent : Theme.text; }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ workspaces
+
+// A window on the small picture of a workspace (parts of the screen: 0..1).
+export struct DeskWindow {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    picture: image,
+    has-picture: bool,
+}
+
+export struct DeskItem {
+    name: string,
+    windows: [DeskWindow],
+}
+
+// A window of the workspace that is shown: where its picture is.
+export struct ViewItem {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    title: string,
+    icon: image,
+    has-icon: bool,
+    picture: image,
+    has-picture: bool,
+    active: bool,
+}
+
+export component CosmicWorkspaces inherits Window {
+    title: "Delfin COSMIC Workspaces (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.bg;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+    in property <image> paper;
+    in property <[DeskItem]> desks;
+    in property <[ViewItem]> windows;
+    in property <int> current;
+    in property <float> shape: 0.5625;      // of the screen: height to width
+    // What the panel and the dock take.
+    in property <float> inset-left;
+    in property <float> inset-top;
+    in property <float> inset-right;
+    in property <float> inset-bottom;
+    callback close-requested();
+    callback desk-picked(int);
+    callback scrolled(int);
+    callback picked(int);
+    callback closed(int);
+    callback dragging(int, float, float);
+    callback dropped(int, int);
+
+    // 126 high, or 160 wide on an upright screen.
+    property <length> pic-w: root.shape <= 1 ? 126px / root.shape : 160px;
+    property <length> pic-h: root.shape <= 1 ? 126px : 160px * root.shape;
+    property <length> desk-h: Math.min(root.pic-h + 44px, (root.height - (root.inset-top + root.inset-bottom) * 1px - 32px) / Math.max(1, root.desks.length) - 8px);
+    property <length> small-h: root.desk-h - 44px;
+    property <length> small-w: root.small-h / root.shape;
+    property <int> dragged: -1;
+    property <length> at-x;
+    property <length> at-y;
+    property <length> top: root.inset-top * 1px + 16px;
+    property <int> over: root.dragged < 0 || root.at-x > root.inset-left * 1px + 272px || root.at-y < root.top ? -1
+        : floor((root.at-y - root.top) / (root.desk-h + 8px)) < root.desks.length ? floor((root.at-y - root.top) / (root.desk-h + 8px)) : -1;
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    Image { width: 100%; height: 100%; source: root.paper; image-fit: cover; }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            if e.text == Key.UpArrow || e.text == Key.PageUp {
+                root.scrolled(1);
+                return accept;
+            }
+            if e.text == Key.DownArrow || e.text == Key.PageDown {
+                root.scrolled(-1);
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            clicked => { root.close-requested(); }
+            scroll-event(e) => {
+                if e.delta-y != 0 {
+                    root.scrolled(e.delta-y > 0 ? 1 : -1);
+                }
+                accept
+            }
+        }
+        // ---- the windows
+        for w[i] in root.windows: Rectangle {
+            x: w.x * 1px;
+            y: w.y * 1px - 42px;
+            width: w.w * 1px;
+            height: w.h * 1px + 42px;
+            opacity: root.dragged == i ? 0.5 : 1;
+            title := Rectangle {
+                x: (parent.width - 40px - self.width) / 2;
+                y: 0;
+                width: Math.min(parent.width - 40px, (w.has-icon ? 28px : 0px) + words.preferred-width + 32px);
+                height: 40px;
+                border-radius: 20px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: title-area.has-hover ? Theme.selected : Theme.field;
+                title-area := TouchArea { clicked => { root.picked(i); } }
+                if w.has-icon: Image { x: 16px; width: 24px; height: 24px; source: w.icon; image-rendering: smooth; }
+                words := Text {
+                    x: w.has-icon ? 44px : 16px;
+                    width: parent.width - self.x - 16px;
+                    text: w.title;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                x: title.x + title.width + 8px;
+                y: 4px;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: shut.pressed ? Theme.danger.darker(20%) : shut.has-hover ? Theme.danger.brighter(10%) : Theme.danger;
+                accessible-role: button;
+                shut := TouchArea { clicked => { root.closed(i); } }
+                CloseIcon { ink: Theme.bright; }
+            }
+            Rectangle {
+                y: 42px;
+                height: parent.height - 42px;
+                background: Theme.field;
+                if w.has-picture: Image { width: 100%; height: 100%; source: w.picture; image-fit: fill; image-rendering: smooth; }
+                if !w.has-picture && w.has-icon: Image { width: Math.min(64px, parent.width / 2); height: self.width; source: w.icon; image-rendering: smooth; }
+            }
+            // Around the picture: the window in front, or the one under the pointer.
+            Rectangle {
+                x: -4px;
+                y: 38px;
+                width: parent.width + 8px;
+                height: parent.height - 42px + 8px;
+                border-width: w.active || grab.has-hover ? 4px : 0px;
+                border-color: w.active ? Theme.accent : Theme.selected;
+                border-radius: 8px;
+            }
+            grab := TouchArea {
+                property <bool> moving;
+                y: 42px;
+                height: parent.height - 42px;
+                clicked => {
+                    if !self.moving {
+                        root.picked(i);
+                    }
+                }
+                moved => {
+                    if self.pressed && (self.moving || abs((self.mouse-x - self.pressed-x) / 1px) + abs((self.mouse-y - self.pressed-y) / 1px) > 8) {
+                        self.moving = true;
+                        root.dragged = i;
+                        root.at-x = self.absolute-position.x + self.mouse-x;
+                        root.at-y = self.absolute-position.y + self.mouse-y;
+                        root.dragging(i, root.at-x / 1px, root.at-y / 1px);
+                    }
+                }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.moving = false;
+                    }
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.moving {
+                        root.dropped(i, root.over);
+                        root.dragged = -1;
+                    }
+                    if e.kind == PointerEventKind.cancel && root.dragged >= 0 {
+                        root.dropped(i, -1);
+                        root.dragged = -1;
+                    }
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                        root.closed(i);
+                    }
+                }
+            }
+        }
+        // ---- the workspaces
+        Rectangle {
+            x: root.inset-left * 1px + 8px;
+            y: root.inset-top * 1px + 8px;
+            width: root.small-w + 32px;
+            height: root.height - (root.inset-top + root.inset-bottom) * 1px - 16px;
+            border-radius: 16px;
+            background: Theme.bg;
+            TouchArea {
+                scroll-event(e) => {
+                    if e.delta-y != 0 {
+                        root.scrolled(e.delta-y > 0 ? 1 : -1);
+                    }
+                    accept
+                }
+            }
+            for d[i] in root.desks: Rectangle {
+                x: 8px;
+                y: 8px + i * (root.desk-h + 8px);
+                width: root.small-w + 16px;
+                height: root.desk-h;
+                border-radius: 12px;
+                border-width: i == root.current ? 4px : 0px;
+                border-color: Theme.accent;
+                background: go.has-hover || i == root.over ? Theme.selected : transparent;
+                accessible-role: button;
+                accessible-label: d.name;
+                go := TouchArea { clicked => { root.desk-picked(i); } }
+                Rectangle {
+                    x: 8px;
+                    y: 8px;
+                    width: root.small-w;
+                    height: root.small-h;
+                    clip: true;
+                    background: #000000;
+                    Image { width: 100%; height: 100%; source: root.paper; image-fit: cover; image-rendering: smooth; }
+                    for w in d.windows: Rectangle {
+                        x: w.x * parent.width;
+                        y: w.y * parent.height;
+                        width: w.w * parent.width;
+                        height: w.h * parent.height;
+                        background: Theme.field;
+                        border-width: w.has-picture ? 0px : 1px;
+                        border-color: Theme.line;
+                        if w.has-picture: Image { width: 100%; height: 100%; source: w.picture; image-fit: fill; image-rendering: smooth; }
+                    }
+                }
+                Text {
+                    x: 8px;
+                    y: parent.height - 32px;
+                    width: parent.width - 16px;
+                    height: 24px;
+                    text: d.name;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
         }
     }

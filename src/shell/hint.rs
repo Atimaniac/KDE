@@ -22,6 +22,9 @@ static ON: AtomicBool = AtomicBool::new(false);
 static COLOUR: AtomicU32 = AtomicU32::new(0x63d0df);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 
+/// No line: only the tabs of stacks are looked after.
+pub const NONE: u32 = u32::MAX;
+
 /// Show it in this colour, or not at all.
 pub fn set(on: bool, colour: u32) {
     COLOUR.store(colour, Ordering::Relaxed);
@@ -176,7 +179,7 @@ thread_local! {
 
 /// The window in front, if it gets a ring: where it is.
 unsafe fn wanted() -> Option<(HWND, RECT)> {
-    if !ON.load(Ordering::Relaxed) {
+    if !ON.load(Ordering::Relaxed) || COLOUR.load(Ordering::Relaxed) == NONE {
         return None;
     }
     let h = GetForegroundWindow();

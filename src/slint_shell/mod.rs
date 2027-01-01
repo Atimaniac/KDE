@@ -9,6 +9,7 @@
 //! The Win32 code is in `shell` (`shell::win`, `shell::tray`, `shell::pins`, …). Nothing redraws on a timer: the timers read the system
 //! and touch the models (which is what makes Slint draw) only on a change.
 
+mod applets;
 mod cosmic;
 mod extras;
 mod flyouts;
@@ -19,6 +20,7 @@ mod stackbars;
 mod start;
 mod switcher;
 mod vdesk;
+mod workspaces;
 
 use crate::config::Config;
 use crate::shell::panelcfg::PanelCfg;
@@ -349,7 +351,7 @@ impl Camera {
         let (tx, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             while let Ok(h) = wanted.recv() {
-                if let Some(p) = crate::shell::shots::of_front(h, 192) {
+                if let Some(p) = crate::shell::shots::of_front(h, 256) {
                     if tx.send((h, p)).is_err() {
                         return;
                     }
@@ -494,7 +496,7 @@ fn apply_look(s: &mut State) {
     s.look.slim |= c.cosmic;
     SLIM.store(s.look.slim, Ordering::Relaxed);
     crate::shell::anim::configure(if c.cosmic { 0 } else { c.win_fx }, c.win_fx_speed);
-    crate::shell::hint::set(c.cosmic, if c.dark { 0x63d0df } else { 0x00525a });
+    show_hint(s);
     s.tiler.set(c.cosmic && s.look.tiling);
     for p in s.panels.iter_mut() {
         cosmic::dress_bar(&p.ui);
@@ -659,6 +661,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 fly.borrow_mut().close_all();
                 extra.borrow_mut().close_all();
                 switch.borrow_mut().close();
+                workspaces::close();
+                applets::close();
                 return;
             }
             fly.borrow_mut().tick();
@@ -688,7 +692,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if work_area {
                 apply_work_areas(&mut s);
             }
-            s.popup_open = menus.cosmic.borrow().is_open() || fly.borrow().any_open() || extra.borrow().any_open();
+            s.popup_open = workspaces::is_open() || applets::is_open() || menus.cosmic.borrow().is_open() || fly.borrow().any_open() || extra.borrow().any_open();
             for p in &s.panels {
                 p.ui.set_popup_open(s.popup_open);
             }
@@ -711,10 +715,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 refresh_tray(&mut s);
             }
             keep_on_top(&mut s);
+            workspaces::tick(&mut s);
             let balloons = std::mem::take(&mut s.balloons);
             let mut x = extra.borrow_mut();
             x.balloons(balloons, &s);
             x.tick(&s);
+            applets::tick(&s, &mut x);
         });
     }
 
@@ -736,6 +742,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             s.seconds = s.seconds.wrapping_add(1);
             if s.seconds.is_multiple_of(10) || s.volume.is_none() {
                 s.volume = quick::Volume::open();
+            }
+            if cosmic::on() && s.seconds % 30 == 1 {
+                applets::look_for_radio();
             }
             if s.seconds.is_multiple_of(3) {
                 s.wired = quick::wired_name();
@@ -1038,17 +1047,27 @@ fn wire_panel(
         });
     }
     ui.on_workspaces(keys::overview);
-    {
-        let st = state.clone();
-        ui.on_tiling_left(move || {
-            let mut s = st.borrow_mut();
-            let on = !s.tiler.on;
-            cosmic::set_tiling(&mut s, on);
-        });
+    for (i, kind) in [applets::Kind::Tiling, applets::Kind::Bluetooth, applets::Kind::Battery].into_iter().enumerate() {
+        let (st, f, x) = (state.clone(), fly.clone(), extra.clone());
+        let show = move || {
+            f.borrow_mut().close_all();
+            x.borrow_mut().close_all();
+            applets::toggle(kind, index, &st, &x);
+        };
+        match i {
+            0 => ui.on_tiling_left(show),
+            1 => ui.on_bluetooth_left(show),
+            _ => ui.on_battery_left(show),
+        }
     }
     {
         let (st, f, x) = (state.clone(), fly.clone(), extra.clone());
         ui.on_power(move || {
+            if cosmic::on() {
+                f.borrow_mut().close_all();
+                x.borrow_mut().close_all();
+                return applets::toggle(applets::Kind::Session, index, &st, &x);
+            }
             x.borrow_mut().close_all();
             let Some(at) = flyouts::Anchor::of(&st.borrow(), index) else { return };
             let items = extras::POWER.iter().enumerate().map(|(i, p)| (crate::i18n::tr(p).to_string(), flyouts::Cmd::Power(i))).collect();
@@ -1068,6 +1087,11 @@ fn wire_panel(
         let st = state.clone();
         let (f, x) = (fly.clone(), extra.clone());
         ui.on_bell_left(move || {
+            if cosmic::on() {
+                f.borrow_mut().close_all();
+                x.borrow_mut().close_all();
+                return applets::toggle(applets::Kind::Notifications, index, &st, &x);
+            }
             f.borrow_mut().close_all();
             x.borrow_mut().toggle_centre(&st.borrow());
         });
@@ -1239,6 +1263,11 @@ fn wire_panel(
         let st = state.clone();
         let (f, x) = (fly.clone(), extra.clone());
         ui.on_net_left(move || {
+            if cosmic::on() {
+                f.borrow_mut().close_all();
+                x.borrow_mut().close_all();
+                return applets::toggle(applets::Kind::Network, index, &st, &x);
+            }
             f.borrow_mut().close_all();
             x.borrow_mut().toggle_quick(&st.borrow());
         });
@@ -1249,6 +1278,11 @@ fn wire_panel(
         let f = fly.clone();
         let x = extra.clone();
         ui.on_volume_left(move || {
+            if cosmic::on() {
+                f.borrow_mut().close_all();
+                x.borrow_mut().close_all();
+                return applets::toggle(applets::Kind::Sound, index, &st, &x);
+            }
             x.borrow_mut().close_all();
             let s = st.borrow();
             let Some(at) = flyouts::Anchor::of(&s, index) else { return };
@@ -1298,6 +1332,11 @@ fn wire_panel(
         let f = fly.clone();
         let x = extra.clone();
         ui.on_clock_left(move || {
+            if cosmic::on() {
+                f.borrow_mut().close_all();
+                x.borrow_mut().close_all();
+                return applets::toggle(applets::Kind::Calendar, index, &st, &x);
+            }
             x.borrow_mut().close_all();
             let Some(at) = flyouts::Anchor::of(&st.borrow(), index) else { return };
             f.borrow_mut().toggle_calendar(at);
@@ -1581,10 +1620,18 @@ fn start_desktop() {
 }
 
 /// Network and volume on the first panel (set only when something changed).
+/// COSMIC's line around the window in front, unless it is switched off.
+fn show_hint(s: &State) {
+    let colour = if Config::load().dark { 0x63d0df } else { 0x00525a };
+    crate::shell::hint::set(cosmic::on(), if s.look.active_hint { colour } else { crate::shell::hint::NONE });
+}
+
 fn show_status(s: &State) {
     let Some(ui) = s.panels.first().map(|p| &p.ui) else { return };
     let (volume, muted) = match &s.volume {
         Some(v) => ((v.level() * 100.0).round() as i32, v.muted()),
+        #[cfg(debug_assertions)]
+        None if applets::sample() => (64, false),
         None => (-1, false),
     };
     let wifi = {
@@ -1599,6 +1646,17 @@ fn show_status(s: &State) {
     };
     if !ui.get_status() {
         ui.set_status(true);
+    }
+    if cosmic::on() {
+        // (Without a battery: the button for the power mode and the brightness.)
+        let sign = quick::battery().map_or("Profile".into(), |(p, charging)| applets::battery_sign(p, charging));
+        if ui.get_battery_sign() != sign.as_str() {
+            ui.set_battery_sign(sign.into());
+        }
+        let radio = applets::radio().map_or(0, |on| 1 + on as i32);
+        if ui.get_radio() != radio {
+            ui.set_radio(radio);
+        }
     }
     if ui.get_volume() != volume {
         ui.set_volume(volume);
@@ -1793,7 +1851,7 @@ fn refresh_tasks(s: &mut State) {
     // one that is busy. (All of them were asked every 2 s.) Beside Explorer
     // nobody tells us: every 10 s there.
     s.win_icons.retain(|h, _| alive.contains(h));
-    s.shots.retain(|h, _| alive.contains(h));
+    s.shots.retain(|h, _| win::is_window(*h)); // (also those on other desktops)
     let redrawn = std::mem::take(&mut *win::REDRAWN.lock().unwrap_or_else(|p| p.into_inner()));
     let recheck = s.tray_shared.is_none() && s.icons_at.elapsed() >= Duration::from_secs(10);
     if recheck {

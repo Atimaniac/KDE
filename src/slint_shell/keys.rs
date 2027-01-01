@@ -149,6 +149,10 @@ fn handle(key: Hotkey) {
                     _ => p.screens(&s),
                 }
             }
+            Hotkey::Overview if super::cosmic::on() => {
+                c.close_all();
+                super::workspaces::toggle(&c.state);
+            }
             Hotkey::Overview => {
                 c.close_all();
                 c.switch.borrow_mut().overview(&c.state.borrow());

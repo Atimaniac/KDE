@@ -1,0 +1,425 @@
+// The pop-ups of COSMIC's panel: sound, network, Bluetooth, power and
+// battery, notifications, tiling, session and calendar. All of them are a
+// column of the same few kinds of rows, 360 pixels wide; which rows there are
+// is decided in src/slint_shell/applets.rs.
+
+import { Theme } from "../theme.slint";
+import { Sign } from "icons.slint";
+
+export struct AppletRow {
+    id: int,
+    // 0 line, 1 switch, 2 button, 3 slider, 4 two texts, 5 what is playing,
+    // 6 suspend / restart / shut down, 7 password, 8 notification,
+    // 9 a large icon over a text, 10 calendar, 11 a button at the right, 12 a small text, 13 cancel and do it
+    kind: int,
+    text: string,
+    sub: string,
+    right: string,
+    sign: string,           // an icon by its name…
+    sign-size: length,
+    picture: image,         // …or a picture
+    has-picture: bool,
+    on: bool,
+    value: int,
+    check: bool,
+    arrow: int,             // 1 down, 2 up
+    indent: bool,
+    actions: [string],
+}
+
+export struct AppletDay {
+    day: int,
+    other: bool,            // of the month before or after
+    today: bool,
+    chosen: bool,
+}
+
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback toggled(bool);
+    width: 48px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.on ? Theme.accent : Theme.dim;
+    animate background { duration: 200ms; }
+    accessible-role: switch;
+    accessible-checked: root.on;
+    Rectangle {
+        x: root.on ? 26px : 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.on ? Theme.bright : Theme.bg;
+        animate x { duration: 200ms; easing: ease-in-out; }
+    }
+}
+
+component Slider inherits Rectangle {
+    in property <int> value;
+    callback moved(int);
+    property <int> held;
+    property <float> part: Math.clamp((area.pressed ? root.held : root.value) / 100, 0, 1);
+    height: 24px;
+    function take(x: length) {
+        root.held = round(Math.clamp((x - 10px) / (root.width - 20px), 0, 1) * 100);
+        root.moved(root.held);
+    }
+    Rectangle { height: 4px; border-radius: 2px; background: Theme.dim.with-alpha(0.5); }
+    Rectangle { x: 0; width: 10px + (parent.width - 20px) * root.part; height: 4px; border-radius: 2px; background: Theme.accent; }
+    Rectangle { x: (parent.width - 20px) * root.part; width: 20px; height: 20px; border-radius: 10px; background: Theme.accent; }
+    area := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.take(self.mouse-x);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.take(self.mouse-x);
+            }
+        }
+        scroll-event(e) => {
+            if e.delta-y != 0 {
+                root.moved(Math.clamp(root.value + (e.delta-y > 0 ? 5 : -5), 0, 100));
+            }
+            accept
+        }
+    }
+}
+
+component Round inherits Rectangle {
+    in property <string> sign;
+    in property <length> icon: 16px;
+    in property <length> pad: 8px;
+    callback clicked();
+    width: root.icon + 2 * root.pad;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    area := TouchArea { clicked => { root.clicked(); } }
+    Sign { name: root.sign; size: root.icon; ink: Theme.text; }
+}
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> main;
+    callback clicked();
+    height: 32px;
+    min-width: label.preferred-width + 32px;
+    border-radius: 16px;
+    background: root.main ? (area.has-hover ? Theme.accent.darker(10%) : Theme.accent) : area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : Theme.faint;
+    accessible-role: button;
+    accessible-label: root.text;
+    area := TouchArea { clicked => { root.clicked(); } }
+    label := Text { text: root.text; color: root.main ? Theme.bright : Theme.text; font-size: 14px; }
+}
+
+// Icon, one or two lines, a word at the right, a check mark or an arrow.
+component Line inherits HorizontalLayout {
+    in property <AppletRow> r;
+    padding-left: root.r.indent ? 48px : 24px;
+    padding-right: 24px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    spacing: 8px;
+    if root.r.sign != "": VerticalLayout {
+        alignment: center;
+        Sign { name: root.r.sign; size: root.r.sign-size == 0px ? 24px : root.r.sign-size; ink: Theme.text; }
+    }
+    if root.r.has-picture: VerticalLayout {
+        alignment: center;
+        Image { width: 24px; height: 24px; source: root.r.picture; image-rendering: smooth; }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Text { text: root.r.text; color: Theme.text; font-size: 14px; min-height: 20px; overflow: elide; vertical-alignment: center; }
+        if root.r.sub != "": Text { text: root.r.sub; color: Theme.text; font-size: 12px; overflow: elide; }
+    }
+    if root.r.right != "": Text { text: root.r.right; color: Theme.text; font-size: 14px; vertical-alignment: center; }
+    if root.r.check: VerticalLayout { alignment: center; Sign { name: "Ok"; size: 12px; ink: Theme.text; } }
+    if root.r.arrow != 0: VerticalLayout { alignment: center; Sign { name: root.r.arrow == 1 ? "Down" : "Up"; ink: Theme.text; } }
+}
+
+export component CosmicApplet inherits Window {
+    title: "Delfin COSMIC Applet (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+    width: 360px;
+    in property <[AppletRow]> rows;
+    in property <[AppletDay]> days;
+    in property <[string]> weekdays;
+    in property <string> password-label;
+    in property <string> cancel-text;
+    in property <string> connect-text;
+    callback clicked(int);
+    callback toggled(int, bool);
+    callback slid(int, int);
+    callback part(int, int);            // a button within a row
+    callback typed(int, string);
+    callback close-requested();
+    out property <length> wanted-height: column.preferred-height;
+
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    Rectangle {
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            reject
+        }
+        Flickable {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            content-height: column.preferred-height - 2px;
+            interactive: false;
+            column := VerticalLayout {
+                padding-top: 8px;
+                padding-bottom: 8px;
+                alignment: start;
+                for r[i] in root.rows: VerticalLayout {
+                    if r.kind == 0: Rectangle {
+                        height: 17px;
+                        Rectangle { x: 16px; width: parent.width - 32px; height: 1px; background: Theme.line; }
+                    }
+                    if r.kind == 1: Rectangle {
+                        height: Math.max(40px, words.preferred-height + 16px);
+                        TouchArea { clicked => { root.toggled(r.id, !r.on); } }
+                        words := Text {
+                            x: 24px;
+                            width: parent.width - 48px - 56px;
+                            text: r.text;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Toggle { x: parent.width - 24px - 48px; on: r.on; }
+                    }
+                    if r.kind == 2: Rectangle {
+                        background: item-area.pressed ? Theme.pressed : item-area.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: r.text;
+                        item-area := TouchArea { clicked => { root.clicked(r.id); } }
+                        Line { r: r; }
+                    }
+                    if r.kind == 3: HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 12px;
+                        Round { sign: r.sign; icon: 24px; clicked => { root.clicked(r.id); } }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Slider { value: r.value; moved(v) => { root.slid(r.id, v); } }
+                        }
+                        Text { width: 40px; text: r.right; color: Theme.text; font-size: 16px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    if r.kind == 4: Line { r: r; }
+                    if r.kind == 5: Rectangle {
+                        height: 72px;
+                        background: play-area.has-hover ? Theme.hover : transparent;
+                        play-area := TouchArea { clicked => { root.clicked(r.id); } }
+                        if r.has-picture: Image { x: 24px; width: 56px; height: 56px; source: r.picture; image-fit: contain; image-rendering: smooth; }
+                        VerticalLayout {
+                            x: r.has-picture ? 88px : 24px;
+                            width: parent.width - self.x - 24px - 104px - 8px;
+                            alignment: center;
+                            Text { text: r.text; color: Theme.text; overflow: elide; }
+                            Text { text: r.sub; color: Theme.text; font-size: 12px; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            x: parent.width - 24px - 104px;
+                            y: 20px;
+                            width: 104px;
+                            height: 32px;
+                            spacing: 4px;
+                            Round { sign: "SkipBack"; clicked => { root.part(r.id, -1); } }
+                            Round { sign: r.on ? "Pause" : "Play"; clicked => { root.part(r.id, 0); } }
+                            Round { sign: "SkipOn"; clicked => { root.part(r.id, 1); } }
+                        }
+                    }
+                    if r.kind == 6: HorizontalLayout {
+                        height: 76px;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        spacing: 24px;
+                        for s[k] in ["Suspend", "Reboot", "Shutdown"]: Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 16px;
+                            background: power-area.pressed ? Theme.pressed : power-area.has-hover ? Theme.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: r.actions[k];
+                            power-area := TouchArea { clicked => { root.part(r.id, k); } }
+                            Sign { name: s; size: 40px; ink: Theme.text; }
+                        }
+                    }
+                    if r.kind == 7: VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Sign { name: r.sign; size: 24px; ink: Theme.text; }
+                            Text { horizontal-stretch: 1; text: r.text; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                        }
+                        Text { text: root.password-label; color: Theme.text; wrap: word-wrap; horizontal-alignment: center; }
+                        Rectangle {
+                            height: 32px;
+                            border-radius: 8px;
+                            border-width: 2px;
+                            border-color: secret.has-focus ? Theme.accent : Theme.line;
+                            background: Theme.field;
+                            clip: true;
+                            secret := TextInput {
+                                x: 12px;
+                                width: parent.width - 24px;
+                                height: parent.height;
+                                input-type: InputType.password;
+                                single-line: true;
+                                color: Theme.text;
+                                font-size: 14px;
+                                vertical-alignment: center;
+                                init => { self.focus(); }
+                                accepted => { root.typed(r.id, self.text); }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 24px;
+                            Pill { text: root.cancel-text; clicked => { root.clicked(r.id); } }
+                            Pill { text: root.connect-text; main: true; clicked => { root.typed(r.id, secret.text); } }
+                        }
+                    }
+                    if r.kind == 8: VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        Rectangle {
+                            border-radius: 12px;
+                            background: card-area.has-hover ? Theme.selected : Theme.field;
+                            card-area := TouchArea { clicked => { root.clicked(r.id); } }
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    height: 24px;
+                                    spacing: 8px;
+                                    if r.has-picture: VerticalLayout { alignment: center; Image { width: 16px; height: 16px; source: r.picture; image-rendering: smooth; } }
+                                    Text { horizontal-stretch: 1; text: r.sign; color: Theme.text; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                    Text { text: r.right; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                                    Round { sign: "Close"; pad: 4px; clicked => { root.part(r.id, -1); } }
+                                }
+                                if r.text != "": Text { text: r.text; color: Theme.text; overflow: elide; }
+                                if r.sub != "": Text { text: r.sub; color: Theme.text; font-size: 12px; wrap: word-wrap; }
+                                if r.actions.length > 0: HorizontalLayout {
+                                    spacing: 8px;
+                                    padding-top: 4px;
+                                    for a[k] in r.actions: Pill { horizontal-stretch: 1; text: a; clicked => { root.part(r.id, k); } }
+                                }
+                            }
+                        }
+                    }
+                    if r.kind == 9: VerticalLayout {
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        Rectangle { height: r.sign-size; Sign { name: r.sign; size: r.sign-size; ink: Theme.text; } }
+                        HorizontalLayout { padding-left: 24px; padding-right: 24px; Text { horizontal-stretch: 1; text: r.text; color: Theme.text; wrap: word-wrap; horizontal-alignment: center; } }
+                        if r.sub != "": HorizontalLayout { padding-left: 24px; padding-right: 24px; Text { horizontal-stretch: 1; text: r.sub; color: Theme.text; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; } }
+                    }
+                    if r.kind == 10: VerticalLayout {
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: r.text; color: Theme.text; font-size: 18px; }
+                                Text { text: r.sub; color: Theme.text; }
+                            }
+                            VerticalLayout { alignment: center; Round { sign: "Prev"; clicked => { root.part(r.id, -1); } } }
+                            VerticalLayout { alignment: center; Round { sign: "Next"; clicked => { root.part(r.id, 1); } } }
+                        }
+                        Rectangle {
+                            height: 16px + 6 * 44px;
+                            property <length> step: (self.width - 24px) / 7;
+                            for w[k] in root.weekdays: Text {
+                                x: 12px + k * parent.step;
+                                y: 0;
+                                width: parent.step;
+                                height: 16px;
+                                text: w;
+                                color: Theme.text;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                            }
+                            for d[k] in root.days: Rectangle {
+                                x: 12px + Math.mod(k, 7) * parent.step + (parent.step - 44px) / 2;
+                                y: 16px + floor(k / 7) * 44px;
+                                width: 44px;
+                                height: 44px;
+                                border-radius: 22px;
+                                background: d.chosen ? Theme.accent : d.today ? Theme.faint : day-area.has-hover && !d.other ? Theme.hover : transparent;
+                                day-area := TouchArea { enabled: !d.other; clicked => { root.part(r.id, 100 + k); } }
+                                Text { text: d.day; color: d.chosen ? Theme.bright : d.other ? Theme.dim.with-alpha(0.6) : Theme.text; }
+                            }
+                        }
+                    }
+                    if r.kind == 11: HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        alignment: end;
+                        Rectangle {
+                            width: right-text.preferred-width + 24px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: right-area.has-hover ? Theme.hover : transparent;
+                            accessible-role: button;
+                            accessible-label: r.text;
+                            right-area := TouchArea { clicked => { root.clicked(r.id); } }
+                            right-text := Text { text: r.text; color: Theme.accent; }
+                        }
+                    }
+                    if r.kind == 13: HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        Pill { horizontal-stretch: 1; text: r.actions[0]; clicked => { root.part(r.id, 0); } }
+                        Pill { horizontal-stretch: 1; text: r.actions[1]; main: true; clicked => { root.part(r.id, 1); } }
+                    }
+                    if r.kind == 12: HorizontalLayout {
+                        padding-left: r.indent ? 48px : 24px;
+                        padding-right: 24px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        Text { text: r.text; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
+            }
+        }
+    }
+}

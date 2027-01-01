@@ -24,6 +24,8 @@ pub struct PanelCfg {
     pub bar: Bar,
     /// COSMIC: live pictures of the windows over an icon of the dock, not only its name.
     pub dock_previews: bool,
+    /// COSMIC: the line around the window in front.
+    pub active_hint: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -55,6 +57,7 @@ impl Default for PanelCfg {
             dock: Bar { side: 0, size: 2, hide: 0 },
             bar: Bar { side: 3, size: 0, hide: 0 },
             dock_previews: false,
+            active_hint: true,
         }
     }
 }
@@ -76,6 +79,7 @@ impl PanelCfg {
                 Some(("dock", v)) => c.dock = Bar::read(v, c.dock),
                 Some(("bar", v)) => c.bar = Bar::read(v, c.bar),
                 Some(("dock_previews", v)) => c.dock_previews = v.trim() == "1",
+                Some(("active_hint", v)) => c.active_hint = v.trim() != "0",
                 Some(("tiling", v)) => c.tiling = v.trim() == "1",
                 Some(("tray", v)) => {
                     c.tray_shown.insert(v.trim().to_lowercase());
@@ -92,7 +96,7 @@ impl PanelCfg {
         for (name, b) in [("dock", self.dock), ("bar", self.bar)] {
             s += &format!("{name}={},{},{}\n", b.side, b.size, b.hide);
         }
-        s += &format!("dock_previews={}\n", self.dock_previews as u8);
+        s += &format!("dock_previews={}\nactive_hint={}\n", self.dock_previews as u8, self.active_hint as u8);
         for t in &self.tray_shown {
             s += &format!("tray={t}\n");
         }

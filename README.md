@@ -133,7 +133,7 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 - a **panel along the top** (workspaces, applications, clock, notification area, tiling, sound, network,
   notifications, power) and a **dock** with a dot under running programs
 - one icon a program: a click shows the list when it has several windows, a middle click starts another one,
-  minimised windows wait at the end of the dock, and icons are dragged to pin and sort them
+  minimised windows wait at the end of the dock with a picture of them, and icons are dragged to pin and sort them
 - with a maximised window the dock becomes a bar over the whole width; both can sit on other edges, in five
   sizes, and hide always or when a window is over them (Settings › Personalization)
 - while a pop-up of the panel is open, resting on another button for half a second opens that one
@@ -142,11 +142,19 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
   keeps the names from the NTFS drives in memory and follows their changes. It is installed with administrator
   rights into Program Files, answers only people at this PC, and only with files they may see themselves.
   Words in any order, `*.pdf`, Polish letters with or without their marks
-- the **app library** (`Win+A`): all apps in a grid, with groups along the bottom
+- the **app library** (`Win+A`): apps in a grid, folders along the bottom: make, rename, delete and sort your own,
+  drag apps into them
 - **tiling** (`Win+Y` or the button on the panel): a new window takes half of the one in front, 8 pixels apart,
-  moving for 200 ms. Drag a window onto another to put it beside it, or onto its middle to swap them; drag an
+  moving for 200 ms. Drag a window onto another to put it beside it, or onto its middle to stack them; drag an
   edge to share the room differently
-- a line in the accent colour around the window in front
+- **stacks** (`Win+S`): windows that share one place, with tabs above them. New windows open in the stack in front;
+  drag tabs to sort them or out of the stack, `Win+←/→` goes through them. Works without tiling too
+- the **workspaces** (`Win+W`): all four with what is on them, the windows of the current one with live pictures;
+  drag a window onto a workspace to move it, scroll to switch. (Beside Explorer there is only one: Windows keeps
+  its own virtual desktops to itself.)
+- the **pop-ups of the panel** with the contents of COSMIC's: sound, network, Bluetooth, power mode and brightness,
+  notifications by program, tiling, calendar, session (restart and shut down ask first)
+- a line in the accent colour around the window in front (can be switched off in the pop-up of the tiling button)
 - COSMIC's colours in every Delfin window, light and dark
 
 | | |
@@ -155,6 +163,7 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 | `Win+Shift+arrows`, `Win+Shift+H/J/K/L` | Move the window |
 | `Win+1…4`, with `Shift` | Go to a workspace, take the window along |
 | `Win+O`, `Win+G` | Turn the split, take a window out of the tiling |
+| `Win+S` | Stack this window, or take the stack apart |
 | `Win+M`, `Win+Q` | Maximize, close |
 | `Win+W`, `Win+T`, `Win+B`, `Win+F` | All windows, terminal, browser, files |
 

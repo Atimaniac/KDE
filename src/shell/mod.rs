@@ -5,6 +5,7 @@
 pub(crate) mod anim;
 pub(crate) mod appfolders;
 pub(crate) mod audio;
+pub(crate) mod bt;
 pub(crate) mod clip;
 pub(crate) mod desktop;
 pub(crate) mod explorer_catch;
@@ -15,6 +16,7 @@ pub(crate) mod media;
 pub(crate) mod notify;
 pub(crate) mod panelcfg;
 pub(crate) mod pins;
+pub(crate) mod powermode;
 pub(crate) mod quick;
 pub(crate) mod snap;
 pub(crate) mod source;

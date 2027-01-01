@@ -51,7 +51,7 @@ pub struct Fly {
     title: &'static str,
     pub hwnd: isize,
     pub open: bool,
-    shown_at: Instant,
+    pub shown_at: Instant,
     /// It was the window in front since it opened.
     had_focus: bool,
 }

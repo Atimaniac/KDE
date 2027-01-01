@@ -43,6 +43,15 @@ pub struct Volume(*mut c_void);
 
 impl Volume {
     pub fn open() -> Option<Self> {
+        Self::of(0)
+    }
+
+    /// The default microphone's.
+    pub fn open_input() -> Option<Self> {
+        Self::of(1)
+    }
+
+    fn of(flow: i32) -> Option<Self> {
         unsafe {
             use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx};
             CoInitializeEx(null(), 0x2);
@@ -53,7 +62,7 @@ impl Volume {
             // IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eMultimedia)
             let get_default: unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> i32 = vfn(en, 4);
             let mut dev: *mut c_void = null_mut();
-            let hr = get_default(en, 0, 1, &mut dev);
+            let hr = get_default(en, flow, 1, &mut dev);
             release(en);
             if hr < 0 || dev.is_null() {
                 return None;
@@ -116,6 +125,13 @@ pub fn battery() -> Option<(u8, bool)> {
         return None;
     }
     Some((s.BatteryLifePercent, s.ACLineStatus == 1))
+}
+
+/// How long the battery will last, in seconds (if Windows knows yet).
+pub fn battery_left() -> Option<u32> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s: SYSTEM_POWER_STATUS = unsafe { zeroed() };
+    (unsafe { GetSystemPowerStatus(&mut s) } != 0 && s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime)
 }
 
 // ------------------------------------------------------------------ brightness
