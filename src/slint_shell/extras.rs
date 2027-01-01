@@ -125,7 +125,7 @@ struct Shown {
 /// The windows of the task `id` on a panel, always in the same order.
 fn windows_of(s: &State, panel: usize, id: i32) -> Vec<isize> {
     let mut list = match super::slot_of(s, panel, id) {
-        Some(Slot::Window(h)) => vec![h],
+        Some(Slot::App(windows)) => windows,
         Some(Slot::Pin { windows, .. }) => windows,
         None => Vec::new(),
     };
@@ -197,6 +197,10 @@ pub struct Extras {
     /// When it left (the preview waits a moment, so the pointer can go into it).
     left: Option<Instant>,
     pointer_in_preview: bool,
+    /// The previews were opened by a click: they stay until one is chosen, or
+    /// another window comes to the front.
+    listed: bool,
+    listed_over: bool,
 
     usb_mask: u32,
     pub usb_drives: Vec<usb::Drive>,
@@ -289,6 +293,8 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
         over: None,
         left: None,
         pointer_in_preview: false,
+        listed: false,
+        listed_over: false,
         usb_mask: 0,
         usb_drives: Vec::new(),
         eject: None,
@@ -486,6 +492,10 @@ impl Extras {
         self.over = None;
         self.hide_preview();
         self.tip_ghost.away(self.tip.window());
+    }
+
+    pub fn any_open(&self) -> bool {
+        self.quick_fly.open || self.centre_fly.open || self.listed
     }
 
     /// The settings were changed.
@@ -862,16 +872,27 @@ impl Extras {
 
     /// The pointer came to rest on a task (`id`) or on a sign that has a text,
     /// `x` logical pixels from the left of panel `panel`, or it left.
-    pub fn hover(&mut self, s: &State, panel: usize, what: Option<(i32, &str)>, x: f32) {
+    /// (`dock`: of the dock, with COSMIC, and there `x` may be from the top.)
+    pub fn hover(&mut self, s: &State, panel: usize, what: Option<(i32, &str)>, x: f32, dock: bool) {
+        if self.listed {
+            return; // the list of an icon's windows is open
+        }
         let Some((id, text)) = what else {
             self.left = Some(Instant::now());
             return;
         };
         let Some(mut at) = Anchor::of(s, panel) else { return };
         at.x = at.monitor[0] + (x * at.scale) as i32;
-        at.dock = text.is_empty();
+        at.dock = dock;
+        if dock && matches!(super::cosmic::layout().dock.side, 1 | 2) {
+            at.y = at.monitor[1] + (x * at.scale) as i32;
+        }
+        let cosmic = super::cosmic::on();
         let over = match super::slot_of(s, panel, id).filter(|_| text.is_empty()) {
-            Some(Slot::Window(h)) => Over::Windows(vec![h]),
+            // COSMIC: only the name of the program.
+            Some(Slot::App(windows)) if cosmic && !s.look.dock_previews => Over::Text(super::app_name(s, &windows)),
+            Some(Slot::Pin { index, .. }) if cosmic && !s.look.dock_previews => Over::Text(s.pins.get(index).map(|p| p.name.clone()).unwrap_or_default()),
+            Some(Slot::App(_)) => Over::Windows(windows_of(s, panel, id)),
             Some(Slot::Pin { index, .. }) if windows_of(s, panel, id).is_empty() => Over::Text(s.pins.get(index).map(|p| p.name.clone()).unwrap_or_default()),
             Some(Slot::Pin { .. }) => Over::Windows(windows_of(s, panel, id)),
             None => Over::Text(text.to_string()),
@@ -890,6 +911,21 @@ impl Extras {
         }
     }
 
+    /// COSMIC: a click on an icon with several windows shows them, to choose
+    /// one; another click puts them away.
+    pub fn toggle_list(&mut self, s: &State, panel: usize, id: i32) {
+        if self.listed {
+            return self.forget_hover();
+        }
+        let list = windows_of(s, panel, id);
+        self.forget_hover();
+        if let Some(at) = Anchor::of_tasks(s, panel) {
+            self.listed = true;
+            self.listed_over = false;
+            self.show_preview(s, &list, at);
+        }
+    }
+
     /// A click on the panel: what was said about it is in the way.
     pub fn forget_hover(&mut self) {
         self.over = None;
@@ -898,6 +934,7 @@ impl Extras {
     }
 
     fn hide_preview(&mut self) {
+        self.listed = false;
         self.rest_timer.stop();
         self.watch_timer.stop();
         self.resting = None;
@@ -913,6 +950,11 @@ impl Extras {
 
     /// The pointer left the panel and the previews a moment ago: away with them.
     fn tick_leave(&mut self) -> bool {
+        // (A list that was clicked open goes once the pointer was in it and left.)
+        self.listed_over |= self.pointer_in_preview;
+        if self.listed && !self.listed_over {
+            return false;
+        }
         let gone = self.left.is_some_and(|t| t.elapsed() > Duration::from_millis(300)) && !self.pointer_in_preview;
         if gone {
             self.left = None;
@@ -1020,6 +1062,17 @@ impl Extras {
     /// Twenty times a second while previews show: the tabs the browsers
     /// answered with, and whether the pointer is still on the previews.
     fn watch_preview(&mut self) {
+        // A list that was clicked open: a click elsewhere or Esc puts it away.
+        // (On the dock its own click does.)
+        if self.listed && !self.pointer_in_preview {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+            let (x, y) = super::cursor();
+            let on_dock = self.preview_at.is_some_and(|a| win::find_window(&format!("Delfin Dock (Slint) {}", a.panel + 1)).and_then(win::rect_of).is_some_and(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3]));
+            let pressed = unsafe { GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0 } && !on_dock;
+            if pressed || unsafe { GetAsyncKeyState(0x1B) < 0 } {
+                return self.forget_hover();
+            }
+        }
         let mut news = false;
         while let Ok((h, tabs)) = self.tabs.answers.try_recv() {
             if let Some(w) = self.shown.iter_mut().find(|w| w.hwnd == h) {

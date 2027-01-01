@@ -7,25 +7,93 @@
 //! shows the same tasks and hands its clicks to the panel's callbacks.
 
 use super::flyouts::Fly;
-use super::{launch, launcher, monitor_of, CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, Monitor, State};
+use super::{launch, launcher, monitor_of, CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, MiniItem, Monitor, Slot, State};
 use crate::i18n::{lang, month_in_date, tr, Lang};
+use crate::shell::panelcfg::Bar;
 use crate::shell::startmenu::{self, Category, Launch};
 use crate::shell::tiling::{self, Dir};
 use crate::shell::win;
 use chrono::{Datelike, Timelike};
-use slint::{ComponentHandle, Image, ModelRc};
+use slint::{ComponentHandle, Image, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-/// The panel's height, the dock's, and the gap under the dock (logical pixels).
-pub const BAR_H: f32 = 32.0;
-pub const DOCK_H: f32 = 64.0;
-pub const DOCK_GAP: f32 = 4.0;
 /// Between the panel and the launcher, the library and pop-ups.
 const BELOW: f32 = 16.0;
+/// The gap around the dock, and what stays of a hidden panel (logical pixels).
+pub const GAP: f32 = 4.0;
+const HANDLE: f32 = 4.0;
 const LIBRARY: (f32, f32) = (1200.0, 690.0);
+
+// What COSMIC's sizes XS, S, M, L and XL mean: the icons of the panel, above and
+// beside them; those of the dock, above and beside them.
+const SIGN: [f32; 5] = [16.0, 20.0, 28.0, 32.0, 48.0];
+const SIGN_ABOVE: [f32; 5] = [8.0, 10.0, 14.0, 16.0, 16.0];
+const SIGN_BESIDE: [f32; 5] = [12.0, 14.0, 18.0, 20.0, 20.0];
+const LETTERS: [f32; 5] = [14.0, 14.0, 20.0, 24.0, 28.0];
+const ICON: [f32; 5] = [24.0, 32.0, 40.0, 48.0, 56.0];
+const ICON_ABOVE: [f32; 5] = [4.0, 4.0, 8.0, 8.0, 12.0];
+const ICON_BESIDE: [f32; 5] = [8.0, 8.0, 12.0, 12.0, 16.0];
+
+/// Where the panel and the dock are, how large, and when they hide.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Layout {
+    pub bar: Bar,
+    pub dock: Bar,
+}
+
+static LAYOUT: Mutex<Layout> = Mutex::new(Layout { bar: Bar { side: 3, size: 0, hide: 0 }, dock: Bar { side: 0, size: 2, hide: 0 } });
+
+pub fn layout() -> Layout {
+    *LAYOUT.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub fn set_layout(mut l: Layout) {
+    if l.bar.side != 0 {
+        l.bar.side = 3; // its words need the width
+    }
+    *LAYOUT.lock().unwrap_or_else(|p| p.into_inner()) = l;
+    *tiling::INSETS.lock().unwrap_or_else(|p| p.into_inner()) = l.insets();
+}
+
+impl Layout {
+    pub fn bar_h(&self) -> f32 {
+        let i = self.bar.size.min(4) as usize;
+        SIGN[i] + 2.0 * SIGN_ABOVE[i]
+    }
+
+    pub fn dock_h(&self) -> f32 {
+        let i = self.dock.size.min(4) as usize;
+        ICON[i] + 2.0 * ICON_ABOVE[i] + 8.0
+    }
+
+    /// How far from its edge the dock is: behind the panel, if that is on the same one.
+    fn dock_from(&self) -> f32 {
+        if self.dock.side == self.bar.side { self.bar_h() } else { 0.0 }
+    }
+
+    /// What is kept free of windows: left, top, right, bottom (logical pixels).
+    pub fn insets(&self) -> [f32; 4] {
+        let mut r = [0.0; 4];
+        let edge = |side: u8| [3, 0, 2, 1][side.min(3) as usize];
+        if self.bar.hide == 0 {
+            r[edge(self.bar.side)] += self.bar_h();
+        }
+        if self.dock.hide == 0 {
+            r[edge(self.dock.side)] += self.dock_h() + GAP;
+        }
+        r
+    }
+
+    /// The same, whether they hide or not: for pop-ups.
+    pub fn taken(&self) -> [f32; 4] {
+        let shown = |b: Bar| Bar { hide: 0, ..b };
+        Layout { bar: shown(self.bar), dock: shown(self.dock) }.insets()
+    }
+}
 
 pub fn on() -> bool {
     win::COSMIC.load(Ordering::Relaxed)
@@ -72,14 +140,196 @@ pub fn clock(now: &chrono::DateTime<chrono::Local>) -> String {
     }
 }
 
+// ---------------------------------------------------------------- moving
+
+/// COSMIC's curve for its panels.
+fn smoother(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+}
+
+/// A value between 0 and 1 on its way from one to the other.
+#[derive(Default)]
+pub struct Glide {
+    pub at: f32,
+    from: f32,
+    to: f32,
+    start: Option<Instant>,
+}
+
+impl Glide {
+    fn aim(&mut self, to: f32) {
+        if self.to != to {
+            (self.from, self.to, self.start) = (self.at, to, Some(Instant::now()));
+        }
+    }
+
+    /// True while it moves.
+    fn step(&mut self, time: Duration) -> bool {
+        let Some(start) = self.start else { return false };
+        let t = start.elapsed().as_secs_f32() / time.as_secs_f32();
+        self.at = self.from + (self.to - self.from) * smoother(t);
+        if t >= 1.0 {
+            (self.at, self.start) = (self.to, None);
+        }
+        true
+    }
+}
+
+/// Hiding at the edge of the screen: a second after the pointer left, and
+/// back once it has been at the edge for a fifth of one.
+#[derive(Default)]
+pub struct Hide {
+    pub glide: Glide,
+    left: Option<Instant>,
+    near: Option<Instant>,
+}
+
+impl Hide {
+    /// `over`: the pointer is on it (on the strip that is left of it, when hidden).
+    fn look(&mut self, mode: u8, over: bool, covered: bool, hold: bool) {
+        if mode == 0 || hold || mode == 1 && !covered {
+            self.left = None;
+            self.near = None;
+            return self.glide.aim(0.0);
+        }
+        if over {
+            self.left = None;
+            if self.glide.to == 1.0 && self.near.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(200) {
+                self.glide.aim(0.0);
+            }
+        } else {
+            self.near = None;
+            if self.left.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(1) {
+                self.glide.aim(1.0);
+            }
+        }
+    }
+}
+
+fn inside(r: [i32; 4], [x, y]: [i32; 2]) -> bool {
+    x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
+}
+
+fn touch(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// `r` pushed towards `side` of the screen until only the handle is left.
+fn pushed(r: [i32; 4], side: u8, hidden: f32, m: [i32; 4], handle: i32) -> [i32; 4] {
+    let by = |far: i32| ((far - handle).max(0) as f32 * hidden).round() as i32;
+    let (dx, dy) = match side {
+        0 => (0, by(m[3] - r[1])),
+        1 => (-by(r[2] - m[0]), 0),
+        2 => (by(m[2] - r[0]), 0),
+        _ => (0, -by(r[3] - m[1])),
+    };
+    [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]
+}
+
+/// Put a window there; what is beyond its monitor isn't shown (there may be another one).
+fn put(h: isize, r: [i32; 4], m: [i32; 4], cut: bool) {
+    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+    unsafe {
+        let region = if cut {
+            CreateRectRgn((m[0] - r[0]).max(0), (m[1] - r[1]).max(0), m[2].min(r[2]) - r[0], m[3].min(r[3]) - r[1])
+        } else {
+            std::ptr::null_mut()
+        };
+        SetWindowRgn(h as _, region, 1);
+    }
+    bare(h, [r[0], r[1], r[2] - r[0], r[3] - r[1]]);
+}
+
+thread_local! {
+    static STEPS: slint::Timer = slint::Timer::default();
+}
+
+/// Look where the panel and the dock should be, and move them: called four
+/// times a second, and much more often while something moves or may hide.
+pub fn step(s: &mut State) {
+    let next = if on() { step_all(s) } else { None };
+    STEPS.with(|t| match next {
+        None => t.stop(),
+        Some(ms) => {
+            let wait = Duration::from_millis(ms);
+            if !t.running() || t.interval() != wait {
+                t.start(slint::TimerMode::Repeated, wait, || {
+                    let Some(state) = super::FOR_FOREGROUND.with(|w| w.borrow().upgrade()) else { return };
+                    if let Ok(mut s) = state.try_borrow_mut() {
+                        step(&mut s);
+                    };
+                });
+            }
+        }
+    });
+}
+
+fn step_all(s: &mut State) -> Option<u64> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible, IsZoomed};
+    let l = layout();
+    let pointer = super::cursor();
+    let pointer = [pointer.0, pointer.1];
+    let hold = s.popup_open;
+    let windows: Vec<(isize, [i32; 4], bool)> = s
+        .task_order
+        .iter()
+        .filter(|h| unsafe { IsWindowVisible(**h as _) != 0 && IsIconic(**h as _) == 0 })
+        .filter_map(|&h| Some((monitor_of(h), win::rect_of(h)?, unsafe { IsZoomed(h as _) != 0 })))
+        .collect();
+    let (own, mut moving) = (s.own_pid, false);
+    for p in s.panels.iter_mut() {
+        if p.cover != 0 || p.hwnd == 0 {
+            continue; // under a game
+        }
+        let m = p.monitor.rect;
+        let here: Vec<_> = windows.iter().filter(|w| w.0 == p.monitor.handle).collect();
+        let scale = p.ui.window().scale_factor();
+        let px = |v: f32| (v * scale).round() as i32;
+        // ---- the panel
+        let h = px(l.bar_h());
+        let bar = if l.bar.side == 0 { [m[0], m[3] - h, m[2], m[3]] } else { [m[0], m[1], m[2], m[1] + h] };
+        if l.bar.hide != 0 || p.bar_hide.glide.at != 0.0 || p.bar_hide.glide.start.is_some() {
+            let now = pushed(bar, l.bar.side, p.bar_hide.glide.at, m, px(HANDLE));
+            p.bar_hide.look(l.bar.hide, inside(now, pointer), here.iter().any(|w| touch(w.1, bar)), hold);
+            if p.bar_hide.glide.step(Duration::from_millis(200)) {
+                moving = true;
+                let at = p.bar_hide.glide.at;
+                put(p.hwnd, pushed(bar, l.bar.side, at, m, px(HANDLE)), m, at != 0.0);
+            }
+        }
+        // ---- the dock
+        let Some(d) = &mut p.dock else { continue };
+        d.spread.aim(if here.iter().any(|w| w.2) && l.dock.hide == 0 { 1.0 } else { 0.0 });
+        moving |= d.spread.step(Duration::from_millis(300));
+        let full = d.rect(&p.monitor, &l);
+        let now = pushed(full, l.dock.side, d.hide.glide.at, m, px(HANDLE));
+        d.hide.look(l.dock.hide, inside(now, pointer), here.iter().any(|w| touch(w.1, full)), hold);
+        moving |= d.hide.glide.step(Duration::from_millis(200));
+        d.place(&p.monitor, &l, own);
+    }
+    if moving {
+        Some(12)
+    } else if l.bar.hide != 0 || l.dock.hide != 0 {
+        Some(60)
+    } else {
+        None
+    }
+}
+
 // ---------------------------------------------------------------- dock
 
 pub struct Dock {
     pub ui: CosmicDock,
     title: String,
     pub hwnd: isize,
-    /// Where it was last put: left, top, width, height.
+    /// Where it was last put: left, top, right, bottom.
     pub at: [i32; 4],
+    minis: Rc<VecModel<MiniItem>>,
+    pub hidden_windows: Vec<(isize, String, bool)>,
+    /// Along the whole edge, while a window is maximised.
+    spread: Glide,
+    hide: Hide,
 }
 
 impl Dock {
@@ -88,6 +338,8 @@ impl Dock {
         let title = format!("Delfin Dock (Slint) {}", index + 1);
         ui.set_dock_title(title.as_str().into());
         ui.set_tasks(tasks);
+        let minis = Rc::new(VecModel::<MiniItem>::default());
+        ui.set_minis(ModelRc::from(minis.clone()));
         ui.set_launcher_text(tr("Launcher").into());
         ui.set_workspaces_text(tr("Workspaces").into());
         ui.set_apps_text(tr("Applications").into());
@@ -108,26 +360,89 @@ impl Dock {
             on_task_left => invoke_task_left(id);
             on_task_middle => invoke_task_middle(id);
             on_task_right => invoke_task_right(id);
-            on_task_placed => invoke_task_placed(id, x, w);
             on_panel_right => invoke_panel_right();
         }
+        ui.on_mini_left(|id| win::switch_to(id as isize));
         crate::glass::dress(&ui);
         ui.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
         ui.show()?;
-        Ok(Dock { ui, title, hwnd: 0, at: [0; 4] })
+        Ok(Dock { ui, title, hwnd: 0, at: [0; 4], minis, hidden_windows: Vec::new(), spread: Glide::default(), hide: Hide::default() })
     }
 
-    /// As wide as its icons, in the middle of the bottom edge. Called often:
-    /// it does something only when that changed.
-    pub fn place(&mut self, m: &Monitor, own_pid: u32) {
+    /// The minimised windows, at its end.
+    pub fn show_minis(&mut self, list: Vec<(isize, String)>, icon: impl Fn(isize) -> Option<Image>) {
+        // (An icon may come later than its window.)
+        let list: Vec<_> = list.into_iter().map(|(h, title)| (h, title, icon(h).is_some())).collect();
+        if list == self.hidden_windows {
+            return;
+        }
+        let items: Vec<MiniItem> = list
+            .iter()
+            .map(|(h, title, _)| {
+                let icon = icon(*h);
+                MiniItem { id: *h as i32, title: title.into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), letter: title.chars().take(1).collect::<String>().to_uppercase().into() }
+            })
+            .collect();
+        self.minis.set_vec(items);
+        self.hidden_windows = list;
+    }
+
+    /// Where Windows draws a window shrinking to, and growing from.
+    pub fn mini_rect(&self, h: isize) -> [i32; 4] {
+        let l = layout();
+        let i = l.dock.size.min(4) as usize;
+        let scale = self.ui.window().scale_factor();
+        let step = ((ICON[i] + 2.0 * ICON_BESIDE[i]) * scale) as i32;
+        let n = self.hidden_windows.len() as i32;
+        let place = self.hidden_windows.iter().position(|w| w.0 == h).map_or(0, |k| n - 1 - k as i32);
+        let [x0, y0, x1, y1] = self.at;
+        if matches!(l.dock.side, 1 | 2) { [x0, y1 - (place + 1) * step, x1, y1 - place * step] } else { [x1 - (place + 1) * step, y0, x1 - place * step, y1] }
+    }
+
+    /// Where it belongs when it isn't hidden.
+    fn rect(&self, m: &Monitor, l: &Layout) -> [i32; 4] {
         let scale = self.ui.window().scale_factor();
         let px = |v: f32| (v * scale).round() as i32;
-        let w = px(self.ui.get_wanted_width()).clamp(1, m.rect[2] - m.rect[0]);
-        let h = px(DOCK_H);
+        let m = m.rect;
+        let e = self.spread.at;
+        let mix = |a: f32, b: f32| a + (b - a) * e;
+        // Along the edge: what the panel leaves of it. (Spread out, it takes the gap as well.)
+        let thick = px(mix(l.dock_h(), l.dock_h() + GAP));
+        let away = px(l.dock_from() + mix(GAP, 0.0));
+        let upright = matches!(l.dock.side, 1 | 2);
+        let (a, b) = if upright {
+            let bar = px(l.bar_h());
+            if l.bar.side == 0 { (m[1], m[3] - bar) } else { (m[1] + bar, m[3]) }
+        } else {
+            (m[0], m[2])
+        };
+        let long = mix(self.ui.get_wanted() * scale, (b - a) as f32).round().clamp(1.0, (b - a) as f32) as i32;
+        let from = (a + b - long) / 2;
+        match l.dock.side {
+            0 => [from, m[3] - away - thick, from + long, m[3] - away],
+            1 => [m[0] + away, from, m[0] + away + thick, from + long],
+            2 => [m[2] - away - thick, from, m[2] - away, from + long],
+            _ => [from, m[1] + away, from + long, m[1] + away + thick],
+        }
+    }
+
+    /// Put it there. Called often: it does something only when that changed.
+    pub fn place(&mut self, m: &Monitor, l: &Layout, own_pid: u32) {
+        let scale = self.ui.window().scale_factor();
+        let i = l.dock.size.min(4) as usize;
+        let upright = matches!(l.dock.side, 1 | 2);
+        self.ui.set_side(l.dock.side as i32);
+        self.ui.set_icon_size(ICON[i]);
+        self.ui.set_pad_along(ICON_BESIDE[i]);
+        self.ui.set_pad_across(ICON_ABOVE[i]);
+        self.ui.set_spread(self.spread.at);
+        let edge = if upright { (m.rect[3] - m.rect[1]) as f32 / scale - l.bar_h() } else { (m.rect[2] - m.rect[0]) as f32 / scale };
+        self.ui.set_room(edge - 2.0 * GAP);
         if self.hwnd != 0 && !win::is_window(self.hwnd) {
             self.hwnd = 0; // the window of an earlier dock
         }
-        let at = [(m.rect[0] + m.rect[2] - w) / 2, m.rect[3] - px(DOCK_GAP) - h, w, h];
+        let hidden = self.hide.glide.at;
+        let at = pushed(self.rect(m, l), l.dock.side, hidden, m.rect, (HANDLE * scale).round() as i32);
         if self.hwnd != 0 && at == self.at {
             return;
         }
@@ -138,9 +453,58 @@ impl Dock {
             win::panel_on_top(h);
         }
         self.at = at;
-        bare(self.hwnd, at);
+        put(self.hwnd, at, m.rect, hidden != 0.0);
         crate::glass::window_moved();
     }
+}
+
+/// An icon was dragged to before the task number `to` of its dock: pin it,
+/// take the pin away, or put it in another place.
+pub fn dropped(s: &mut State, panel: usize, id: i32, to: usize, apps: &launcher::Menu) {
+    let Some(p) = s.panels.get(panel) else { return };
+    let Some(from) = p.slots.iter().position(|x| super::slot_id(x) == id) else { return };
+    let pins = p.slots.iter().filter(|x| matches!(x, Slot::Pin { .. })).count();
+    let slot = p.slots[from].clone();
+    // (Before itself and after itself are where it is.)
+    if to == from || to == from + 1 && !(from + 1 == pins && to == pins) {
+        return;
+    }
+    match slot {
+        Slot::Pin { index, .. } => {
+            if index >= s.pins.len() || to == from + 1 {
+                return;
+            }
+            let pin = s.pins.remove(index);
+            if to <= pins {
+                s.pins.insert(if to > index { to - 1 } else { to }.min(s.pins.len()), pin);
+            }
+            crate::shell::pins::save(&s.pins);
+            s.pins_loaded = false;
+        }
+        Slot::App(windows) if to <= pins && panel == 0 => {
+            if let Some(pin) = windows.first().and_then(|&h| super::flyouts::pin_of(h, apps)) {
+                s.pins.insert(to.min(s.pins.len()), pin);
+                crate::shell::pins::save(&s.pins);
+                s.pins_loaded = false;
+            }
+        }
+        Slot::App(windows) => {
+            // Before the windows of the one that stands there.
+            let next = s.panels[panel].slots.get(to).and_then(|x| if let Slot::App(w) = x { w.first().copied() } else { None });
+            s.task_order.retain(|h| !windows.contains(h));
+            let at = next.and_then(|n| s.task_order.iter().position(|h| *h == n)).unwrap_or(s.task_order.len());
+            s.task_order.splice(at..at, windows);
+        }
+    }
+    win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
+}
+
+/// Sizes of the panel's contents.
+pub fn dress_bar(ui: &super::Panel) {
+    let i = layout().bar.size.min(4) as usize;
+    ui.set_cosmic_icon(SIGN[i]);
+    ui.set_cosmic_pad(SIGN_BESIDE[i]);
+    ui.set_cosmic_letters(LETTERS[i]);
 }
 
 // ---------------------------------------------------------------- launcher and library
@@ -263,8 +627,9 @@ impl Menus {
 
     fn below_panel(m: &Monitor, scale: f32, w: f32, h: f32) -> (slint::PhysicalPosition, slint::PhysicalSize) {
         let px = |v: f32| (v * scale).round() as i32;
-        let top = m.rect[1] + px(BAR_H + BELOW);
-        let (w, h) = (px(w).min(m.rect[2] - m.rect[0]), px(h).min(m.rect[3] - top - px(DOCK_GAP)));
+        let [left, above, right, below] = layout().taken();
+        let top = m.rect[1] + px(above + BELOW);
+        let (w, h) = (px(w).min(m.rect[2] - m.rect[0] - px(left + right)), px(h).min(m.rect[3] - top - px(below + GAP)));
         (slint::PhysicalPosition::new((m.rect[0] + m.rect[2] - w) / 2, top), slint::PhysicalSize::new(w as u32, h as u32))
     }
 
@@ -480,4 +845,67 @@ pub fn set_tiling(s: &mut State, on: bool) {
     c.save();
     s.look.tiling = on;
     win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const M: [i32; 4] = [0, 0, 1920, 1080];
+
+    #[test]
+    fn room_for_windows() {
+        let mut l = Layout { bar: Bar { side: 3, size: 0, hide: 0 }, dock: Bar { side: 0, size: 2, hide: 0 } };
+        assert_eq!(l.insets(), [0.0, 32.0, 0.0, 68.0]);
+        l.dock.side = 3; // both at the top
+        assert_eq!(l.insets(), [0.0, 100.0, 0.0, 0.0]);
+        l.dock = Bar { side: 1, size: 0, hide: 0 };
+        assert_eq!(l.insets(), [44.0, 32.0, 0.0, 0.0]);
+        l.dock.hide = 1;
+        assert_eq!(l.insets(), [0.0, 32.0, 0.0, 0.0]);
+        assert_eq!(l.taken(), [44.0, 32.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn hidden_leaves_a_handle() {
+        assert_eq!(pushed([700, 1012, 1200, 1076], 0, 1.0, M, 4), [700, 1076, 1200, 1140]);
+        assert_eq!(pushed([0, 0, 1920, 32], 3, 1.0, M, 4), [0, -28, 1920, 4]);
+        assert_eq!(pushed([4, 200, 68, 900], 1, 1.0, M, 4), [-60, 200, 4, 900]);
+        assert_eq!(pushed([1852, 200, 1916, 900], 2, 1.0, M, 4), [1916, 200, 1980, 900]);
+        assert_eq!(pushed([0, 0, 1920, 32], 3, 0.0, M, 4), [0, 0, 1920, 32]);
+    }
+
+    #[test]
+    fn gliding() {
+        assert_eq!((smoother(0.0), smoother(0.5), smoother(1.0)), (0.0, 0.5, 1.0));
+        let mut g = Glide::default();
+        assert!(!g.step(Duration::from_millis(1)));
+        g.aim(1.0);
+        std::thread::sleep(Duration::from_millis(3));
+        assert!(g.step(Duration::from_millis(1)));
+        assert_eq!(g.at, 1.0);
+        assert!(!g.step(Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn hiding_waits() {
+        let mut h = Hide::default();
+        h.look(2, false, false, false);
+        assert_eq!(h.glide.to, 0.0, "not at once");
+        h.left = Instant::now().checked_sub(Duration::from_secs(2));
+        h.look(2, false, false, true);
+        assert_eq!(h.glide.to, 0.0, "a pop-up is open");
+        h.left = Instant::now().checked_sub(Duration::from_secs(2));
+        h.look(2, false, false, false);
+        assert_eq!(h.glide.to, 1.0);
+        h.look(2, true, false, false);
+        assert_eq!(h.glide.to, 1.0, "the pointer only passes");
+        h.near = Instant::now().checked_sub(Duration::from_secs(1));
+        h.look(2, true, false, false);
+        assert_eq!(h.glide.to, 0.0);
+        // Only when a window is over it.
+        h.left = Instant::now().checked_sub(Duration::from_secs(2));
+        h.look(1, false, false, false);
+        assert_eq!(h.glide.to, 0.0);
+    }
 }

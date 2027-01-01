@@ -5,7 +5,6 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-#[derive(Default)]
 pub struct PanelCfg {
     /// One bit per quick settings tile (see `tiles`); set = hidden.
     pub hidden_tiles: u16,
@@ -19,6 +18,45 @@ pub struct PanelCfg {
     pub slim: bool,
     /// COSMIC: windows share the screen by themselves.
     pub tiling: bool,
+    /// COSMIC's dock and panel. Sides: 0 bottom, 1 left, 2 right, 3 top (the panel: 0 or 3).
+    /// Sizes: 0 (XS) to 4 (XL). Hiding: 0 never, 1 when a window is over it, 2 always.
+    pub dock: Bar,
+    pub bar: Bar,
+    /// COSMIC: live pictures of the windows over an icon of the dock, not only its name.
+    pub dock_previews: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bar {
+    pub side: u8,
+    pub size: u8,
+    pub hide: u8,
+}
+
+impl Bar {
+    fn read(v: &str, or: Bar) -> Bar {
+        let n: Vec<u8> = v.trim().split(',').filter_map(|x| x.parse().ok()).collect();
+        match n.as_slice() {
+            [side @ 0..=3, size @ 0..=4, hide @ 0..=2] => Bar { side: *side, size: *size, hide: *hide },
+            _ => or,
+        }
+    }
+}
+
+impl Default for PanelCfg {
+    fn default() -> Self {
+        PanelCfg {
+            hidden_tiles: 0,
+            tray_shown: BTreeSet::new(),
+            centre: false,
+            full_menu: false,
+            slim: false,
+            tiling: false,
+            dock: Bar { side: 0, size: 2, hide: 0 },
+            bar: Bar { side: 3, size: 0, hide: 0 },
+            dock_previews: false,
+        }
+    }
 }
 
 fn file() -> Option<PathBuf> {
@@ -35,6 +73,9 @@ impl PanelCfg {
                 Some(("centre", v)) => c.centre = v.trim() == "1",
                 Some(("full_menu", v)) => c.full_menu = v.trim() == "1",
                 Some(("slim", v)) => c.slim = v.trim() == "1",
+                Some(("dock", v)) => c.dock = Bar::read(v, c.dock),
+                Some(("bar", v)) => c.bar = Bar::read(v, c.bar),
+                Some(("dock_previews", v)) => c.dock_previews = v.trim() == "1",
                 Some(("tiling", v)) => c.tiling = v.trim() == "1",
                 Some(("tray", v)) => {
                     c.tray_shown.insert(v.trim().to_lowercase());
@@ -48,6 +89,10 @@ impl PanelCfg {
     pub fn save(&self) {
         let Some(f) = file() else { return };
         let mut s = format!("hidden_tiles={}\ncentre={}\nfull_menu={}\nslim={}\ntiling={}\n", self.hidden_tiles, self.centre as u8, self.full_menu as u8, self.slim as u8, self.tiling as u8);
+        for (name, b) in [("dock", self.dock), ("bar", self.bar)] {
+            s += &format!("{name}={},{},{}\n", b.side, b.size, b.hide);
+        }
+        s += &format!("dock_previews={}\n", self.dock_previews as u8);
         for t in &self.tray_shown {
             s += &format!("tray={t}\n");
         }

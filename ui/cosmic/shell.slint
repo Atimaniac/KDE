@@ -38,6 +38,14 @@ component Applet inherits Rectangle {
     callback double();
     callback wheel(int);
     callback hover(bool);
+    // The pointer rested on it for half a second (only while `watch`).
+    in property <bool> watch;
+    callback rested();
+    Timer {
+        interval: 500ms;
+        running: root.watch && ta.has-hover;
+        triggered => { root.rested(); }
+    }
     border-radius: Math.min(self.width, self.height) / 2;
     background: ta.pressed ? Theme.pressed : (ta.has-hover || root.selected) ? Theme.hover : transparent;
     accessible-role: button;
@@ -70,18 +78,22 @@ component Applet inherits Rectangle {
 component TextApplet inherits Applet {
     in property <string> text;
     label: root.text;
-    width: words.preferred-width + 24px;
+    in property <length> pad: 12px;
+    in property <length> size: 14px;
+    width: words.preferred-width + 2 * root.pad;
     words := Text {
         text: root.text;
         color: Theme.text;
-        font-size: 14px;
+        font-size: root.size;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
 }
 
 component IconApplet inherits Applet {
-    width: 40px;    // 16 + 2 x 12
+    in property <length> icon: 16px;
+    in property <length> pad: 12px;
+    width: root.icon + 2 * root.pad;
 }
 
 // The contents of the panel along the top.
@@ -103,6 +115,13 @@ export component CosmicBar inherits Rectangle {
     in property <int> unread;
     in property <bool> dnd;
     in property <bool> tiling;
+    // Of the chosen size.
+    in property <length> icon: 16px;
+    in property <length> pad: 12px;
+    in property <length> letters: 14px;
+    // A pop-up of the panel is open: resting on another button opens that one's.
+    in property <bool> popup-open;
+    property <int> opened: -1;
     callback hover(int, string, length, bool);
     callback workspaces();
     callback apps();
@@ -124,15 +143,36 @@ export component CosmicBar inherits Rectangle {
     HorizontalLayout {
         x: 0;
         width: self.preferred-width;
-        TextApplet { text: root.workspaces-text; left => { root.workspaces(); } }
-        TextApplet { text: root.apps-text; left => { root.apps(); } }
+        // Words on the smallest panel, icons on the others.
+        if root.icon == 16px: TextApplet { text: root.workspaces-text; left => { root.workspaces(); } }
+        if root.icon == 16px: TextApplet { text: root.apps-text; left => { root.apps(); } }
+        if root.icon != 16px: IconApplet {
+            icon: root.height - 8px;
+            pad: root.pad - 6px;
+            label: root.workspaces-text;
+            left => { root.workspaces(); }
+            hover(on) => { root.hover(0, root.workspaces-text, self.absolute-position.x + self.width / 2, on); }
+            Image { width: root.height - 8px; height: self.width; source: @image-url("workspaces.png"); image-rendering: smooth; }
+        }
+        if root.icon != 16px: IconApplet {
+            icon: root.height - 8px;
+            pad: root.pad - 6px;
+            label: root.apps-text;
+            left => { root.apps(); }
+            hover(on) => { root.hover(0, root.apps-text, self.absolute-position.x + self.width / 2, on); }
+            Image { width: root.height - 8px; height: self.width; source: @image-url("app.png"); image-rendering: smooth; }
+        }
     }
 
     TextApplet {
         x: (root.width - self.width) / 2;
         height: root.height;
         text: root.clock;
-        left => { root.clock-left(); }
+        size: root.letters;
+        pad: root.pad;
+        watch: root.popup-open && root.opened != 0;
+        rested => { root.opened = 0; root.clock-left(); }
+        left => { root.opened = 0; root.clock-left(); }
     }
 
     HorizontalLayout {
@@ -140,6 +180,8 @@ export component CosmicBar inherits Rectangle {
         width: self.preferred-width;
         if root.kbd != "": TextApplet {
             text: root.kbd;
+            size: root.letters;
+            pad: root.pad;
             left => { root.kbd-left(); }
             hover(on) => { root.hover(0, root.kbd-name, self.absolute-position.x + self.width / 2, on); }
         }
@@ -158,87 +200,125 @@ export component CosmicBar inherits Rectangle {
             }
         }
         for i in root.tray: Applet {
-            width: 32px;
+            width: root.icon + 16px;
             label: i.tip;
             hover(on) => { root.hover(0, i.tip, self.absolute-position.x + self.width / 2, on); }
             left => { root.tray-click(i.id, 0); }
             right => { root.tray-click(i.id, 1); }
             double => { root.tray-click(i.id, 2); }
             middle => { root.tray-click(i.id, 3); }
-            Image { width: 16px; height: 16px; source: i.icon; image-rendering: smooth; }
+            Image { width: root.icon; height: root.icon; source: i.icon; image-rendering: smooth; }
         }
         if root.status: IconApplet {
+            icon: root.icon;
+            pad: root.pad;
             left => { root.tiling-left(); }
-            if root.tiling: TilingOnIcon { ink: Theme.text; }
-            if !root.tiling: TilingOffIcon { ink: Theme.text; }
+            if root.tiling: TilingOnIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if !root.tiling: TilingOffIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
         if root.status && root.volume >= 0: IconApplet {
+            icon: root.icon;
+            pad: root.pad;
             label: root.volume + "%";
-            left => { root.volume-left(); }
+            watch: root.popup-open && root.opened != 1;
+            rested => { root.opened = 1; root.volume-left(); }
+            left => { root.opened = 1; root.volume-left(); }
             middle => { root.volume-middle(); }
             right => { root.volume-right(); }
             wheel(d) => { root.volume-wheel(d); }
-            if root.muted || root.volume == 0: VolumeMutedIcon { ink: Theme.text; }
-            if !root.muted && root.volume > 0 && root.volume < 33: VolumeLowIcon { ink: Theme.text; }
-            if !root.muted && root.volume >= 33 && root.volume < 66: VolumeMediumIcon { ink: Theme.text; }
-            if !root.muted && root.volume >= 66: VolumeHighIcon { ink: Theme.text; }
+            if root.muted || root.volume == 0: VolumeMutedIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if !root.muted && root.volume > 0 && root.volume < 33: VolumeLowIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if !root.muted && root.volume >= 33 && root.volume < 66: VolumeMediumIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if !root.muted && root.volume >= 66: VolumeHighIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
         if root.status: IconApplet {
+            icon: root.icon;
+            pad: root.pad;
             label: root.net-name;
             hover(on) => { root.hover(0, root.net-name, self.absolute-position.x + self.width / 2, on); }
-            left => { root.net-left(); }
-            if root.net-kind == 0: OfflineIcon { ink: Theme.text; }
-            if root.net-kind == 1: WiredIcon { ink: Theme.text; }
-            if root.net-kind == 2 && root.net-signal >= 75: WifiFullIcon { ink: Theme.text; }
-            if root.net-kind == 2 && root.net-signal >= 50 && root.net-signal < 75: WifiGoodIcon { ink: Theme.text; }
-            if root.net-kind == 2 && root.net-signal >= 25 && root.net-signal < 50: WifiOkIcon { ink: Theme.text; }
-            if root.net-kind == 2 && root.net-signal < 25: WifiWeakIcon { ink: Theme.text; }
+            watch: root.popup-open && root.opened != 2;
+            rested => { root.opened = 2; root.net-left(); }
+            left => { root.opened = 2; root.net-left(); }
+            if root.net-kind == 0: OfflineIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if root.net-kind == 1: WiredIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if root.net-kind == 2 && root.net-signal >= 75: WifiFullIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if root.net-kind == 2 && root.net-signal >= 50 && root.net-signal < 75: WifiGoodIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if root.net-kind == 2 && root.net-signal >= 25 && root.net-signal < 50: WifiOkIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if root.net-kind == 2 && root.net-signal < 25: WifiWeakIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
         if root.status: IconApplet {
-            left => { root.bell-left(); }
+            icon: root.icon;
+            pad: root.pad;
+            watch: root.popup-open && root.opened != 3;
+            rested => { root.opened = 3; root.bell-left(); }
+            left => { root.opened = 3; root.bell-left(); }
             right => { root.bell-right(); }
-            if root.dnd: BellOffIcon { ink: Theme.text; }
-            if !root.dnd && root.unread > 0: BellNewIcon { ink: Theme.text; }
-            if !root.dnd && root.unread == 0: BellIcon { ink: Theme.text; }
+            if root.dnd: BellOffIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if !root.dnd && root.unread > 0: BellNewIcon { width: root.icon; height: root.icon; ink: Theme.text; }
+            if !root.dnd && root.unread == 0: BellIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
         if root.status: IconApplet {
-            left => { root.power(); }
-            ShutdownIcon { ink: Theme.text; }
+            icon: root.icon;
+            pad: root.pad;
+            watch: root.popup-open && root.opened != 4;
+            rested => { root.opened = 4; root.power(); }
+            left => { root.opened = 4; root.power(); }
+            ShutdownIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
     }
 }
 
 // ------------------------------------------------------------------ dock
 
-// An icon of the dock: 40 pixels, with a dot (one window) or a bar (more)
-// under it.
+// A window that is minimised: at the end of the dock.
+export struct MiniItem {
+    id: int,
+    title: string,
+    icon: image,
+    has-icon: bool,
+    letter: string,
+}
+
+// An icon of the dock, with a dot (one window) or a bar (more) towards the
+// edge of the screen.
 component DockIcon inherits Applet {
     in property <image> icon;
     in property <bool> has-icon: true;
     in property <string> letter;
     in property <int> windows;
-    width: 64px;    // 40 + 2 x 12
-    height: 56px;
+    in property <length> size: 40px;
+    in property <int> side;         // of the screen: 0 bottom, 1 left, 2 right, 3 top
+    in property <bool> mini;        // a minimised window: its icon in a little window
+    property <length> dot: 4px;
+    property <length> mark: root.windows > 1 ? 12px : root.dot;
+    if root.mini: Rectangle {
+        width: root.size;
+        height: root.size * 0.75;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.field;
+        Rectangle { y: 0; height: root.size * 0.14; border-radius: 4px; background: Theme.hover; }
+    }
     if root.has-icon: Image {
-        y: 8px;
-        width: 40px;
-        height: 40px;
+        width: root.mini ? root.size * 0.5 : root.size;
+        height: self.width;
         source: root.icon;
         image-rendering: smooth;
     }
     if !root.has-icon: Rectangle {
-        y: 8px;
-        width: 40px;
-        height: 40px;
+        width: root.mini ? root.size * 0.5 : root.size;
+        height: self.width;
         border-radius: 8px;
         background: Theme.faint;
-        Text { text: root.letter; color: Theme.text; font-size: 20px; }
+        Text { text: root.letter; color: Theme.text; font-size: parent.width / 2; }
     }
     if root.windows > 0: Rectangle {
-        y: 49px;
-        width: root.windows > 1 ? 12px : 4px;
-        height: 4px;
-        border-radius: 2px;
+        x: root.side == 1 ? 3px : root.side == 2 ? parent.width - 3px - self.width : (parent.width - self.width) / 2;
+        y: root.side == 0 ? parent.height - 3px - self.height : root.side == 3 ? 3px : (parent.height - self.height) / 2;
+        width: root.side == 1 || root.side == 2 ? root.dot : root.mark;
+        height: root.side == 1 || root.side == 2 ? root.mark : root.dot;
+        border-radius: root.dot / 2;
         background: root.selected ? Theme.accent : Theme.text;
     }
 }
@@ -251,25 +331,52 @@ export component CosmicDock inherits Window {
     background: transparent;
     default-font-family: "Open Sans";
     in property <[TaskItem]> tasks;
-    in property <int> pulse;
+    in property <int> pins;             // so many of them are pinned
+    in property <[MiniItem]> minis;
     in property <string> launcher-text;
     in property <string> workspaces-text;
     in property <string> apps-text;
-    out property <length> wanted-width: row.preferred-width;
+    in property <int> side;             // 0 bottom, 1 left, 2 right, 3 top
+    in property <length> icon-size: 40px;
+    in property <length> pad-along: 12px;
+    in property <length> pad-across: 8px;
+    in property <length> room: 1900px;  // how long it may get
+    in property <float> spread;         // 1: along the whole edge (a window is maximised)
+    property <bool> upright: root.side == 1 || root.side == 2;
+    property <int> count: 3 + root.tasks.length + root.minis.length;
+    property <bool> parted: root.pins > 0 && root.tasks.length > root.pins;
+    property <length> line: root.parted ? 9px : 0px;
+    // More icons than fit: all of them get smaller.
+    property <length> step: Math.min(root.icon-size + 2 * root.pad-along, (root.room - 8px - root.line) / root.count);
+    property <length> shown: Math.min(root.icon-size, root.step - 4px);
+    property <length> across: root.icon-size + 2 * root.pad-across;
+    out property <length> wanted: 8px + root.count * root.step + root.line;
+    property <length> start: ((root.upright ? root.height : root.width) - root.wanted) / 2 + 4px;
+    property <length> cross: ((root.upright ? root.width : root.height) - root.across) / 2;
     callback launcher();
     callback workspaces();
     callback apps();
-    callback hover(int, string, length, bool);
+    callback hover(int, string, length, bool);   // the middle of the icon along the dock
     callback task-left(int);
     callback task-middle(int);
     callback task-right(int);
-    callback task-placed(int, length, length);
+    callback task-dropped(int, int);             // dragged to before this one
+    callback mini-left(int);
     callback panel-right();
 
+    // What is being dragged: the number of the task, how far.
+    property <int> dragged: -1;
+    property <length> pulled;
+    property <int> drop-at: Math.clamp(round((root.dragged * root.step + root.pulled + (root.dragged >= root.pins ? root.line : 0px)) / root.step + 0.5), 0, root.tasks.length);
+
+    pure function along(i: int, gap: length) -> length {
+        return root.start + i * root.step + gap;
+    }
+
     Rectangle {
-        border-radius: self.height / 2;
+        border-radius: Math.min(self.width, self.height) / 2 * (1 - root.spread);
         background: Theme.bg;
-        border-width: 1px;
+        border-width: root.spread == 1 ? 0px : 1px;
         border-color: Theme.line;
     }
     TouchArea {
@@ -279,53 +386,121 @@ export component CosmicDock inherits Window {
             }
         }
     }
-    row := HorizontalLayout {
-        x: 0;
-        width: self.preferred-width;
-        padding: 4px;
-        DockIcon {
-            icon: @image-url("launcher.png");
-            label: root.launcher-text;
-            left => { root.launcher(); }
-            hover(on) => { root.hover(0, root.launcher-text, self.absolute-position.x + self.width / 2, on); }
+    for b[i] in [
+        { icon: @image-url("launcher.png"), text: root.launcher-text },
+        { icon: @image-url("workspaces.png"), text: root.workspaces-text },
+        { icon: @image-url("app.png"), text: root.apps-text },
+    ]: DockIcon {
+        property <length> at: root.along(i, 0px);
+        x: root.upright ? root.cross : self.at;
+        y: root.upright ? self.at : root.cross;
+        width: root.upright ? root.across : root.step;
+        height: root.upright ? root.step : root.across;
+        size: root.shown;
+        side: root.side;
+        icon: b.icon;
+        label: b.text;
+        left => {
+            if i == 0 { root.launcher(); } else if i == 1 { root.workspaces(); } else { root.apps(); }
         }
-        DockIcon {
-            icon: @image-url("workspaces.png");
-            label: root.workspaces-text;
-            left => { root.workspaces(); }
-            hover(on) => { root.hover(0, root.workspaces-text, self.absolute-position.x + self.width / 2, on); }
-        }
-        DockIcon {
-            icon: @image-url("app.png");
-            label: root.apps-text;
-            left => { root.apps(); }
-            hover(on) => { root.hover(0, root.apps-text, self.absolute-position.x + self.width / 2, on); }
-        }
-        for t[i] in root.tasks: HorizontalLayout {
-            // Between the pinned apps and the other windows.
-            if t.id >= 0 && i > 0 && root.tasks[i - 1].id < 0: Rectangle {
-                width: 9px;
-                Rectangle { width: 1px; height: parent.height - 16px; background: Theme.line; }
+        hover(on) => { root.hover(0, b.text, self.at + root.step / 2, on); }
+    }
+    // Between the pinned apps and the others.
+    if root.parted: Rectangle {
+        property <length> at: root.along(3 + root.pins, 4px);
+        x: root.upright ? root.cross + 8px : self.at;
+        y: root.upright ? self.at : root.cross + 8px;
+        width: root.upright ? root.across - 16px : 1px;
+        height: root.upright ? 1px : root.across - 16px;
+        background: Theme.line;
+    }
+    for t[i] in root.tasks: one := DockIcon {
+        property <length> at: root.along(3 + i, i >= root.pins ? root.line : 0px);
+        property <length> off: root.dragged == i ? root.pulled : 0px;
+        property <length> from;
+        x: root.upright ? root.cross : self.at + self.off;
+        y: root.upright ? self.at + self.off : root.cross;
+        width: root.upright ? root.across : root.step;
+        height: root.upright ? root.step : root.across;
+        opacity: root.dragged == i ? 0.7 : 1;
+        size: root.shown;
+        side: root.side;
+        icon: t.icon;
+        has-icon: t.has-icon;
+        letter: t.letter;
+        label: t.title;
+        selected: t.active;
+        windows: t.running ? t.count : 0;
+        hover(on) => { root.hover(t.id, "", self.at + root.step / 2, on); }
+        // On top of the applet's own: a press that moves 16 pixels is a drag.
+        grab := TouchArea {
+            property <bool> moving;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    self.moving = false;
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.moving {
+                    root.task-dropped(t.id, root.drop-at);
+                    root.dragged = -1;
+                    root.pulled = 0px;
+                }
+                if e.kind == PointerEventKind.cancel {
+                    root.dragged = -1;
+                    root.pulled = 0px;
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                    root.task-middle(t.id);
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                    root.task-right(t.id);
+                }
             }
-            one := DockIcon {
-                property <int> task: t.id;
-                property <int> beat: root.pulse;
-                init => { root.task-placed(t.id, self.absolute-position.x, self.width); }
-                changed task => { root.task-placed(t.id, self.absolute-position.x, self.width); }
-                changed beat => { root.task-placed(t.id, self.absolute-position.x, self.width); }
-                changed absolute-position => { root.task-placed(t.id, self.absolute-position.x, self.width); }
-                icon: t.icon;
-                has-icon: t.has-icon;
-                letter: t.letter;
-                label: t.title;
-                selected: t.active;
-                windows: t.running ? t.count : 0;
-                left => { root.task-left(t.id); }
-                middle => { root.task-middle(t.id); }
-                right => { root.task-right(t.id); }
-                hover(on) => { root.hover(t.id, "", self.absolute-position.x + self.width / 2, on); }
+            moved => {
+                if self.pressed {
+                    // (The icon moves along with the pointer: count from where it was.)
+                    one.from = (root.upright ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x) + one.off;
+                    if self.moving || abs(one.from / 1px) > 16 {
+                        self.moving = true;
+                        root.dragged = i;
+                        root.pulled = one.from;
+                    }
+                }
             }
+            clicked => {
+                if !self.moving {
+                    root.task-left(t.id);
+                }
+            }
+            changed has-hover => { root.hover(t.id, "", one.at + root.step / 2, self.has-hover); }
         }
+        Rectangle {
+            border-radius: Math.min(self.width, self.height) / 2;
+            background: grab.pressed ? Theme.pressed : grab.has-hover && !t.active ? Theme.hover : transparent;
+        }
+    }
+    if root.dragged >= 0: Rectangle {
+        property <length> at: root.along(3 + root.drop-at, root.drop-at > root.pins ? root.line : 0px) - 1px;
+        x: root.upright ? root.cross + 6px : self.at;
+        y: root.upright ? self.at : root.cross + 6px;
+        width: root.upright ? root.across - 12px : 2px;
+        height: root.upright ? 2px : root.across - 12px;
+        background: Theme.accent;
+    }
+    for m[i] in root.minis: DockIcon {
+        property <length> at: root.along(3 + root.tasks.length + i, root.line);
+        x: root.upright ? root.cross : self.at;
+        y: root.upright ? self.at : root.cross;
+        width: root.upright ? root.across : root.step;
+        height: root.upright ? root.step : root.across;
+        size: root.shown;
+        side: root.side;
+        mini: true;
+        icon: m.icon;
+        has-icon: m.has-icon;
+        letter: m.letter;
+        label: m.title;
+        left => { root.mini-left(m.id); }
+        hover(on) => { root.hover(0, m.title, self.at + root.step / 2, on); }
     }
 }
 
@@ -407,6 +582,7 @@ export component CosmicLauncher inherits Window {
     out property <length> wanted-height: 24px + 32px + (root.items.length == 0 ? 0px : 16px + Math.min(504px, root.items.length * 57px - 1px)) + 24px;
     callback edited(string);
     callback run(int);
+    callback menu(int);
     callback close-requested();
 
     public function focus-search() {
@@ -473,7 +649,18 @@ export component CosmicLauncher inherits Window {
                     background: area.pressed ? Theme.pressed : area.has-hover || i == root.selected ? Theme.hover : transparent;
                 }
                 if i + 1 < root.items.length: Rectangle { y: 56px; height: 1px; background: Theme.line; }
-                area := TouchArea { clicked => { root.run(i); } }
+                area := TouchArea {
+                    clicked => { root.run(i); }
+                    scroll-event(e) => {
+                        list.content-y = Math.clamp(list.content-y + e.delta-y, list.height - list.content-height, 0px);
+                        accept
+                    }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                            root.menu(i);
+                        }
+                    }
+                }
                 if it.has-icon: Image { x: 24px; width: 32px; height: 32px; source: it.icon; image-rendering: smooth; }
                 if !it.has-icon: Rectangle {
                     x: 24px;

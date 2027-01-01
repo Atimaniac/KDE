@@ -127,14 +127,16 @@ pub struct Anchor {
     pub scale: f32,
     /// The pointer (screen pixels).
     pub x: i32,
-    /// COSMIC: it belongs to the dock, not to the panel along the top.
+    pub y: i32,
+    pub panel: usize,
+    /// COSMIC: it belongs to the dock, not to the panel.
     pub dock: bool,
 }
 
 impl Anchor {
     pub fn of(s: &State, panel: usize) -> Option<Anchor> {
         let p = s.panels.get(panel)?;
-        Some(Anchor { monitor: p.monitor.rect, scale: p.ui.window().scale_factor(), x: super::cursor().0, dock: false })
+        Some(Anchor { monitor: p.monitor.rect, scale: p.ui.window().scale_factor(), x: super::cursor().0, y: super::cursor().1, panel, dock: false })
     }
 
     /// The same, for what belongs to the tasks (in the dock with COSMIC).
@@ -150,13 +152,22 @@ impl Anchor {
         let [left, top, right, bottom] = self.monitor;
         if super::cosmic::on() {
             // COSMIC's pop-ups are centred on what was clicked, 4 pixels away.
-            use super::cosmic::{BAR_H, DOCK_GAP, DOCK_H};
+            let l = super::cosmic::layout();
             let px = |v: f32| (v * self.scale).round() as i32;
-            let x = match x_centre {
-                Some(c) => (c - pw / 2).clamp(left + px(4.0), (right - pw - px(4.0)).max(left)),
-                None => (right - pw - px(4.0)).max(left),
+            let (side, far) = if self.dock { (l.dock.side, l.dock_h() + super::cosmic::GAP + if l.dock.side == l.bar.side { l.bar_h() } else { 0.0 }) } else { (l.bar.side, l.bar_h()) };
+            let (gap, far) = (px(4.0), px(far + 4.0));
+            let along = |c: i32, size: i32, from: i32, to: i32| (c - size / 2).clamp(from + gap, (to - size - gap).max(from + gap));
+            let x = match (side, x_centre) {
+                (1, _) => left + far,
+                (2, _) => right - far - pw,
+                (_, Some(c)) => along(c, pw, left, right),
+                (_, None) => (right - pw - gap).max(left),
             };
-            let y = if self.dock { bottom - px(DOCK_H + DOCK_GAP + 4.0) - ph } else { top + px(BAR_H + 4.0) };
+            let y = match side {
+                0 => bottom - far - ph,
+                1 | 2 => along(self.y, ph, top, bottom),
+                _ => top + far,
+            };
             return slint::PhysicalPosition::new(x, y);
         }
         let x = match x_centre {
@@ -349,6 +360,10 @@ pub fn setup(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<Flyouts>>, slint::
 }
 
 impl Flyouts {
+    pub fn any_open(&self) -> bool {
+        self.menu_fly.open || self.cal_fly.open || self.mix_fly.open
+    }
+
     pub fn close_menu(&mut self) {
         if self.menu_fly.open {
             self.menu_fly.closing();
@@ -541,6 +556,37 @@ fn real_file(l: &Launch) -> Option<PathBuf> {
 }
 
 /// The menu of a slot of the panel: (heading, entries).
+/// The program of a window and a pin that starts it. (Store apps run inside
+/// ApplicationFrameHost: nothing to pin there.)
+fn program_of(h: isize, apps: &launcher::Menu) -> Option<(PathBuf, pins::Pin)> {
+    let exe = win::window_exe(h).filter(|e| {
+        let n = e.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        n != "applicationframehost.exe" && n != "explorer.exe"
+    })?;
+    // A Store / MSIX app can't be started from its exe: pin its
+    // Start-menu entry ("shell:AppsFolder\\…") instead.
+    let packaged = win::package_key_of_exe(&exe.to_string_lossy()).and_then(|key| {
+        apps.apps()
+            .iter()
+            .find(|a| match &a.target {
+                Launch::Path(p) => win::packaged_app_id(&p.to_string_lossy()).and_then(|id| win::package_key_of_aumid(&id)).is_some_and(|k| k == key),
+                _ => false,
+            })
+            .map(pins::Pin::from_app)
+    });
+    let pin = packaged.unwrap_or_else(|| {
+        let name = startmenu::file_description(&exe)
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or_else(|| exe.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        pins::Pin::new(name, Launch::Path(exe.clone()))
+    });
+    Some((exe, pin))
+}
+
+pub fn pin_of(h: isize, apps: &launcher::Menu) -> Option<pins::Pin> {
+    program_of(h, apps).map(|p| p.1)
+}
+
 pub fn task_menu(s: &State, slot: &Slot, title: &str, apps: &launcher::Menu) -> (String, Vec<(String, Cmd)>) {
     let mut items: Vec<(String, Cmd)> = Vec::new();
     match slot {
@@ -562,33 +608,19 @@ pub fn task_menu(s: &State, slot: &Slot, title: &str, apps: &launcher::Menu) -> 
             }
             (pin.name.clone(), items)
         }
-        Slot::Window(h) => {
-            let h = *h;
-            // Store apps run inside ApplicationFrameHost: nothing to pin there.
-            let exe = win::window_exe(h).filter(|e| {
-                let n = e.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-                n != "applicationframehost.exe" && n != "explorer.exe"
-            });
-            if let Some(exe) = exe {
-                // A Store / MSIX app can't be started from its exe: pin its
-                // Start-menu entry ("shell:AppsFolder\…") instead.
-                let packaged = win::package_key_of_exe(&exe.to_string_lossy()).and_then(|key| {
-                    apps.apps()
-                        .iter()
-                        .find(|a| match &a.target {
-                            Launch::Path(p) => {
-                                win::packaged_app_id(&p.to_string_lossy()).and_then(|id| win::package_key_of_aumid(&id)).is_some_and(|k| k == key)
-                            }
-                            _ => false,
-                        })
-                        .map(pins::Pin::from_app)
-                });
-                let pin = packaged.unwrap_or_else(|| {
-                    let name = startmenu::file_description(&exe)
-                        .filter(|d| !d.trim().is_empty())
-                        .unwrap_or_else(|| exe.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-                    pins::Pin::new(name, Launch::Path(exe.clone()))
-                });
+        Slot::App(windows) => {
+            let Some(&h) = windows.first() else { return (String::new(), items) };
+            if windows.len() > 1 {
+                if let Some((exe, pin)) = program_of(h, apps) {
+                    let pinned = s.pins.iter().any(|p| p.same_target(&pin.target));
+                    items.push((tr("New window").to_string(), Cmd::Launch(pin.target.clone())));
+                    items.push(if pinned { (tr("Unpin from taskbar").to_string(), Cmd::Unpin(pin.target.clone())) } else { (tr("Pin to taskbar").to_string(), Cmd::Pin(pin.clone())) });
+                    items.push((tr("Open file location").to_string(), Cmd::Location(exe)));
+                    items.push((tr("Close all windows").to_string(), Cmd::Close(windows.clone())));
+                    return (pin.name, items);
+                }
+            }
+            if let Some((exe, pin)) = program_of(h, apps) {
                 if s.pins.iter().any(|p| p.same_target(&pin.target)) {
                     items.push((tr("Unpin from taskbar").to_string(), Cmd::Unpin(pin.target.clone())));
                 } else {

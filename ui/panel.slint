@@ -5,7 +5,7 @@ import { ListView } from "std-widgets.slint";
 import { Backdrop, Theme } from "theme.slint";
 import { TaskItem, TrayItem, CosmicBar } from "cosmic/shell.slint";
 export { TaskItem, TrayItem }
-export { CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup } from "cosmic/shell.slint";
+export { CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, MiniItem } from "cosmic/shell.slint";
 
 // Windows that are not part of the panel (their own files).
 export { RenameDialog } from "dialogs.slint";
@@ -129,6 +129,10 @@ export component Panel inherits Window {
 
     in property <bool> cosmic;          // along the top, as in COSMIC (the tasks are in the dock)
     in property <bool> tiling;
+    in property <length> cosmic-icon: 16px;
+    in property <length> cosmic-pad: 12px;
+    in property <length> cosmic-letters: 14px;
+    in property <bool> popup-open;
     in property <string> workspaces-text;
     in property <string> apps-text;
     in property <string> clock-long;    // date and time
@@ -225,6 +229,10 @@ export component Panel inherits Window {
         unread: root.unread;
         dnd: root.dnd;
         tiling: root.tiling;
+        icon: root.cosmic-icon;
+        pad: root.cosmic-pad;
+        letters: root.cosmic-letters;
+        popup-open: root.popup-open;
         hover(id, text, x, on) => { root.hover(id, text, x, on); }
         workspaces => { root.workspaces(); }
         apps => { root.apps(); }

@@ -202,8 +202,8 @@ pub fn ease_in_out(t: f32) -> f32 {
 // ---------------------------------------------------------------- the windows
 
 pub const GAP: f32 = 8.0;
-/// What COSMIC's panel and dock take at the top and the bottom (logical pixels).
-const RESERVED: [f32; 2] = [crate::slint_shell::COSMIC_TOP, crate::slint_shell::COSMIC_BOTTOM];
+/// What COSMIC's panel and dock take: left, top, right, bottom (logical pixels).
+pub static INSETS: Mutex<[f32; 4]> = Mutex::new([0.0; 4]);
 const MOVE: Duration = Duration::from_millis(200);
 
 /// What a window of the desktop is, as the shell lists it.
@@ -452,8 +452,9 @@ mod sys {
             mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
             GetMonitorInfoW(monitor as _, &mut mi);
             let (m, w) = (mi.rcMonitor, mi.rcWork);
-            let [top, bottom] = RESERVED.map(|v| (v * scale(monitor)).round() as i32);
-            [w.left, w.top.max(m.top + top), w.right, w.bottom.min(m.bottom - bottom)]
+            let inset = *lock(&INSETS);
+            let [left, top, right, bottom] = inset.map(|v| (v * scale(monitor)).round() as i32);
+            [w.left.max(m.left + left), w.top.max(m.top + top), w.right.min(m.right - right), w.bottom.min(m.bottom - bottom)]
         }
     }
 

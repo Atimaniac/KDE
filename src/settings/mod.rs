@@ -1770,6 +1770,18 @@ impl Settings {
         b.switch(ico::APPS, tr("COSMIC look"), tr("The colours of the COSMIC desktop, its panel along the top, dock, launcher, app library and shortcuts"), look.cosmic, |s, on| s.change_look(|c| c.cosmic = on));
         if look.cosmic {
             b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
+            use crate::shell::panelcfg::Bar;
+            let texts = |v: &[&'static str]| -> Vec<String> { v.iter().map(|t| tr(t).to_string()).collect() };
+            let bar = |b: &mut Rows, heads: [(&'static str, &'static str); 3], sides: &'static [(&'static str, u8)], now: Bar, set: fn(&mut PanelCfg) -> &mut Bar| {
+                let names: Vec<String> = sides.iter().map(|x| tr(x.0).to_string()).collect();
+                let at = sides.iter().position(|x| x.1 == now.side).unwrap_or(0);
+                b.choice(ico::MONITOR, tr(heads[0].0), tr(heads[0].1), names, at, true, move |s, i| s.change_panel(|p| set(p).side = sides[i].1));
+                b.choice(ico::SLIDERS, tr(heads[1].0), tr(heads[1].1), texts(&["Extra small", "Small", "Medium", "Large", "Extra large"]), now.size as usize, true, move |s, i| s.change_panel(|p| set(p).size = i as u8));
+                b.choice(ico::CLOCK, tr(heads[2].0), tr(heads[2].1), texts(&["Never", "When a window is over it", "Always"]), now.hide as usize, true, move |s, i| s.change_panel(|p| set(p).hide = i as u8));
+            };
+            bar(b, [("Panel position", ""), ("Panel size", ""), ("Hide the panel", "")], &[("Top", 3), ("Bottom", 0)], panel.bar, |p| &mut p.bar);
+            bar(b, [("Dock position", ""), ("Dock size", ""), ("Hide the dock", "")], &[("Bottom", 0), ("Left", 1), ("Right", 2), ("Top", 3)], panel.dock, |p| &mut p.dock);
+            b.switch(ico::IMAGE, tr("Window previews over the dock"), tr("Live pictures of the windows instead of the name only"), panel.dock_previews, |s, on| s.change_panel(|p| p.dock_previews = on));
         }
         b.switch(ico::GLASS, tr("Frosted glass"), tr("The blurred wallpaper shows through every Delfin window, in light and dark mode"), look.frost, |s, on| s.change_look(|c| c.frost = on));
         if look.frost {

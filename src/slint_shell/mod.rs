@@ -32,8 +32,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub(crate) use cosmic::Key as CosmicKey;
-pub(crate) const COSMIC_TOP: f32 = cosmic::BAR_H;
-pub(crate) const COSMIC_BOTTOM: f32 = cosmic::DOCK_H + cosmic::DOCK_GAP;
 
 // The generated components (`ui/*.slint`).
 pub(crate) use crate::ui::*;
@@ -46,7 +44,7 @@ static SLIM: AtomicBool = AtomicBool::new(false);
 /// and a panel it stretched no longer sits on the screen's edge.
 pub(crate) fn panel_h() -> f32 {
     if cosmic::on() {
-        return cosmic::BAR_H;
+        return cosmic::layout().bar_h();
     }
     if SLIM.load(Ordering::Relaxed) {
         52.0
@@ -134,9 +132,9 @@ fn monitor_of(h: isize) -> isize {
 }
 
 /// Maximised windows on this monitor stop above its panel (and below the one
-/// along the top, with COSMIC): the pixels kept free at the top and the bottom.
-fn set_work_area(m: &Monitor, [top, bottom]: [i32; 2]) {
-    let mut r = windows_sys::Win32::Foundation::RECT { left: m.rect[0], top: m.rect[1] + top, right: m.rect[2], bottom: m.rect[3] - bottom };
+/// along the top, with COSMIC): the pixels kept free at the left, top, right and bottom.
+fn set_work_area(m: &Monitor, [left, top, right, bottom]: [i32; 4]) {
+    let mut r = windows_sys::Win32::Foundation::RECT { left: m.rect[0] + left, top: m.rect[1] + top, right: m.rect[2] - right, bottom: m.rect[3] - bottom };
     unsafe {
         windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
             0x002F, /* SPI_SETWORKAREA */
@@ -148,7 +146,7 @@ fn set_work_area(m: &Monitor, [top, bottom]: [i32; 2]) {
 }
 
 /// Where this monitor's work area begins and ends now.
-fn work_edges(m: &Monitor) -> Option<[i32; 2]> {
+fn work_edges(m: &Monitor) -> Option<[i32; 4]> {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     if m.handle == 0 {
         return None;
@@ -156,7 +154,7 @@ fn work_edges(m: &Monitor) -> Option<[i32; 2]> {
     unsafe {
         let mut mi: MONITORINFO = std::mem::zeroed();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        (GetMonitorInfoW(m.handle as _, &mut mi) != 0).then_some([mi.rcWork.top, mi.rcWork.bottom])
+        (GetMonitorInfoW(m.handle as _, &mut mi) != 0).then_some([mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom])
     }
 }
 
@@ -242,7 +240,8 @@ fn foreground_changed() {
 #[derive(Clone, PartialEq)]
 enum Slot {
     Pin { index: usize, windows: Vec<isize> },
-    Window(isize),
+    /// A program that isn't pinned: its windows (one each, except with COSMIC).
+    App(Vec<isize>),
 }
 
 type Row = (i32, String, bool, bool, i32);
@@ -251,6 +250,8 @@ struct PanelSlot {
     ui: Panel,
     /// With COSMIC: the dock, which shows the tasks.
     dock: Option<cosmic::Dock>,
+    /// With COSMIC: hiding at the edge of the screen.
+    bar_hide: cosmic::Hide,
     monitor: Monitor,
     hwnd: isize,
     tasks: Rc<VecModel<TaskItem>>,
@@ -322,6 +323,8 @@ struct State {
     split_at: isize,
     /// The look changed between COSMIC and the other: new panels.
     rebuild: bool,
+    /// A pop-up of the panel, the launcher or the library is open.
+    popup_open: bool,
     /// The desktop (wallpaper and icons) is up: started once Explorer's isn't there.
     desktop_started: bool,
 }
@@ -437,12 +440,17 @@ fn apply_look(s: &mut State) {
         s.rebuild = !s.panels.is_empty();
     }
     // (The dock has large icons too; COSMIC's pop-ups have no effects.)
+    cosmic::set_layout(cosmic::Layout { bar: s.look.bar, dock: s.look.dock });
     s.look.slim |= c.cosmic;
     SLIM.store(s.look.slim, Ordering::Relaxed);
     crate::shell::anim::configure(if c.cosmic { 0 } else { c.win_fx }, c.win_fx_speed);
     crate::shell::hint::set(c.cosmic, if c.dark { 0x63d0df } else { 0x00525a });
     s.tiler.set(c.cosmic && s.look.tiling);
     for p in s.panels.iter_mut() {
+        cosmic::dress_bar(&p.ui);
+        if let Some(d) = &mut p.dock {
+            d.at = [0; 4];
+        }
         p.ui.set_tiling(s.tiler.on);
         p.ui.set_slim(s.look.slim);
         p.ui.set_centre(s.look.centre);
@@ -522,6 +530,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         tiler: crate::shell::tiling::Tiler::new(),
         split_at: 0,
         rebuild: false,
+        popup_open: false,
         desktop_started: false,
     }));
     apply_look(&mut state.borrow_mut());
@@ -613,9 +622,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let own = s.own_pid;
             let mut work_area = false;
             for p in s.panels.iter_mut() {
-                if let Some(d) = &mut p.dock {
-                    d.place(&p.monitor, own);
-                }
+
                 // (After a change of monitors it may have found the old panel, on its way out.)
                 if p.hwnd != 0 && !win::is_window(p.hwnd) {
                     p.hwnd = 0;
@@ -628,6 +635,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if work_area {
                 apply_work_areas(&mut s);
             }
+            s.popup_open = menus.cosmic.borrow().is_open() || fly.borrow().any_open() || extra.borrow().any_open();
+            for p in &s.panels {
+                p.ui.set_popup_open(s.popup_open);
+            }
+            cosmic::step(&mut s);
             run_desktop_commands(&mut s);
             if !s.desktop_started && !win::explorer_running() {
                 s.desktop_started = true;
@@ -811,7 +823,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         save_shelved(&[]);
         if s.work_areas_set {
             for p in &s.panels {
-                set_work_area(&p.monitor, [0, 0]);
+                set_work_area(&p.monitor, [0; 4]);
             }
         }
     }
@@ -852,6 +864,7 @@ fn build_panels(
             ui.set_centre(s.look.centre);
         }
         ui.set_cosmic(cosmic::on());
+        cosmic::dress_bar(&ui);
         ui.set_tiling(state.borrow().tiler.on);
         ui.set_workspaces_text(crate::i18n::tr("Workspaces").into());
         ui.set_apps_text(crate::i18n::tr("Applications").into());
@@ -866,11 +879,18 @@ fn build_panels(
             let m = m.rect;
             let weak = d.ui.as_weak();
             d.ui.on_hover(move |id, text, at, on| {
-                // (Seen from the left of the monitor, as the panel says it.)
+                // (Seen from the left or the top of the monitor.)
                 let Some(d) = weak.upgrade() else { return };
-                let at = at + (d.window().position().x - m[0]) as f32 / d.window().scale_factor();
+                let (pos, upright) = (d.window().position(), matches!(cosmic::layout().dock.side, 1 | 2));
+                let at = at + if upright { pos.y - m[1] } else { pos.x - m[0] } as f32 / d.window().scale_factor();
                 if let (Ok(mut x), Ok(s)) = (x.try_borrow_mut(), st.try_borrow()) {
-                    x.hover(&s, i, on.then_some((id, text.as_str())), at);
+                    x.hover(&s, i, on.then_some((id, text.as_str())), at, true);
+                }
+            });
+            let (st, menu) = (state.clone(), menus.menu.clone());
+            d.ui.on_task_dropped(move |id, to| {
+                if let (Ok(mut s), Ok(menu)) = (st.try_borrow_mut(), menu.try_borrow()) {
+                    cosmic::dropped(&mut s, i, id, to.max(0) as usize, &menu);
                 }
             });
             Some(d)
@@ -878,6 +898,7 @@ fn build_panels(
             None
         };
         built.push(PanelSlot {
+            bar_hide: cosmic::Hide::default(),
             dock,
             ui,
             monitor: m,
@@ -925,7 +946,7 @@ fn rebuild_if_monitors_changed(
         let s = state.borrow();
         if s.work_areas_set {
             for p in &s.panels {
-                set_work_area(&p.monitor, [0, 0]);
+                set_work_area(&p.monitor, [0; 4]);
             }
         }
     }
@@ -969,8 +990,9 @@ fn wire_panel(
         });
     }
     {
-        let (st, f) = (state.clone(), fly.clone());
+        let (st, f, x) = (state.clone(), fly.clone(), extra.clone());
         ui.on_power(move || {
+            x.borrow_mut().close_all();
             let Some(at) = flyouts::Anchor::of(&st.borrow(), index) else { return };
             let items = extras::POWER.iter().enumerate().map(|(i, p)| (crate::i18n::tr(p).to_string(), flyouts::Cmd::Power(i))).collect();
             f.borrow_mut().open_menu(at, &std::env::var("USERNAME").unwrap_or_default(), items);
@@ -981,7 +1003,7 @@ fn wire_panel(
         let x = extra.clone();
         ui.on_hover(move |id, text, at, on| {
             if let (Ok(mut x), Ok(s)) = (x.try_borrow_mut(), st.try_borrow()) {
-                x.hover(&s, index, on.then_some((id, text.as_str())), at);
+                x.hover(&s, index, on.then_some((id, text.as_str())), at, false);
             }
         });
     }
@@ -1060,12 +1082,16 @@ fn wire_panel(
         let f = fly.clone();
         let x = extra.clone();
         ui.on_task_left(move |id| {
-            x.borrow_mut().close_all();
             f.borrow_mut().close_all();
             let s = st.borrow();
             let Some(slot) = slot_of(&s, index, id) else { return };
+            // COSMIC: several windows are shown, to choose one.
+            if cosmic::on() && matches!(&slot, Slot::App(w) | Slot::Pin { windows: w, .. } if w.len() > 1) {
+                return x.borrow_mut().toggle_list(&s, index, id);
+            }
+            x.borrow_mut().close_all();
             match slot {
-                Slot::Window(h) => toggle_window(h, s.last_fg),
+                Slot::App(w) => toggle_window(w[0], s.last_fg),
                 Slot::Pin { index: pin, windows } => match windows.as_slice() {
                     [] => launch(&s.pins[pin].target),
                     ws => match ws.iter().position(|&w| w == s.last_fg) {
@@ -1085,7 +1111,13 @@ fn wire_panel(
             f.borrow_mut().close_all();
             let s = st.borrow();
             match slot_of(&s, index, id) {
-                Some(Slot::Window(h)) => win::close(h),
+                // (COSMIC: a new window, as with a pin.)
+                Some(Slot::App(w)) if cosmic::on() => {
+                    if let Some(exe) = win::window_exe(w[0]) {
+                        win::shell_open(&exe);
+                    }
+                }
+                Some(Slot::App(w)) => win::close(w[0]),
                 // Middle click on a pin: a new window, like KDE.
                 Some(Slot::Pin { index: pin, .. }) => launch(&s.pins[pin].target),
                 None => {}
@@ -1269,7 +1301,7 @@ fn place(p: &mut PanelSlot, own_pid: u32) {
     // Move first: the window takes the scale of the monitor it is on.
     let scale = window.scale_factor();
     let ph = (panel_h() * scale).round() as i32;
-    let top = if cosmic::on() { m.rect[1] } else { m.rect[3] - ph };
+    let top = if cosmic::on() && cosmic::layout().bar.side != 0 { m.rect[1] } else { m.rect[3] - ph };
     window.set_position(slint::PhysicalPosition::new(m.rect[0], top));
     window.set_size(slint::PhysicalSize::new((m.rect[2] - m.rect[0]) as u32, ph as u32));
 
@@ -1285,6 +1317,7 @@ fn place(p: &mut PanelSlot, own_pid: u32) {
     p.hwnd = h;
     tool_window(h, true);
     if cosmic::on() {
+        p.bar_hide = cosmic::Hide::default();
         cosmic::bare(h, [m.rect[0], top, m.rect[2] - m.rect[0], ph]);
     }
     win::panel_on_top(h);
@@ -1300,10 +1333,11 @@ fn apply_work_areas(s: &mut State) {
     }
     for p in &s.panels {
         let px = |v: f32| (v * p.ui.window().scale_factor()).round() as i32;
-        let free = if cosmic::on() { [px(cosmic::BAR_H), px(cosmic::DOCK_H + cosmic::DOCK_GAP)] } else { [0, px(panel_h())] };
+        let free = if cosmic::on() { cosmic::layout().insets().map(px) } else { [0, 0, 0, px(panel_h())] };
+        let r = p.monitor.rect;
         // Setting it tells every program (and us: sysevents raises DISPLAY,
         // which places the panels again), so only when it is not set yet.
-        if work_edges(&p.monitor) != Some([p.monitor.rect[1] + free[0], p.monitor.rect[3] - free[1]]) {
+        if work_edges(&p.monitor) != Some([r[0] + free[0], r[1] + free[1], r[2] - free[2], r[3] - free[3]]) {
             set_work_area(&p.monitor, free);
         }
     }
@@ -1555,6 +1589,14 @@ fn slot_of(s: &State, panel: usize, id: i32) -> Option<Slot> {
 fn tell_min_rects(s: &mut State) {
     let mut rects: Vec<(isize, [i32; 4])> = Vec::new();
     for p in s.panels.iter_mut().filter(|p| p.hwnd != 0) {
+        // COSMIC: to where the minimised windows are, at the end of the dock.
+        if let Some(d) = &p.dock {
+            let all = p.slots.iter().flat_map(|x| match x {
+                Slot::App(w) | Slot::Pin { windows: w, .. } => w.iter().copied(),
+            });
+            rects.extend(all.map(|h| (h, d.mini_rect(h))));
+            continue;
+        }
         // Other buttons than last time: they move, and new ones are only laid
         // out when the panel is next drawn. Ask where they are on the next ticks.
         let ids: Vec<i32> = p.slots.iter().map(slot_id).collect();
@@ -1564,17 +1606,10 @@ fn tell_min_rects(s: &mut State) {
         } else if p.ask_places > 0 {
             p.ask_places -= 1;
             p.ui.set_pulse(p.ui.get_pulse().wrapping_add(1));
-            if let Some(d) = &p.dock {
-                d.ui.set_pulse(d.ui.get_pulse().wrapping_add(1));
-            }
         }
         let scale = p.ui.window().scale_factor();
         let m = p.monitor.rect;
-        // (The dock lies in the middle; its buttons are seen from its own left edge.)
-        let (left, top, bottom) = match &p.dock {
-            Some(d) => (d.at[0], d.at[1], d.at[1] + d.at[3]),
-            None => (m[0], m[3] - (panel_h() * scale).round() as i32, m[3]),
-        };
+        let (left, top, bottom) = (m[0], m[3] - (panel_h() * scale).round() as i32, m[3]);
         let mut places = p.places.borrow_mut();
         // (Buttons that are gone.)
         places.retain(|id, _| p.slots.iter().any(|slot| slot_id(slot) == *id));
@@ -1582,8 +1617,7 @@ fn tell_min_rects(s: &mut State) {
             let Some(&(x, w)) = places.get(&slot_id(slot)) else { continue };
             let rect = [left + (x * scale).round() as i32, top, left + ((x + w) * scale).round() as i32, bottom];
             match slot {
-                Slot::Window(h) => rects.push((*h, rect)),
-                Slot::Pin { windows, .. } => rects.extend(windows.iter().map(|h| (*h, rect))),
+                Slot::App(windows) | Slot::Pin { windows, .. } => rects.extend(windows.iter().map(|h| (*h, rect))),
             }
         }
     }
@@ -1595,7 +1629,7 @@ fn tell_min_rects(s: &mut State) {
 
 fn slot_id(slot: &Slot) -> i32 {
     match slot {
-        Slot::Window(h) => *h as i32,
+        Slot::App(w) => w.first().map_or(0, |h| *h as i32),
         Slot::Pin { index, .. } => -(*index as i32) - 1,
     }
 }
@@ -1736,12 +1770,31 @@ fn refresh_tasks(s: &mut State) {
         let pin = (target == 0).then(|| s.pins.iter().position(|p| !exe.is_empty() && p.owns(&exe, &w.title))).flatten();
         match pin {
             Some(i) => pin_windows[i].push(w.hwnd),
-            None => per_panel[target].push(Slot::Window(w.hwnd)),
+            None => {
+                // COSMIC: one icon for a program, however many windows it has.
+                let same = |x: &&mut Slot| matches!(x, Slot::App(l) if s.win_exe.get(&l[0]) == Some(&exe));
+                let group = cosmic::on() && !exe.is_empty() && !is_host(std::path::Path::new(&exe));
+                match per_panel[target].iter_mut().filter(|_| group).find(same) {
+                    Some(Slot::App(l)) => l.push(w.hwnd),
+                    _ => per_panel[target].push(Slot::App(vec![w.hwnd])),
+                }
+            }
         }
     }
     let mut first: Vec<Slot> = pin_windows.into_iter().enumerate().map(|(index, windows)| Slot::Pin { index, windows }).collect();
     first.append(&mut per_panel[0]);
     per_panel[0] = first;
+
+    // COSMIC: the minimised ones at the end of the dock too, and where the pins end.
+    for (pi, p) in s.panels.iter_mut().enumerate() {
+        let Some(d) = &mut p.dock else { continue };
+        let minis = windows.iter().filter(|w| w.minimized && monitor_of(w.hwnd) == p.monitor.handle).map(|w| (w.hwnd, w.title.clone())).collect();
+        d.show_minis(minis, |h| {
+            let large = s.win_exe.get(&h).filter(|e| !is_host(std::path::Path::new(e))).and_then(|e| s.big_icons.map.get(std::path::Path::new(e)).cloned().flatten());
+            large.or_else(|| s.win_icons.get(&h).and_then(|i| i.1.clone()))
+        });
+        d.ui.set_pins(per_panel.get(pi).map_or(0, |l| l.iter().filter(|x| matches!(x, Slot::Pin { .. })).count() as i32));
+    }
 
     let slim = s.look.slim;
     let title_of = |h: isize| windows.iter().find(|w| w.hwnd == h).map(|w| w.title.clone()).unwrap_or_default();
@@ -1755,7 +1808,7 @@ fn refresh_tasks(s: &mut State) {
                     let title = windows.first().map(|&h| title_of(h)).unwrap_or_else(|| s.pins[*index].name.clone());
                     (slot_id(slot), title, windows.contains(&last_fg), !windows.is_empty(), windows.len() as i32)
                 }
-                Slot::Window(h) => (slot_id(slot), title_of(*h), *h == last_fg, true, 1),
+                Slot::App(w) => (slot_id(slot), title_of(w[0]), w.contains(&last_fg), true, w.len() as i32),
             })
             .collect();
         let shape_changed = slots.len() != panel.slots.len() || slots.iter().zip(&panel.slots).any(|(a, b)| slot_id(a) != slot_id(b));
@@ -1772,7 +1825,7 @@ fn refresh_tasks(s: &mut State) {
                 }
                 let path = match slot {
                     Slot::Pin { index, .. } => pin_path(&s.pins[*index]),
-                    Slot::Window(h) => s.win_exe.get(h).filter(|e| !e.is_empty()).map(PathBuf::from).filter(|e| !is_host(e)),
+                    Slot::App(w) => s.win_exe.get(&w[0]).filter(|e| !e.is_empty()).map(PathBuf::from).filter(|e| !is_host(e)),
                 };
                 path.and_then(|p| s.big_icons.get(&p))
             })
@@ -1784,7 +1837,7 @@ fn refresh_tasks(s: &mut State) {
                     let from_window = windows.first().and_then(|h| s.win_icons.get(h)).and_then(|(_, img)| img.clone());
                     (s.pin_icons.get(*index).cloned().flatten().or(from_window), s.pins[*index].name.clone())
                 }
-                Slot::Window(h) => (s.win_icons.get(h).and_then(|(_, img)| img.clone()), title.clone()),
+                Slot::App(w) => (s.win_icons.get(&w[0]).and_then(|(_, img)| img.clone()), title.clone()),
             };
             let icon = big[i].clone().or(icon);
             TaskItem {
@@ -1812,6 +1865,17 @@ fn refresh_tasks(s: &mut State) {
         p.slots = slots;
         p.last_rows = rows;
     }
+}
+
+/// What a program is called: what its file says, or the title of its window.
+fn app_name(s: &State, windows: &[isize]) -> String {
+    let Some(&h) = windows.first() else { return String::new() };
+    s.win_exe
+        .get(&h)
+        .filter(|e| !e.is_empty() && !is_host(std::path::Path::new(e)))
+        .and_then(|e| crate::shell::startmenu::file_description(std::path::Path::new(e)))
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| win::window_title(h))
 }
 
 /// Programs that only run others: their own icon says nothing.
