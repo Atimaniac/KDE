@@ -148,7 +148,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
         if has("--screenshot") {
-            std::process::exit(screenshot::run(has("--full")));
+            let window = args.iter().position(|a| a == "--window").and_then(|i| args.get(i + 1)?.parse().ok());
+            std::process::exit(window.map_or_else(|| screenshot::run(has("--full")), screenshot::window));
         }
         if let Some(i) = args.iter().position(|a| a == "--edit") {
             if let Err(e) = edit::run(args.get(i + 1).map(std::path::PathBuf::from)) {

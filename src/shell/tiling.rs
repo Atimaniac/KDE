@@ -263,7 +263,12 @@ pub const TAB: f32 = 24.0;
 
 // ---------------------------------------------------------------- the windows
 
-pub const GAP: f32 = 8.0;
+/// Around tiled windows (logical pixels; a setting).
+pub static GAP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(8);
+
+fn gap_px() -> f32 {
+    GAP.load(std::sync::atomic::Ordering::Relaxed) as f32
+}
 /// What COSMIC's panel and dock take: left, top, right, bottom (logical pixels).
 pub static INSETS: Mutex<[f32; 4]> = Mutex::new([0.0; 4]);
 const MOVE: Duration = Duration::from_millis(200);
@@ -686,7 +691,7 @@ impl Tiler {
     fn arrange(&mut self, desk: usize) {
         let mut moves = Vec::new();
         for ((_, m), t) in self.trees.iter().filter(|((d, _), _)| *d == desk) {
-            let gap = (GAP * sys::scale(*m)).round() as i32;
+            let gap = (gap_px() * sys::scale(*m)).round() as i32;
             for (h, r) in t.layout(sys::work_area(*m), gap) {
                 if sys::maximized(h) {
                     continue;
@@ -715,7 +720,7 @@ impl Tiler {
         }
         let Some((m, tree)) = self.tree_of(desk, h) else { return };
         let area = sys::work_area(m);
-        let gap = (GAP * sys::scale(m)).round() as i32;
+        let gap = (gap_px() * sys::scale(m)).round() as i32;
         let same_size = (width(now) - width(sent)).abs() <= 2 && (height(now) - height(sent)).abs() <= 2;
         if !same_size {
             let cell = tree.layout(area, 0).into_iter().find(|x| x.0 == h).map_or(sent, |x| x.1);
@@ -812,6 +817,17 @@ impl Tiler {
             t.turn(h);
         }
         self.arrange(desk);
+    }
+
+    pub fn in_stack(&self, h: isize) -> bool {
+        self.stack_of(h).is_some()
+    }
+
+    /// Out of the tiling, or back in.
+    pub fn set_floating(&mut self, h: isize, on: bool) {
+        if self.floating.contains(&h) != on {
+            self.float(h);
+        }
     }
 
     /// Take a window out of the tiling, or back in (at the next update).

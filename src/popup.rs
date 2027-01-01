@@ -64,12 +64,20 @@ unsafe fn build<T>(entries: Vec<Entry<T>>, acts: &mut Vec<T>) -> HMENU {
 /// Show the menu at the mouse pointer and return what was picked. Comes back
 /// only once the menu is closed: hold no borrows over this call.
 pub fn show<T>(owner: isize, entries: Vec<Entry<T>>) -> Option<T> {
+    show_at(owner, entries, None)
+}
+
+/// The same at a place of the screen.
+pub fn show_at<T>(owner: isize, entries: Vec<Entry<T>>, at: Option<(i32, i32)>) -> Option<T> {
     let mut acts = Vec::new();
     let picked = unsafe {
         crate::shell::desktop::dark_menus(true);
         let m = build(entries, &mut acts);
         let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
+        if let Some((x, y)) = at {
+            (pt.x, pt.y) = (x, y);
+        }
         // Needed so the menu closes when you click elsewhere.
         SetForegroundWindow(owner as _);
         let n = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, owner as _, null());

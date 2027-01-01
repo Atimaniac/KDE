@@ -20,6 +20,7 @@ mod stackbars;
 mod start;
 mod switcher;
 mod vdesk;
+mod winmenu;
 mod workspaces;
 
 use crate::config::Config;
@@ -505,9 +506,17 @@ fn apply_look(s: &mut State) {
         s.tiler.set_all(c.cosmic && s.look.tiling);
     }
     s.desks.set_dynamic(c.cosmic);
+    s.desks.wrap = c.cosmic && s.look.wrap;
+    if c.cosmic && s.panels.is_empty() {
+        s.desks.pin_first(s.look.pinned as usize);
+    }
+    crate::shell::tiling::GAP.store(s.look.gap, Ordering::Relaxed);
+    crate::shell::hint::THICK.store(s.look.hint, Ordering::Relaxed);
+    win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
     crate::shell::slide::ON.store(s.look.desk_slide, Ordering::Relaxed);
     for p in s.panels.iter_mut() {
         cosmic::dress_bar(&p.ui);
+        cosmic::dress_wings(&p.ui, &s.look.wings);
         if let Some(d) = &mut p.dock {
             d.at = [0; 4];
         }
@@ -713,6 +722,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             stackbars::sync(&mut s);
             cosmic::watch_mode(&mut s);
             s.desks.go_to_wanted();
+            if cosmic::on() {
+                cosmic::show_numbers(&s);
+            }
             run_desktop_commands(&mut s);
             if !s.desktop_started && !win::explorer_running() {
                 s.desktop_started = true;
@@ -899,6 +911,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let r = slint::run_event_loop_until_quit();
     {
         let mut s = state.borrow_mut();
+        crate::shell::zoom::stop();
         s.desks.show_all();
         for h in std::mem::take(&mut s.shelved) {
             win::unhide(h);
@@ -948,6 +961,7 @@ fn build_panels(
         }
         ui.set_cosmic(cosmic::on());
         cosmic::dress_bar(&ui);
+        cosmic::dress_wings(&ui, &state.borrow().look.wings);
         ui.set_tiling(state.borrow().tiler.is_on(state.borrow().desks.current));
         ui.set_workspaces_text(crate::i18n::tr("Workspaces").into());
         ui.set_apps_text(crate::i18n::tr("Applications").into());
@@ -1064,7 +1078,32 @@ fn wire_panel(
         });
     }
     ui.on_workspaces(keys::overview);
-    for (i, kind) in [applets::Kind::Tiling, applets::Kind::Bluetooth, applets::Kind::Battery].into_iter().enumerate() {
+    {
+        let st = state.clone();
+        ui.on_configure(move |name| {
+            let st = st.clone();
+            applets::close();
+            Timer::single_shot(Duration::from_millis(10), move || cosmic::configure(&st, &name));
+        });
+        let st = state.clone();
+        ui.on_number_left(move |i| {
+            let now = st.borrow().desks.index() as i32;
+            if i == now {
+                return keys::overview();
+            }
+            st.borrow_mut().desks.switch(i.max(0) as usize);
+            win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
+        });
+        let st = state.clone();
+        ui.on_number_wheel(move |d| {
+            if vdesk::active() {
+                let mut s = st.borrow_mut();
+                s.desks.run(if d > 0 { vdesk::Cmd::Prev } else { vdesk::Cmd::Next }, &[]);
+                win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
+            }
+        });
+    }
+    for (i, kind) in [applets::Kind::Tiling, applets::Kind::Bluetooth, applets::Kind::Battery, applets::Kind::Access].into_iter().enumerate() {
         let (st, f, x) = (state.clone(), fly.clone(), extra.clone());
         let show = move || {
             f.borrow_mut().close_all();
@@ -1074,7 +1113,8 @@ fn wire_panel(
         match i {
             0 => ui.on_tiling_left(show),
             1 => ui.on_bluetooth_left(show),
-            _ => ui.on_battery_left(show),
+            2 => ui.on_battery_left(show),
+            _ => ui.on_access_left(show),
         }
     }
     {
@@ -1243,7 +1283,13 @@ fn wire_panel(
         // Right click on the panel itself.
         let st = state.clone();
         let f = fly.clone();
+        let st2 = state.clone();
         ui.on_panel_right(move || {
+            if cosmic::on() {
+                let st = st2.clone();
+                applets::close();
+                return Timer::single_shot(Duration::from_millis(10), move || cosmic::configure(&st, ""));
+            }
             let Some(at) = flyouts::Anchor::of(&st.borrow(), index) else { return };
             let (heading, items) = flyouts::panel_menu();
             f.borrow_mut().open_menu(at, &heading, items);
@@ -1641,7 +1687,7 @@ fn start_desktop() {
 /// Network and volume on the first panel (set only when something changed).
 /// COSMIC's line around the window in front, unless it is switched off.
 fn show_hint(s: &State) {
-    let colour = if Config::load().dark { 0x63d0df } else { 0x00525a };
+    let colour = Config::load().accent_colour();
     crate::shell::hint::set(cosmic::on(), if s.look.active_hint { colour } else { crate::shell::hint::NONE });
 }
 

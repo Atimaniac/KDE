@@ -51,6 +51,11 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   jak w sterowniku dźwięku Bluetooth). **Ani jedno, ani drugie nie było uruchomione na prawdziwym sprzęcie.**
 - `DELFIN_SAMPLE=toasts` pokazuje przy starcie dymki i wskaźnik głośności. Numery skrótów `vdesk` (1–23) pokrywają się
   ze zwykłymi: WM_HOTKEY wysłany do wszystkich wątków uruchomi oba.
+- Pasek: trzy skrzydła (`Wing` w `shell.slint`), lista apletów i kolejność w `panelcfg::APPLETS` / `wings=` w `panel.ini`;
+  menu: `cosmic::configure`. Nowy aplet: nazwa w `APPLETS`, `if name == "…"` w `Wing`.
+- Menu okna: `slint_shell/winmenu.rs`; okna na wszystkich obszarach: `Desks::sticky`, przypięte obszary: `Desks::pinned`.
+- Lupa i filtry: `shell/zoom.rs` (magnification.dll). **Wine jej nie ma, więc nie widziałem jej w działaniu.**
+- Akcent i rogi: `Config::accent`, `corners` → `Theme.cosmic-accent`, `Theme.r-*`.
 - Różnice od oryginału: paski tytułowe rysuje Windows, rozmycia brak tam, gdzie nie daje go Windows, inne urządzenia
   Bluetooth niż dźwiękowe łączą się same, parowanie w ustawieniach Windows, przy explorer.exe jest jeden obszar.
 

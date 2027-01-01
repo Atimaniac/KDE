@@ -1773,6 +1773,9 @@ impl Settings {
         });
         b.switch(ico::APPS, tr("COSMIC look"), tr("The colours of the COSMIC desktop, its panel along the top, dock, launcher, app library and shortcuts"), look.cosmic, |s, on| s.change_look(|c| c.cosmic = on));
         if look.cosmic {
+            use crate::config::ACCENTS;
+            b.choice(ico::BRUSH, tr("Accent color"), tr("Of buttons, selected things and the line around the active window"), ACCENTS.iter().map(|a| tr(a.0).to_string()).collect(), look.accent as usize, true, |s, i| s.change_look(|c| c.accent = i as u8));
+            b.choice(ico::SLIDERS, tr("Style"), tr("How round the corners are"), vec![tr("Round").into(), tr("Slightly round").into(), tr("Square").into()], look.corners as usize, true, |s, i| s.change_look(|c| c.corners = i as u8));
             b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
             use crate::shell::panelcfg::Bar;
             let texts = |v: &[&'static str]| -> Vec<String> { v.iter().map(|t| tr(t).to_string()).collect() };
@@ -1786,6 +1789,23 @@ impl Settings {
             bar(b, [("Panel position", ""), ("Panel size", ""), ("Hide the panel", "")], &[("Top", 3), ("Bottom", 0)], panel.bar, |p| &mut p.bar);
             bar(b, [("Dock position", ""), ("Dock size", ""), ("Hide the dock", "")], &[("Bottom", 0), ("Left", 1), ("Right", 2), ("Top", 3)], panel.dock, |p| &mut p.dock);
             b.switch(ico::MONITOR, tr("Sliding workspaces"), tr("The windows slide away when you go to another workspace"), panel.desk_slide, |s, on| s.change_panel(|p| p.desk_slide = on));
+            b.slider(ico::SLIDERS, tr("Gaps around tiled windows"), "", panel.gap as i32, (0, 32), " px", |s, v, done| {
+                if done {
+                    s.change_panel(|p| p.gap = v as u8);
+                }
+            });
+            b.slider(ico::SLIDERS, tr("Active window hint size"), "", panel.hint as i32, (1, 12), " px", |s, v, done| {
+                if done {
+                    s.change_panel(|p| p.hint = v as u8);
+                }
+            });
+            b.switch(ico::MONITOR, tr("Workspaces go around"), tr("After the last one comes the first"), panel.wrap, |s, on| s.change_panel(|p| p.wrap = on));
+            b.switch(ico::MOUSE, tr("Focus follows cursor"), tr("The window under the pointer becomes the active one, without a click"), sys::focus_follows(), |_, on| sys::set_focus_follows(on));
+            b.switch(ico::MOUSE, tr("Cursor follows focus"), tr("Going to another window with the keyboard takes the pointer there"), panel.pointer_along, |s, on| s.change_panel(|p| p.pointer_along = on));
+            for (name, called) in crate::shell::panelcfg::APPLETS {
+                let places = texts(&["Not on the panel", "On the left", "In the middle", "On the right"]);
+                b.choice(ico::APPS, tr(called), tr("Applet on the panel"), places, panel.find(name).map_or(0, |f| f.0 + 1), true, move |s, i| s.change_panel(|p| p.put(name, i.checked_sub(1))));
+            }
             b.switch(ico::IMAGE, tr("Window previews over the dock"), tr("Live pictures of the windows instead of the name only"), panel.dock_previews, |s, on| s.change_panel(|p| p.dock_previews = on));
             self.search_row(b);
         }

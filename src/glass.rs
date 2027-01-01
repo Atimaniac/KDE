@@ -23,6 +23,8 @@ use std::time::{Duration, Instant, SystemTime};
 struct Look {
     dark: bool,
     cosmic: bool,
+    accent: u32,
+    corners: u8,
     frost: bool,
     strength: f32,
     picture: Option<Image>,
@@ -109,6 +111,8 @@ where
             theme.invoke_use(look.dark);
         }
         theme.set_cosmic(look.cosmic);
+        theme.set_cosmic_accent(slint::Color::from_argb_encoded(0xff00_0000 | look.accent));
+        theme.set_corners(look.corners as i32);
         theme.set_strength(look.strength);
         // Without a picture yet the plain colour stays: nothing flashes.
         let glass = (look.frost || self.always) && look.picture.is_some();
@@ -194,9 +198,11 @@ fn tick(now: bool) {
             if h.config_time != time || h.config_time.is_none() {
                 h.config_time = time;
                 let c = Config::load();
-                changed |= h.look.cosmic != c.cosmic || h.look.dark != c.dark || h.look.frost != c.frost || h.look.strength != c.frost_strength as f32 / 100.0;
+                changed |= h.look.cosmic != c.cosmic || h.look.accent != c.accent_colour() || h.look.corners != c.corners || h.look.dark != c.dark || h.look.frost != c.frost || h.look.strength != c.frost_strength as f32 / 100.0;
                 h.look.dark = c.dark;
                 h.look.cosmic = c.cosmic;
+                h.look.accent = c.accent_colour();
+                h.look.corners = c.corners;
                 h.look.frost = c.frost;
                 h.look.strength = c.frost_strength as f32 / 100.0;
             }

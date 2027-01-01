@@ -1050,3 +1050,23 @@ pub fn set_windows_animations(on: bool) {
         SystemParametersInfoW(0x1043, 0, on as usize as *mut _, 0x1 | 0x2);
     }
 }
+
+/// "Focus follows cursor": Windows does that itself, when asked. (Without
+/// bringing the window to the front; a quarter of a second, as in COSMIC.)
+pub fn focus_follows() -> bool {
+    let mut on = 0i32;
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(0x1000 /* SPI_GETACTIVEWINDOWTRACKING */, 0, &mut on as *mut _ as _, 0) };
+    on != 0
+}
+
+pub fn set_focus_follows(on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
+    const KEEP: u32 = 1 | 2; // SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
+    unsafe {
+        SystemParametersInfoW(0x1001 /* SPI_SETACTIVEWINDOWTRACKING */, 0, on as usize as _, KEEP);
+        if on {
+            SystemParametersInfoW(0x100D /* SPI_SETACTIVEWNDTRKZORDER */, 0, std::ptr::null_mut(), KEEP);
+            SystemParametersInfoW(0x2003 /* SPI_SETACTIVEWNDTRKTIMEOUT */, 0, 250usize as _, KEEP);
+        }
+    }
+}

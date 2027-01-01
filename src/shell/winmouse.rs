@@ -96,6 +96,12 @@ unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     }
                     false // the pointer itself moves on
                 }
+                (WM_MOUSEWHEEL, None) => {
+                    super::win::win_key_used();
+                    let by = (*(lp as *const MSLLHOOKSTRUCT)).mouseData as i32 >> 16;
+                    super::win::hook_send(super::win::Hotkey::Zoom(by.signum()));
+                    true
+                }
                 (WM_LBUTTONUP, Some(g)) if g.button == WM_LBUTTONDOWN => ended(&mut d),
                 (WM_RBUTTONUP, Some(g)) if g.button == WM_RBUTTONDOWN => ended(&mut d),
                 _ => false,
@@ -109,9 +115,13 @@ unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 }
 
 fn ended(d: &mut Option<Drag>) -> bool {
-    if let Some(g) = d.take().filter(|g| g.moved) {
-        // Back into the tiling, if it was in it.
-        super::tiling::dropped(g.h as isize);
+    if let Some(g) = d.take() {
+        if g.moved {
+            // Back into the tiling, if it was in it.
+            super::tiling::dropped(g.h as isize);
+        } else if g.button == WM_RBUTTONDOWN {
+            super::win::hook_send(super::win::Hotkey::WindowMenu(g.h as isize));
+        }
     }
     if !super::win::win_key_down() {
         // (Let go of before the button. Not from within the hook.)

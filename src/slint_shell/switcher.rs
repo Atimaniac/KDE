@@ -23,6 +23,8 @@ const TITLE: &str = "Delfin Switcher (Slint)";
 
 pub struct Switch {
     ui: Switcher,
+    /// Only the windows of the program in front.
+    same: bool,
     /// COSMIC's: the list of its launcher.
     list: CosmicLauncher,
     items: Vec<win::TaskWindow>,
@@ -49,6 +51,7 @@ pub fn setup() -> Result<Rc<RefCell<Switch>>, slint::PlatformError> {
     let sw = Rc::new(RefCell::new(Switch {
         ui,
         list,
+        same: false,
         items: Vec::new(),
         sel: 0,
         cols: 1,
@@ -106,16 +109,17 @@ impl Switch {
         if !self.open {
             // Closed: Alt+Tab opens it on the previous window (Shift: the last).
             let by_win = matches!(key, K::NextByWin | K::PrevByWin);
-            if matches!(key, K::Next | K::Prev) || by_win {
+            self.same = matches!(key, K::NextSame | K::PrevSame);
+            if matches!(key, K::Next | K::Prev) || by_win || self.same {
                 win::SWITCHER_BY_WIN.store(by_win, Ordering::Relaxed);
-                self.show(s, matches!(key, K::Prev | K::PrevByWin));
+                self.show(s, matches!(key, K::Prev | K::PrevByWin | K::PrevSame));
             }
             return;
         }
         let n = self.items.len();
         match key {
-            K::Next | K::NextByWin => self.sel = (self.sel + 1) % n,
-            K::Prev | K::PrevByWin => self.sel = (self.sel + n - 1) % n,
+            K::Next | K::NextByWin | K::NextSame => self.sel = (self.sel + 1) % n,
+            K::Prev | K::PrevByWin | K::PrevSame => self.sel = (self.sel + n - 1) % n,
             K::Up | K::Down if super::cosmic::on() => self.sel = if key == K::Up { self.sel + n - 1 } else { self.sel + 1 } % n,
             K::Up if self.sel >= self.cols => self.sel -= self.cols,
             K::Down if self.sel + self.cols < n => self.sel += self.cols,
@@ -160,7 +164,12 @@ impl Switch {
 
     fn show(&mut self, s: &State, last: bool) {
         // In front-to-back order: the second one is the window used before this one.
-        let items: Vec<_> = win::task_windows(s.own_pid).into_iter().filter(|w| !s.desks.is_hidden(w.hwnd)).chain(win::windows_elsewhere().into_iter().filter(|_| super::cosmic::on())).collect();
+        let mut items: Vec<_> = win::task_windows(s.own_pid).into_iter().filter(|w| !s.desks.is_hidden(w.hwnd)).chain(win::windows_elsewhere().into_iter().filter(|_| super::cosmic::on())).collect();
+        if self.same {
+            let exe = |h: isize| s.win_exe.get(&h).filter(|e| !e.is_empty());
+            let front = items.first().and_then(|w| exe(w.hwnd)).cloned();
+            items.retain(|w| front.is_some() && exe(w.hwnd) == front.as_ref());
+        }
         if items.is_empty() {
             return;
         }

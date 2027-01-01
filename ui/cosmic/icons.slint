@@ -466,6 +466,20 @@ export component VpnIcon inherits Rectangle {
     Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M4.5 2.996C3.30653 2.996 2.16193 3.47011 1.31802 4.31402C0.474106 5.15794 0 6.30253 0 7.496C0 8.68948 0.474106 9.83407 1.31802 10.678C2.16193 11.5219 3.30653 11.996 4.5 11.996C5.42944 11.9946 6.33566 11.7055 7.09415 11.1683C7.85264 10.6311 8.42619 9.87229 8.736 8.996L10.992 8.992V9.992C10.9917 10.3898 11.1495 10.7715 11.4306 11.053C11.7118 11.3344 12.0932 11.4927 12.491 11.493C12.8888 11.4933 13.2705 11.3355 13.552 11.0544C13.8334 10.7733 13.9917 10.3918 13.992 9.994H13.996V8.99H14.996L15.996 6.99V5.99L8.736 5.996C8.42619 5.11971 7.85264 4.36086 7.09415 3.82368C6.33566 3.28651 5.42944 2.99737 4.5 2.996ZM4.5 5.996C4.89782 5.996 5.27936 6.15404 5.56066 6.43534C5.84196 6.71665 6 7.09818 6 7.496C6 7.89383 5.84196 8.27536 5.56066 8.55666C5.27936 8.83797 4.89782 8.996 4.5 8.996C4.10218 8.996 3.72064 8.83797 3.43934 8.55666C3.15804 8.27536 3 7.89383 3 7.496C3 7.09818 3.15804 6.71665 3.43934 6.43534C3.72064 6.15404 4.10218 5.996 4.5 5.996Z"; }
 }
 
+export component AccessIcon inherits Rectangle {
+    in property <color> ink;
+    width: 16px;
+    height: 16px;
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M8 0C5.87827 0 3.84344 0.842855 2.34315 2.34315C0.842855 3.84344 0 5.87827 0 8C0 10.1217 0.842855 12.1566 2.34315 13.6569C3.84344 15.1571 5.87827 16 8 16C10.1217 16 12.1566 15.1571 13.6569 13.6569C15.1571 12.1566 16 10.1217 16 8C16 5.87827 15.1571 3.84344 13.6569 2.34315C12.1566 0.842855 10.1217 0 8 0V0ZM7.969 1C8.23164 1 8.49172 1.05173 8.73437 1.15224C8.97702 1.25275 9.1975 1.40007 9.38321 1.58579C9.56893 1.7715 9.71625 1.99198 9.81676 2.23463C9.91727 2.47728 9.969 2.73736 9.969 3C9.969 3.53043 9.75829 4.03914 9.38321 4.41421C9.00814 4.78929 8.49943 5 7.969 5C7.43857 5 6.92986 4.78929 6.55479 4.41421C6.17971 4.03914 5.969 3.53043 5.969 3C5.969 2.46957 6.17971 1.96086 6.55479 1.58579C6.92986 1.21071 7.43857 1 7.969 1ZM2.469 6H13.469V8H10.469V14H8.469V10H7.469V14H5.469V8H2.469V6Z"; }
+}
+
+export component PinIcon inherits Rectangle {
+    in property <color> ink;
+    width: 16px;
+    height: 16px;
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M15.0002 6.00005L10.0002 1.00005C9.41456 1.78094 9.28025 2.77402 9.57382 3.64853L5.6855 6.37035C4.65291 5.82155 3.35923 5.91287 2.40349 6.67747L2 7.00027L5.00016 10.0001L2.50023 12.5C2.22408 12.7762 2.22408 13.2239 2.50023 13.5C2.77637 13.7762 3.22408 13.7762 3.50023 13.5L6.00021 11.0001L9.00049 14L9.32307 13.5968C10.0876 12.641 10.1788 11.3473 9.62996 10.3147L12.3517 6.42645C13.2263 6.72002 14.2193 6.58572 15.0002 6.00005Z"; }
+}
+
 export component Battery100Icon inherits Rectangle {
     in property <color> ink;
     width: 16px;
@@ -618,6 +632,8 @@ export component Sign inherits Rectangle {
     if root.name == "Mouse": MouseIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Phone": PhoneIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Vpn": VpnIcon { width: root.size; height: root.size; ink: root.ink; }
+    if root.name == "Access": AccessIcon { width: root.size; height: root.size; ink: root.ink; }
+    if root.name == "Pin": PinIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Battery100": Battery100Icon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Charging100": Charging100Icon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Battery80": Battery80Icon { width: root.size; height: root.size; ink: root.ink; }

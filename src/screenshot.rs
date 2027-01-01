@@ -237,6 +237,36 @@ fn save(w: usize, h: usize, px: &[u32]) -> bool {
     image::save_buffer(path, &rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).is_ok()
 }
 
+/// One window, whether something lies over it or not: saved and copied.
+pub fn window(h: isize) -> i32 {
+    use windows_sys::Win32::Storage::Xps::PrintWindow;
+    unsafe {
+        SetProcessDpiAwarenessContext(-4);
+        // (The menu this was picked from fades out.)
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let Some(o) = crate::shell::win::rect_of(h).filter(|o| o[2] > o[0] && o[3] > o[1]) else { return 2 };
+        let (w, hh) = (o[2] - o[0], o[3] - o[1]);
+        let (Some(screen), Some(dim), Some(back)) = (pic(w, hh), pic(1, 1), pic(1, 1)) else { return 2 };
+        let drawn = PrintWindow(h as _, screen.dc as _, 2 /* PW_RENDERFULLCONTENT */) != 0;
+        GdiFlush();
+        let empty = std::slice::from_raw_parts(screen.bits, (w * hh) as usize).iter().all(|p| p & 0xff_ffff == 0);
+        if !drawn || empty {
+            // It doesn't draw itself on demand: what the screen shows there.
+            let sdc = GetDC(null_mut());
+            BitBlt(screen.dc, 0, 0, w, hh, sdc, o[0], o[1], SRCCOPY | CAPTUREBLT);
+            ReleaseDC(null_mut(), sdc);
+            GdiFlush();
+        }
+        // Without the invisible borders.
+        let v = crate::shell::tiling::visible(h);
+        let r = RECT { left: (v[0] - o[0]).clamp(0, w - 1), top: (v[1] - o[1]).clamp(0, hh - 1), right: (v[2] - o[0]).clamp(1, w), bottom: (v[3] - o[1]).clamp(1, hh) };
+        let st = State { screen, dim, back, start: None, cur: (0, 0), result: None };
+        let (w, hh, px) = crop(&st, r);
+        let (copied, saved) = (copy(&dib(w, hh, &px)), save(w, hh, &px));
+        if copied || saved { 0 } else { 2 }
+    }
+}
+
 /// `full`: the whole screen at once, nothing to select (Win+Print Screen).
 pub fn run(full: bool) -> i32 {
     unsafe {

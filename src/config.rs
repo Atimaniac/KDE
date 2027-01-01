@@ -54,6 +54,9 @@ pub struct Config {
     /// The look of the COSMIC desktop: its colours everywhere, and in the shell its
     /// panel, dock, launcher and shortcuts.
     pub cosmic: bool,
+    /// COSMIC's accent colour (see `ACCENTS`) and corners: 0 round, 1 slightly, 2 square.
+    pub accent: u8,
+    pub corners: u8,
 }
 
 impl Default for Config {
@@ -85,6 +88,8 @@ impl Default for Config {
             edit_wrap: true,
             edit_size: 14.0,
             cosmic: false,
+            accent: 0,
+            corners: 0,
         }
     }
 }
@@ -145,6 +150,8 @@ impl Config {
                 "frost" => c.frost = v == "1",
                 "chrome" => c.chrome = v == "1",
                 "cosmic" => c.cosmic = v == "1",
+                "accent" => c.accent = v.parse().ok().filter(|a| (*a as usize) < ACCENTS.len()).unwrap_or(0),
+                "corners" => c.corners = v.parse().ok().filter(|a| *a < 3).unwrap_or(0),
                 "soft_icons" => c.soft_icons = v == "1",
                 "own_viewers" => c.own_viewers = v == "1",
                 "eco_games" => c.eco_games = v == "1",
@@ -216,7 +223,7 @@ impl Config {
         s += &format!("tm_update_ms={}\n", self.tm_update_ms);
         s += &format!("frost={}\nfrost_strength={}\n", b(self.frost), self.frost_strength);
         s += &format!("chrome={}\nsoft_icons={}\n", b(self.chrome), b(self.soft_icons));
-        s += &format!("cosmic={}\n", b(self.cosmic));
+        s += &format!("cosmic={}\naccent={}\ncorners={}\n", b(self.cosmic), self.accent, self.corners);
         s += &format!("eco_games={}\n", b(self.eco_games));
         s += &format!("own_viewers={}\nedit_wrap={}\nedit_size={}\n", b(self.own_viewers), b(self.edit_wrap), self.edit_size);
         for p in &self.places {
@@ -226,5 +233,26 @@ impl Config {
             let _ = fs::create_dir_all(parent);
         }
         let _ = fs::write(path, s);
+    }
+}
+
+/// COSMIC's accent colours: what they are called, in dark mode, in light mode.
+pub const ACCENTS: [(&str, u32, u32); 9] = [
+    ("Blue", 0x63d0df, 0x00525a),
+    ("Indigo", 0xa1c0eb, 0x2e496d),
+    ("Purple", 0xe79cfe, 0x68217c),
+    ("Pink", 0xff9cb1, 0x86043a),
+    ("Red", 0xfda1a0, 0x78292e),
+    ("Orange", 0xffad00, 0x624000),
+    ("Yellow", 0xf7e062, 0x534800),
+    ("Green", 0x92cf9c, 0x185529),
+    ("Warm grey", 0xcabab4, 0x554742),
+];
+
+impl Config {
+    /// The accent colour in use: 0xRRGGBB.
+    pub fn accent_colour(&self) -> u32 {
+        let (_, dark, light) = ACCENTS[(self.accent as usize).min(ACCENTS.len() - 1)];
+        if self.dark { dark } else { light }
     }
 }

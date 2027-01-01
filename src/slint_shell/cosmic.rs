@@ -521,6 +521,67 @@ pub fn dress_bar(ui: &super::Panel) {
     ui.set_cosmic_letters(LETTERS[i]);
 }
 
+/// What is on the panel, and where. (Programs' icons are on the first one only, like the status.)
+pub fn dress_wings(ui: &super::Panel, wings: &[Vec<String>; 3]) {
+    let list = |w: &[String]| crate::ui::list(w.iter().map(Into::into).collect());
+    ui.set_launcher_text(tr("Launcher").into());
+    ui.set_access_text(tr("Accessibility").into());
+    ui.set_wing_start(list(&wings[0]));
+    ui.set_wing_middle(list(&wings[1]));
+    ui.set_wing_end(list(&wings[2]));
+}
+
+/// The numbers of the workspaces on the panel.
+pub fn show_numbers(s: &State) {
+    use slint::Model;
+    let (count, now) = if super::vdesk::active() { (s.desks.count(), s.desks.index()) } else { (1, 0) };
+    for p in &s.panels {
+        if p.ui.get_numbers().row_count() != count {
+            p.ui.set_numbers(crate::ui::list((1..=count).map(|i| slint::format!("{i}")).collect()));
+        }
+        if p.ui.get_number() != now as i32 {
+            p.ui.set_number(now as i32);
+        }
+    }
+}
+
+/// What can be done with something on the panel. (Waits for a choice: hold nothing.)
+pub fn configure(state: &Rc<RefCell<State>>, name: &str) {
+    use crate::popup::{check, item, Entry};
+    use crate::shell::panelcfg::{PanelCfg, APPLETS};
+    #[derive(Clone, Copy)]
+    enum Act {
+        Put(usize, Option<usize>),
+        Shift(usize, bool),
+        Usual,
+        Settings,
+    }
+    let Some(owner) = state.try_borrow().ok().and_then(|s| s.panels.first().map(|p| p.hwnd)).filter(|h| *h != 0) else { return };
+    let mut c = PanelCfg::load();
+    let places = |i: usize| -> Vec<Entry<Act>> {
+        let at = c.find(APPLETS[i].0);
+        let mut e: Vec<Entry<Act>> = [tr("On the left"), tr("In the middle"), tr("On the right")].iter().enumerate().map(|(w, t)| check(t, "", at.is_some_and(|a| a.0 == w), Act::Put(i, Some(w)))).collect();
+        if at.is_some() {
+            e.extend([Entry::Line, item(tr("Move left"), "", Act::Shift(i, false)), item(tr("Move right"), "", Act::Shift(i, true)), Entry::Line, item(tr("Remove from the panel"), "", Act::Put(i, None))]);
+        }
+        e
+    };
+    let mut entries = APPLETS.iter().position(|a| a.0 == name).map(places).unwrap_or_default();
+    entries.push(Entry::Line);
+    entries.push(Entry::Sub(tr("Applets").into(), (0..APPLETS.len()).map(|i| Entry::Sub(tr(APPLETS[i].1).into(), places(i))).collect()));
+    entries.push(item(tr("As on COSMIC"), "", Act::Usual));
+    entries.push(item(tr("Panel settings…"), "", Act::Settings));
+    let Some(act) = crate::popup::show(owner, entries) else { return };
+    match act {
+        Act::Put(i, w) => c.put(APPLETS[i].0, w),
+        Act::Shift(i, right) => c.shift(APPLETS[i].0, right),
+        Act::Usual => c.wings = crate::shell::panelcfg::usual_wings(),
+        Act::Settings => return win::shell_open("ms-settings:personalization"),
+    }
+    c.save();
+    super::LOOK_CHANGED.store(true, Ordering::Relaxed);
+}
+
 // ---------------------------------------------------------------- launcher and library
 
 /// What a row of the launcher or an icon of the library starts.
@@ -1070,6 +1131,10 @@ pub fn key(s: &mut State, key: Key) {
             if let Some(h) = to {
                 s.tiler.show_tab(h);
                 win::switch_to(h);
+                if s.look.pointer_along {
+                    let r = tiling::visible(h);
+                    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetCursorPos((r[0] + r[2]) / 2, (r[1] + r[3]) / 2) };
+                }
             }
         }
         Key::Move(d) => {

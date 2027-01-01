@@ -53,6 +53,12 @@ pub struct Desks {
     assign: HashMap<isize, usize>,
     /// Windows we hid (they are on another desktop).
     hidden: Vec<isize>,
+    /// On every desktop.
+    sticky: Vec<isize>,
+    /// Desktops that stay when they are empty.
+    pinned: Vec<usize>,
+    /// After the last comes the first.
+    pub wrap: bool,
 }
 
 /// More than these aren't made.
@@ -107,7 +113,7 @@ impl Desks {
             }
             let _ = std::fs::remove_file(f);
         }
-        Desks { current: 0, order: (0..COUNT).collect(), next: COUNT, dynamic: false, assign: HashMap::new(), hidden: Vec::new() }
+        Desks { current: 0, order: (0..COUNT).collect(), next: COUNT, dynamic: false, assign: HashMap::new(), hidden: Vec::new(), sticky: Vec::new(), pinned: Vec::new(), wrap: false }
     }
 
     pub fn count(&self) -> usize {
@@ -160,9 +166,9 @@ impl Desks {
 
     fn settle(&mut self) {
         if self.dynamic {
-            let (assign, hidden) = (&self.assign, &self.hidden);
+            let (assign, hidden, sticky, pinned) = (&self.assign, &self.hidden, &self.sticky, &self.pinned);
             // (A program that lives in the notification area has windows, too: hidden by itself.)
-            let full = |d: usize| assign.iter().any(|(h, on)| *on == d && (hidden.contains(h) || visible(*h)));
+            let full = |d: usize| pinned.contains(&d) || assign.iter().any(|(h, on)| *on == d && !sticky.contains(h) && (hidden.contains(h) || visible(*h)));
             settle(&mut self.order, &mut self.next, self.current, full);
         }
     }
@@ -189,6 +195,7 @@ impl Desks {
         let before = self.hidden.len();
         self.hidden.retain(|&h| alive(h));
         self.assign.retain(|&h, _| alive(h));
+        self.sticky.retain(|&h| alive(h));
         if self.hidden.len() != before {
             self.save();
         }
@@ -214,7 +221,7 @@ impl Desks {
         let leaving: Vec<isize> = self
             .assign
             .iter()
-            .filter(|(h, d)| **d == self.current && !self.hidden.contains(h) && visible(**h))
+            .filter(|(h, d)| **d == self.current && !self.hidden.contains(h) && !self.sticky.contains(h) && visible(**h))
             .map(|(h, _)| *h)
             .collect();
         let coming: Vec<isize> = self.hidden.iter().copied().filter(|h| self.assign.get(h) == Some(&id)).collect();
@@ -232,6 +239,9 @@ impl Desks {
             None => leaving.into_iter().for_each(win::hide),
         }
         self.current = id;
+        for h in &self.sticky {
+            self.assign.insert(*h, id);
+        }
         self.settle();
         // Something of the new desktop gets the keyboard: what was in front there.
         let front = win::all_windows().into_iter().find(|h| coming.contains(h));
@@ -257,10 +267,11 @@ impl Desks {
     }
 
     pub fn run(&mut self, cmd: Cmd, front: &[isize]) {
-        // Like Windows: no wrapping around at the ends.
+        // Like Windows: no wrapping around at the ends (unless asked for).
         let last = self.count() - 1;
-        let next = (self.index() + 1).min(last);
-        let prev = self.index().saturating_sub(1);
+        let i = self.index();
+        let next = if i < last { i + 1 } else if self.wrap { 0 } else { last };
+        let prev = if i > 0 { i - 1 } else if self.wrap { last } else { 0 };
         let to = match cmd {
             Cmd::Go(n) => n.min(last),
             Cmd::Last => last,
@@ -272,6 +283,45 @@ impl Desks {
         } else {
             self.switch(to);
         }
+    }
+
+    pub fn is_sticky(&self, h: isize) -> bool {
+        self.sticky.contains(&h)
+    }
+
+    pub fn set_sticky(&mut self, h: isize, on: bool) {
+        self.sticky.retain(|x| *x != h);
+        if on {
+            self.sticky.push(h);
+            self.assign.insert(h, self.current);
+        }
+        self.settle();
+    }
+
+    pub fn is_pinned(&self, index: usize) -> bool {
+        self.order.get(index).is_some_and(|d| self.pinned.contains(d))
+    }
+
+    /// How many are pinned now.
+    pub fn toggle_pinned(&mut self, index: usize) -> usize {
+        if let Some(&id) = self.order.get(index) {
+            match self.pinned.iter().position(|p| *p == id) {
+                Some(i) => drop(self.pinned.remove(i)),
+                None => self.pinned.push(id),
+            }
+            self.settle();
+        }
+        self.pinned.len()
+    }
+
+    /// At the start: as many as there were.
+    pub fn pin_first(&mut self, n: usize) {
+        while self.order.len() < n.min(MOST - 1) {
+            self.order.push(self.next);
+            self.next += 1;
+        }
+        self.pinned = self.order.iter().copied().take(n).collect();
+        self.settle();
     }
 
     /// Go there with these windows, the first of them in front.

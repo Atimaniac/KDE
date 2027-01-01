@@ -135,6 +135,17 @@ export component Panel inherits Window {
     in property <length> cosmic-letters: 14px;
     in property <bool> popup-open;
     in property <string> workspaces-text;
+    in property <string> launcher-text;
+    in property <string> access-text;
+    in property <[string]> wing-start;
+    in property <[string]> wing-middle;
+    in property <[string]> wing-end;
+    in property <[string]> numbers;
+    in property <int> number;
+    callback configure(string);
+    callback access-left();
+    callback number-left(int);
+    callback number-wheel(int);
     in property <string> apps-text;
     in property <string> clock-long;    // date and time
     callback workspaces();
@@ -217,6 +228,18 @@ export component Panel inherits Window {
     }
 
     if root.cosmic: CosmicBar {
+        start: root.wing-start;
+        middle: root.wing-middle;
+        end: root.wing-end;
+        launcher-text: root.launcher-text;
+        access-text: root.access-text;
+        numbers: root.numbers;
+        number: root.number;
+        configure(n) => { root.configure(n); }
+        launcher => { root.launcher(); }
+        access-left => { root.access-left(); }
+        number-left(i) => { root.number-left(i); }
+        number-wheel(d) => { root.number-wheel(d); }
         workspaces-text: root.workspaces-text;
         apps-text: root.apps-text;
         clock: root.clock-long;

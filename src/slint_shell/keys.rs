@@ -108,6 +108,7 @@ fn as_cosmic(key: Hotkey) -> Hotkey {
         Hotkey::LauncherOrResize => Hotkey::Cosmic(Key::Resize(true)),
         Hotkey::OverviewOrSwitch => Hotkey::Switch(win::SwitchKey::NextByWin),
         Hotkey::PowerMenu => Hotkey::Cosmic(Key::Swap),
+        Hotkey::Run("magnify.exe") | Hotkey::EmojiOrZoom => Hotkey::Zoom(1),
         k => k,
     }
 }
@@ -128,6 +129,16 @@ fn handle(key: Hotkey) {
                 super::applets::ask_log_out(&c.state, &c.extra);
             }
             Hotkey::Raise(h) => win::switch_to(h),
+            Hotkey::WindowMenu(h) => {
+                c.close_all();
+                // (The menu waits for a choice: nothing may stay borrowed.)
+                let state = c.state.clone();
+                slint::Timer::single_shot(std::time::Duration::from_millis(10), move || super::winmenu::open(&state, h, h != 0));
+            }
+            Hotkey::Zoom(by) => {
+                crate::shell::zoom::step(by);
+                c.extra.borrow_mut().show_zoom(&c.state.borrow());
+            }
             Hotkey::WinUp => {
                 super::cosmic::end_mode(&mut c.state.borrow_mut());
                 c.extra.borrow_mut().show_mode(&c.state.borrow());
@@ -156,12 +167,12 @@ fn handle(key: Hotkey) {
                     c.restore();
                 }
             }
-            Hotkey::Clipboard | Hotkey::Emoji | Hotkey::Screens => {
+            Hotkey::Clipboard | Hotkey::Emoji | Hotkey::EmojiOrZoom | Hotkey::Screens => {
                 c.close_all();
                 let (s, mut p) = (c.state.borrow(), c.pick.borrow_mut());
                 match key {
                     Hotkey::Clipboard => p.clipboard(&s),
-                    Hotkey::Emoji => p.open_emoji(&s),
+                    Hotkey::Emoji | Hotkey::EmojiOrZoom => p.open_emoji(&s),
                     _ => p.screens(&s),
                 }
             }

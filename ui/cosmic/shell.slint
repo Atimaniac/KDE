@@ -46,7 +46,7 @@ component Applet inherits Rectangle {
         running: root.watch && ta.has-hover;
         triggered => { root.rested(); }
     }
-    border-radius: Math.min(self.width, self.height) / 2;
+    border-radius: Math.min(self.width / 2, self.height / 2, Theme.r-xl);
     background: ta.pressed ? Theme.pressed : (ta.has-hover || root.selected) ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
@@ -96,8 +96,12 @@ component IconApplet inherits Applet {
     width: root.icon + 2 * root.pad;
 }
 
-// The contents of the panel along the top.
-export component CosmicBar inherits Rectangle {
+// What is on one end of the panel, or in its middle: each thing by its name
+// (src/shell/panelcfg.rs has the list).
+component Wing inherits HorizontalLayout {
+    in property <[string]> names;
+    in-out property <int> opened;
+    callback configure(string);
     in property <string> workspaces-text;
     in property <string> apps-text;
     in property <string> clock;
@@ -105,6 +109,10 @@ export component CosmicBar inherits Rectangle {
     in property <bool> tray-more;
     in property <bool> tray-open;
     in property <bool> status;
+    in property <string> launcher-text;
+    in property <string> access-text;
+    in property <[string]> numbers;      // the workspaces
+    in property <int> number;
     in property <int> net-kind;
     in property <int> net-signal;
     in property <string> net-name;
@@ -123,7 +131,6 @@ export component CosmicBar inherits Rectangle {
     in property <length> letters: 14px;
     // A pop-up of the panel is open: resting on another button opens that one's.
     in property <bool> popup-open;
-    property <int> opened: -1;
     callback hover(int, string, length, bool);
     callback workspaces();
     callback apps();
@@ -143,53 +150,81 @@ export component CosmicBar inherits Rectangle {
     callback battery-left();
     callback bell-right();
     callback power();
+    callback launcher();
+    callback access-left();
+    callback number-left(int);
+    callback number-wheel(int);
 
-    HorizontalLayout {
-        x: 0;
-        width: self.preferred-width;
-        // Words on the smallest panel, icons on the others.
-        if root.icon == 16px: TextApplet { text: root.workspaces-text; left => { root.workspaces(); } }
-        if root.icon == 16px: TextApplet { text: root.apps-text; left => { root.apps(); } }
-        if root.icon != 16px: IconApplet {
+    for name in root.names: one := HorizontalLayout {
+        if name == "Workspaces" && (root.icon == 16px): TextApplet { text: root.workspaces-text; right => { root.configure(name); } left => { root.workspaces(); } }
+        if name == "Workspaces" && (root.icon != 16px): IconApplet {
             icon: root.height - 8px;
             pad: root.pad - 6px;
             label: root.workspaces-text;
             left => { root.workspaces(); }
+            right => { root.configure(name); }
             hover(on) => { root.hover(0, root.workspaces-text, self.absolute-position.x + self.width / 2, on); }
             Image { width: root.height - 8px; height: self.width; source: @image-url("workspaces.png"); image-rendering: smooth; }
         }
-        if root.icon != 16px: IconApplet {
+        if name == "Apps" && (root.icon == 16px): TextApplet { text: root.apps-text; right => { root.configure(name); } left => { root.apps(); } }
+        if name == "Apps" && (root.icon != 16px): IconApplet {
             icon: root.height - 8px;
             pad: root.pad - 6px;
             label: root.apps-text;
             left => { root.apps(); }
+            right => { root.configure(name); }
             hover(on) => { root.hover(0, root.apps-text, self.absolute-position.x + self.width / 2, on); }
             Image { width: root.height - 8px; height: self.width; source: @image-url("app.png"); image-rendering: smooth; }
         }
-    }
-
-    TextApplet {
-        x: (root.width - self.width) / 2;
-        height: root.height;
-        text: root.clock;
-        size: root.letters;
-        pad: root.pad;
-        watch: root.popup-open && root.opened != 0;
-        rested => { root.opened = 0; root.clock-left(); }
-        left => { root.opened = 0; root.clock-left(); }
-    }
-
-    HorizontalLayout {
-        x: root.width - self.width;
-        width: self.preferred-width;
-        if root.kbd != "": TextApplet {
+        if name == "Launcher" && (root.icon == 16px): TextApplet { text: root.launcher-text; right => { root.configure(name); } left => { root.launcher(); } }
+        if name == "Launcher" && (root.icon != 16px): IconApplet {
+            icon: root.height - 8px;
+            pad: root.pad - 6px;
+            label: root.launcher-text;
+            left => { root.launcher(); }
+            right => { root.configure(name); }
+            hover(on) => { root.hover(0, root.launcher-text, self.absolute-position.x + self.width / 2, on); }
+            Image { width: root.height - 8px; height: self.width; source: @image-url("launcher.png"); image-rendering: smooth; }
+        }
+        if name == "Numbers": HorizontalLayout {
+            for t[i] in root.numbers: Applet {
+                width: root.icon + 2 * root.pad;
+                label: t;
+                left => { root.number-left(i); }
+                right => { root.configure(name); }
+                wheel(d) => { root.number-wheel(d); }
+                if i == root.number: Rectangle { border-radius: Math.min(self.height / 2, Theme.r-xl); background: Theme.accent; }
+                Text { text: t; color: i == root.number ? Theme.bright : Theme.text; font-size: root.letters; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        if name == "Time": TextApplet {
+            text: root.clock;
+            size: root.letters;
+            pad: root.pad;
+            watch: root.popup-open && root.opened != 0;
+            rested => { root.opened = 0; root.clock-left(); }
+            left => { root.opened = 0; root.clock-left(); }
+            right => { root.configure(name); }
+        }
+        if name == "Input" && (root.kbd != ""): TextApplet {
             text: root.kbd;
             size: root.letters;
             pad: root.pad;
             left => { root.kbd-left(); }
+            right => { root.configure(name); }
             hover(on) => { root.hover(0, root.kbd-name, self.absolute-position.x + self.width / 2, on); }
         }
-        if root.tray-more || root.tray-open: Applet {
+        if name == "Access" && (root.status): IconApplet {
+            icon: root.icon;
+            pad: root.pad;
+            label: root.access-text;
+            watch: root.popup-open && root.opened != 8;
+            rested => { root.opened = 8; root.access-left(); }
+            left => { root.opened = 8; root.access-left(); }
+            right => { root.configure(name); }
+            Sign { name: "Access"; size: root.icon; ink: Theme.text; }
+        }
+        if name == "Tray" && (root.tray-more || root.tray-open): Applet {
             width: 24px;
             left => { root.tray-toggle(); }
             right => { root.tray-choose(); }
@@ -203,26 +238,29 @@ export component CosmicBar inherits Rectangle {
                 commands: root.tray-open ? "M8 5 L16 12 L8 19" : "M16 5 L8 12 L16 19";
             }
         }
-        for i in root.tray: Applet {
-            width: root.icon + 16px;
-            label: i.tip;
-            hover(on) => { root.hover(0, i.tip, self.absolute-position.x + self.width / 2, on); }
-            left => { root.tray-click(i.id, 0); }
-            right => { root.tray-click(i.id, 1); }
-            double => { root.tray-click(i.id, 2); }
-            middle => { root.tray-click(i.id, 3); }
-            Image { width: root.icon; height: root.icon; source: i.icon; image-rendering: smooth; }
+        if name == "Tray": HorizontalLayout {
+            for i in root.tray: Applet {
+                width: root.icon + 16px;
+                label: i.tip;
+                hover(on) => { root.hover(0, i.tip, self.absolute-position.x + self.width / 2, on); }
+                left => { root.tray-click(i.id, 0); }
+                right => { root.tray-click(i.id, 1); }
+                double => { root.tray-click(i.id, 2); }
+                middle => { root.tray-click(i.id, 3); }
+                Image { width: root.icon; height: root.icon; source: i.icon; image-rendering: smooth; }
+            }
         }
-        if root.status: IconApplet {
+        if name == "Tiling" && (root.status): IconApplet {
             icon: root.icon;
             pad: root.pad;
             watch: root.popup-open && root.opened != 5;
             rested => { root.opened = 5; root.tiling-left(); }
             left => { root.opened = 5; root.tiling-left(); }
+            right => { root.configure(name); }
             if root.tiling: TilingOnIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.tiling: TilingOffIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
-        if root.status && root.volume >= 0: IconApplet {
+        if name == "Sound" && (root.status && root.volume >= 0): IconApplet {
             icon: root.icon;
             pad: root.pad;
             label: root.volume + "%";
@@ -237,16 +275,17 @@ export component CosmicBar inherits Rectangle {
             if !root.muted && root.volume >= 33 && root.volume < 66: VolumeMediumIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.muted && root.volume >= 66: VolumeHighIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
-        if root.status && root.radio > 0: IconApplet {
+        if name == "Bluetooth" && (root.status && root.radio > 0): IconApplet {
             icon: root.icon;
             pad: root.pad;
             label: "Bluetooth";
             watch: root.popup-open && root.opened != 6;
             rested => { root.opened = 6; root.bluetooth-left(); }
             left => { root.opened = 6; root.bluetooth-left(); }
+            right => { root.configure(name); }
             Sign { name: root.radio == 2 ? "Bluetooth" : "BluetoothOff"; size: root.icon; ink: Theme.text; }
         }
-        if root.status: IconApplet {
+        if name == "Network" && (root.status): IconApplet {
             icon: root.icon;
             pad: root.pad;
             label: root.net-name;
@@ -254,6 +293,7 @@ export component CosmicBar inherits Rectangle {
             watch: root.popup-open && root.opened != 2;
             rested => { root.opened = 2; root.net-left(); }
             left => { root.opened = 2; root.net-left(); }
+            right => { root.configure(name); }
             if root.net-kind == 0: OfflineIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if root.net-kind == 1: WiredIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if root.net-kind == 2 && root.net-signal >= 75: WifiFullIcon { width: root.icon; height: root.icon; ink: Theme.text; }
@@ -261,15 +301,16 @@ export component CosmicBar inherits Rectangle {
             if root.net-kind == 2 && root.net-signal >= 25 && root.net-signal < 50: WifiOkIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if root.net-kind == 2 && root.net-signal < 25: WifiWeakIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
-        if root.status && root.battery-sign != "": IconApplet {
+        if name == "Battery" && (root.status && root.battery-sign != ""): IconApplet {
             icon: root.icon;
             pad: root.pad;
             watch: root.popup-open && root.opened != 7;
             rested => { root.opened = 7; root.battery-left(); }
             left => { root.opened = 7; root.battery-left(); }
+            right => { root.configure(name); }
             Sign { name: root.battery-sign; size: root.icon; ink: Theme.text; }
         }
-        if root.status: IconApplet {
+        if name == "Bell" && (root.status): IconApplet {
             icon: root.icon;
             pad: root.pad;
             watch: root.popup-open && root.opened != 3;
@@ -280,14 +321,251 @@ export component CosmicBar inherits Rectangle {
             if !root.dnd && root.unread > 0: BellNewIcon { width: root.icon; height: root.icon; ink: Theme.text; }
             if !root.dnd && root.unread == 0: BellIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
-        if root.status: IconApplet {
+        if name == "Power" && (root.status): IconApplet {
             icon: root.icon;
             pad: root.pad;
             watch: root.popup-open && root.opened != 4;
             rested => { root.opened = 4; root.power(); }
             left => { root.opened = 4; root.power(); }
+            right => { root.configure(name); }
             ShutdownIcon { width: root.icon; height: root.icon; ink: Theme.text; }
         }
+    }
+}
+
+// The contents of the panel along the top.
+export component CosmicBar inherits Rectangle {
+    in property <[string]> start;
+    in property <[string]> middle;
+    in property <[string]> end;
+    callback configure(string);
+    in property <string> workspaces-text;
+    in property <string> apps-text;
+    in property <string> clock;
+    in property <[TrayItem]> tray;
+    in property <bool> tray-more;
+    in property <bool> tray-open;
+    in property <bool> status;
+    in property <string> launcher-text;
+    in property <string> access-text;
+    in property <[string]> numbers;      // the workspaces
+    in property <int> number;
+    in property <int> net-kind;
+    in property <int> net-signal;
+    in property <string> net-name;
+    in property <int> volume: -1;
+    in property <bool> muted;
+    in property <string> kbd;
+    in property <string> kbd-name;
+    in property <int> unread;
+    in property <bool> dnd;
+    in property <string> battery-sign;
+    in property <int> radio;             // Bluetooth: 0 none, 1 off, 2 on
+    in property <bool> tiling;
+    // Of the chosen size.
+    in property <length> icon: 16px;
+    in property <length> pad: 12px;
+    in property <length> letters: 14px;
+    // A pop-up of the panel is open: resting on another button opens that one's.
+    in property <bool> popup-open;
+    callback hover(int, string, length, bool);
+    callback workspaces();
+    callback apps();
+    callback clock-left();
+    callback tray-click(int, int);
+    callback tray-toggle();
+    callback tray-choose();
+    callback kbd-left();
+    callback tiling-left();
+    callback volume-left();
+    callback volume-middle();
+    callback volume-right();
+    callback volume-wheel(int);
+    callback net-left();
+    callback bell-left();
+    callback bluetooth-left();
+    callback battery-left();
+    callback bell-right();
+    callback power();
+    callback launcher();
+    callback access-left();
+    callback number-left(int);
+    callback number-wheel(int);
+    property <int> opened: -1;
+
+    left-wing := Wing {
+        x: 0;
+        width: self.preferred-width;
+        height: root.height;
+        names: root.start;
+        opened <=> root.opened;
+        configure(n) => { root.configure(n); }
+        workspaces-text: root.workspaces-text;
+        apps-text: root.apps-text;
+        clock: root.clock;
+        tray: root.tray;
+        tray-more: root.tray-more;
+        tray-open: root.tray-open;
+        status: root.status;
+        launcher-text: root.launcher-text;
+        access-text: root.access-text;
+        numbers: root.numbers;
+        number: root.number;
+        net-kind: root.net-kind;
+        net-signal: root.net-signal;
+        net-name: root.net-name;
+        volume: root.volume;
+        muted: root.muted;
+        kbd: root.kbd;
+        kbd-name: root.kbd-name;
+        unread: root.unread;
+        dnd: root.dnd;
+        battery-sign: root.battery-sign;
+        radio: root.radio;
+        tiling: root.tiling;
+        icon: root.icon;
+        pad: root.pad;
+        letters: root.letters;
+        popup-open: root.popup-open;
+        hover(a, b, c, d) => { root.hover(a, b, c, d); }
+        workspaces => { root.workspaces(); }
+        apps => { root.apps(); }
+        clock-left => { root.clock-left(); }
+        tray-click(a, b) => { root.tray-click(a, b); }
+        tray-toggle => { root.tray-toggle(); }
+        tray-choose => { root.tray-choose(); }
+        kbd-left => { root.kbd-left(); }
+        tiling-left => { root.tiling-left(); }
+        volume-left => { root.volume-left(); }
+        volume-middle => { root.volume-middle(); }
+        volume-right => { root.volume-right(); }
+        volume-wheel(a) => { root.volume-wheel(a); }
+        net-left => { root.net-left(); }
+        bell-left => { root.bell-left(); }
+        bluetooth-left => { root.bluetooth-left(); }
+        battery-left => { root.battery-left(); }
+        bell-right => { root.bell-right(); }
+        power => { root.power(); }
+        launcher => { root.launcher(); }
+        access-left => { root.access-left(); }
+        number-left(a) => { root.number-left(a); }
+        number-wheel(a) => { root.number-wheel(a); }
+    }
+    middle-wing := Wing {
+        x: Math.max(left-wing.width, Math.min((root.width - self.width) / 2, root.width - right-wing.width - self.width));
+        width: self.preferred-width;
+        height: root.height;
+        names: root.middle;
+        opened <=> root.opened;
+        configure(n) => { root.configure(n); }
+        workspaces-text: root.workspaces-text;
+        apps-text: root.apps-text;
+        clock: root.clock;
+        tray: root.tray;
+        tray-more: root.tray-more;
+        tray-open: root.tray-open;
+        status: root.status;
+        launcher-text: root.launcher-text;
+        access-text: root.access-text;
+        numbers: root.numbers;
+        number: root.number;
+        net-kind: root.net-kind;
+        net-signal: root.net-signal;
+        net-name: root.net-name;
+        volume: root.volume;
+        muted: root.muted;
+        kbd: root.kbd;
+        kbd-name: root.kbd-name;
+        unread: root.unread;
+        dnd: root.dnd;
+        battery-sign: root.battery-sign;
+        radio: root.radio;
+        tiling: root.tiling;
+        icon: root.icon;
+        pad: root.pad;
+        letters: root.letters;
+        popup-open: root.popup-open;
+        hover(a, b, c, d) => { root.hover(a, b, c, d); }
+        workspaces => { root.workspaces(); }
+        apps => { root.apps(); }
+        clock-left => { root.clock-left(); }
+        tray-click(a, b) => { root.tray-click(a, b); }
+        tray-toggle => { root.tray-toggle(); }
+        tray-choose => { root.tray-choose(); }
+        kbd-left => { root.kbd-left(); }
+        tiling-left => { root.tiling-left(); }
+        volume-left => { root.volume-left(); }
+        volume-middle => { root.volume-middle(); }
+        volume-right => { root.volume-right(); }
+        volume-wheel(a) => { root.volume-wheel(a); }
+        net-left => { root.net-left(); }
+        bell-left => { root.bell-left(); }
+        bluetooth-left => { root.bluetooth-left(); }
+        battery-left => { root.battery-left(); }
+        bell-right => { root.bell-right(); }
+        power => { root.power(); }
+        launcher => { root.launcher(); }
+        access-left => { root.access-left(); }
+        number-left(a) => { root.number-left(a); }
+        number-wheel(a) => { root.number-wheel(a); }
+    }
+    right-wing := Wing {
+        x: root.width - self.width;
+        width: self.preferred-width;
+        height: root.height;
+        names: root.end;
+        opened <=> root.opened;
+        configure(n) => { root.configure(n); }
+        workspaces-text: root.workspaces-text;
+        apps-text: root.apps-text;
+        clock: root.clock;
+        tray: root.tray;
+        tray-more: root.tray-more;
+        tray-open: root.tray-open;
+        status: root.status;
+        launcher-text: root.launcher-text;
+        access-text: root.access-text;
+        numbers: root.numbers;
+        number: root.number;
+        net-kind: root.net-kind;
+        net-signal: root.net-signal;
+        net-name: root.net-name;
+        volume: root.volume;
+        muted: root.muted;
+        kbd: root.kbd;
+        kbd-name: root.kbd-name;
+        unread: root.unread;
+        dnd: root.dnd;
+        battery-sign: root.battery-sign;
+        radio: root.radio;
+        tiling: root.tiling;
+        icon: root.icon;
+        pad: root.pad;
+        letters: root.letters;
+        popup-open: root.popup-open;
+        hover(a, b, c, d) => { root.hover(a, b, c, d); }
+        workspaces => { root.workspaces(); }
+        apps => { root.apps(); }
+        clock-left => { root.clock-left(); }
+        tray-click(a, b) => { root.tray-click(a, b); }
+        tray-toggle => { root.tray-toggle(); }
+        tray-choose => { root.tray-choose(); }
+        kbd-left => { root.kbd-left(); }
+        tiling-left => { root.tiling-left(); }
+        volume-left => { root.volume-left(); }
+        volume-middle => { root.volume-middle(); }
+        volume-right => { root.volume-right(); }
+        volume-wheel(a) => { root.volume-wheel(a); }
+        net-left => { root.net-left(); }
+        bell-left => { root.bell-left(); }
+        bluetooth-left => { root.bluetooth-left(); }
+        battery-left => { root.battery-left(); }
+        bell-right => { root.bell-right(); }
+        power => { root.power(); }
+        launcher => { root.launcher(); }
+        access-left => { root.access-left(); }
+        number-left(a) => { root.number-left(a); }
+        number-wheel(a) => { root.number-wheel(a); }
     }
 }
 
@@ -328,11 +606,11 @@ component DockIcon inherits Applet {
     if root.mini && !root.has-picture: Rectangle {
         width: root.size;
         height: root.size * 0.75;
-        border-radius: 4px;
+        border-radius: Theme.r-xs;
         border-width: 1px;
         border-color: Theme.line;
         background: Theme.field;
-        Rectangle { y: 0; height: root.size * 0.14; border-radius: 4px; background: Theme.hover; }
+        Rectangle { y: 0; height: root.size * 0.14; border-radius: Theme.r-xs; background: Theme.hover; }
     }
     if root.has-icon: Image {
         x: root.mini && root.has-picture ? (parent.width + root.size) / 2 - self.width : (parent.width - self.width) / 2;
@@ -345,7 +623,7 @@ component DockIcon inherits Applet {
     if !root.has-icon && !(root.mini && root.has-picture): Rectangle {
         width: root.mini ? root.size * 0.5 : root.size;
         height: self.width;
-        border-radius: 8px;
+        border-radius: Theme.r-s;
         background: Theme.faint;
         Text { text: root.letter; color: Theme.text; font-size: parent.width / 2; }
     }
@@ -410,7 +688,7 @@ export component CosmicDock inherits Window {
     }
 
     Rectangle {
-        border-radius: Math.min(self.width, self.height) / 2 * (1 - root.spread);
+        border-radius: Math.min(self.width / 2, self.height / 2, Theme.r-xl) * (1 - root.spread);
         background: Theme.bg;
         border-width: root.spread == 1 ? 0px : 1px;
         border-color: Theme.line;
@@ -510,7 +788,7 @@ export component CosmicDock inherits Window {
             changed has-hover => { root.hover(t.id, "", one.at + root.step / 2, self.has-hover); }
         }
         Rectangle {
-            border-radius: Math.min(self.width, self.height) / 2;
+            border-radius: Math.min(self.width / 2, self.height / 2, Theme.r-xl);
             background: grab.pressed ? Theme.pressed : grab.has-hover && !t.active ? Theme.hover : transparent;
         }
     }
@@ -672,7 +950,7 @@ export component CosmicTabs inherits Window {
                 x: one.width - 26px;
                 width: 20px;
                 height: 20px;
-                border-radius: 10px;
+                border-radius: Math.min(10px, Theme.r-xl);
                 background: shut.has-hover ? Theme.hover : transparent;
                 shut := TouchArea { clicked => { root.closed(i); } }
                 CloseIcon { ink: one.on && root.front ? Theme.accent : Theme.text; }
@@ -695,6 +973,7 @@ export struct DeskWindow {
 
 export struct DeskItem {
     name: string,
+    pinned: bool,       // stays when it is empty
     windows: [DeskWindow],
 }
 
@@ -731,6 +1010,8 @@ export component CosmicWorkspaces inherits Window {
     in property <float> inset-bottom;
     callback close-requested();
     callback desk-picked(int);
+    callback desk-pinned(int);
+    in property <bool> can-pin;
     callback scrolled(int);
     callback picked(int);
     callback closed(int);
@@ -792,7 +1073,7 @@ export component CosmicWorkspaces inherits Window {
                 y: 0;
                 width: Math.min(parent.width - 40px, (w.has-icon ? 28px : 0px) + words.preferred-width + 32px);
                 height: 40px;
-                border-radius: 20px;
+                border-radius: Math.min(20px, Theme.r-xl);
                 border-width: 1px;
                 border-color: Theme.line;
                 background: title-area.has-hover ? Theme.selected : Theme.field;
@@ -812,7 +1093,7 @@ export component CosmicWorkspaces inherits Window {
                 y: 4px;
                 width: 32px;
                 height: 32px;
-                border-radius: 16px;
+                border-radius: Math.min(16px, Theme.r-xl);
                 background: shut.pressed ? Theme.danger.darker(20%) : shut.has-hover ? Theme.danger.brighter(10%) : Theme.danger;
                 accessible-role: button;
                 shut := TouchArea { clicked => { root.closed(i); } }
@@ -833,7 +1114,7 @@ export component CosmicWorkspaces inherits Window {
                 height: parent.height - 42px + 8px;
                 border-width: w.active || grab.has-hover ? 4px : 0px;
                 border-color: w.active ? Theme.accent : Theme.selected;
-                border-radius: 8px;
+                border-radius: Theme.r-s;
             }
             grab := TouchArea {
                 property <bool> moving;
@@ -877,7 +1158,7 @@ export component CosmicWorkspaces inherits Window {
             y: root.inset-top * 1px + 8px;
             width: root.small-w + 32px;
             height: root.height - (root.inset-top + root.inset-bottom) * 1px - 16px;
-            border-radius: 16px;
+            border-radius: Math.min(16px, Theme.r-xl);
             background: Theme.bg;
             TouchArea {
                 scroll-event(e) => {
@@ -892,7 +1173,7 @@ export component CosmicWorkspaces inherits Window {
                 y: 8px + i * (root.desk-h + 8px);
                 width: root.small-w + 16px;
                 height: root.desk-h;
-                border-radius: 12px;
+                border-radius: Math.min(12px, Theme.r-xl);
                 border-width: i == root.current ? 4px : 0px;
                 border-color: Theme.accent;
                 background: go.has-hover || i == root.over ? Theme.selected : transparent;
@@ -929,6 +1210,17 @@ export component CosmicWorkspaces inherits Window {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+                if root.can-pin && (d.pinned || go.has-hover ): Rectangle {
+                    x: parent.width - 32px;
+                    y: parent.height - 32px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: Math.min(12px, Theme.r-xl);
+                    background: pin-area.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    pin-area := TouchArea { clicked => { root.desk-pinned(i); } }
+                    Sign { name: "Pin"; size: 16px; ink: d.pinned ? Theme.accent : Theme.text; }
+                }
             }
         }
     }
@@ -945,7 +1237,7 @@ component Search inherits Rectangle {
         input.focus();
     }
     height: 32px;
-    border-radius: 16px;
+    border-radius: Math.min(16px, Theme.r-xl);
     border-width: 2px;
     border-color: Theme.accent;
     background: Theme.field;
@@ -1027,7 +1319,7 @@ export component CosmicLauncher inherits Window {
     }
 
     Rectangle {
-        border-radius: 12px;
+        border-radius: Math.min(12px, Theme.r-xl);
         border-width: 1px;
         border-color: Theme.line;
         background: Theme.bg;
@@ -1079,7 +1371,7 @@ export component CosmicLauncher inherits Window {
                 width: 600px;
                 height: 56px;
                 Rectangle {
-                    border-radius: 8px;
+                    border-radius: Theme.r-s;
                     background: area.pressed ? Theme.pressed : area.has-hover || i == root.selected ? Theme.hover : transparent;
                 }
                 if i + 1 < root.items.length: Rectangle { y: 56px; height: 1px; background: Theme.line; }
@@ -1100,7 +1392,7 @@ export component CosmicLauncher inherits Window {
                     x: 24px;
                     width: 32px;
                     height: 32px;
-                    border-radius: 8px;
+                    border-radius: Theme.r-s;
                     background: Theme.faint;
                     Text { text: it.letter; color: Theme.text; font-size: 16px; }
                 }
@@ -1150,7 +1442,7 @@ component NameField inherits Rectangle {
         input.select-all();
     }
     height: 32px;
-    border-radius: 8px;
+    border-radius: Theme.r-s;
     border-width: 2px;
     border-color: Theme.accent;
     background: Theme.bg;
@@ -1176,7 +1468,7 @@ component IconButton inherits Rectangle {
     callback clicked();
     width: root.icon + 24px;
     height: self.width;
-    border-radius: self.width / 2;
+    border-radius: Math.min(self.width / 2, Theme.r-xl);
     background: area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
@@ -1190,7 +1482,7 @@ component WideButton inherits Rectangle {
     callback clicked();
     width: 142px;
     height: 32px;
-    border-radius: 16px;
+    border-radius: Math.min(16px, Theme.r-xl);
     background: area.pressed ? root.fill.darker(20%) : area.has-hover ? root.fill.brighter(10%) : root.fill;
     accessible-role: button;
     accessible-label: root.text;
@@ -1252,7 +1544,7 @@ export component CosmicLibrary inherits Window {
     }
 
     Rectangle {
-        border-radius: 12px;
+        border-radius: Math.min(12px, Theme.r-xl);
         border-width: 1px;
         border-color: Theme.line;
         background: Theme.bg;
@@ -1339,7 +1631,7 @@ export component CosmicLibrary inherits Window {
                 y: floor(i / 7) * (root.cell-h + 8px);
                 width: root.cell-w;
                 height: root.cell-h;
-                border-radius: 16px;
+                border-radius: Math.min(16px, Theme.r-xl);
                 background: one.pressed ? Theme.pressed : one.has-hover || i == root.selected ? Theme.hover : transparent;
                 accessible-role: button;
                 accessible-label: a.name;
@@ -1382,7 +1674,7 @@ export component CosmicLibrary inherits Window {
                     y: 16px;
                     width: 72px;
                     height: 72px;
-                    border-radius: 16px;
+                    border-radius: Math.min(16px, Theme.r-xl);
                     background: Theme.faint;
                     Text { text: a.letter; color: Theme.text; font-size: 32px; }
                 }
@@ -1412,7 +1704,7 @@ export component CosmicLibrary inherits Window {
             y: root.groups-y;
             width: root.group-step - 8px;
             height: 77px;       // 32 + 21 + 8 + 16
-            border-radius: 16px;
+            border-radius: Math.min(16px, Theme.r-xl);
             opacity: root.group-dragged == i ? 0.7 : 1;
             background: pick.pressed || (root.app-dragged >= 0 && root.over >= 0 ? i == root.over : i == root.group) ? Theme.pressed : pick.has-hover ? Theme.hover : transparent;
             accessible-role: button;
@@ -1474,7 +1766,7 @@ export component CosmicLibrary inherits Window {
             y: root.groups-y;
             width: root.group-step - 8px;
             height: 77px;
-            border-radius: 16px;
+            border-radius: Math.min(16px, Theme.r-xl);
             background: new-area.pressed ? Theme.pressed : new-area.has-hover ? Theme.hover : transparent;
             accessible-role: button;
             accessible-label: root.words.add;
@@ -1503,7 +1795,7 @@ export component CosmicLibrary inherits Window {
             Rectangle {
                 width: 432px;
                 height: root.dialog == 1 ? 204px : 196px;
-                border-radius: 16px;
+                border-radius: Math.min(16px, Theme.r-xl);
                 border-width: 1px;
                 border-color: Theme.line;
                 background: Theme.field;

@@ -40,7 +40,7 @@ component Toggle inherits Rectangle {
     callback toggled(bool);
     width: 48px;
     height: 24px;
-    border-radius: 12px;
+    border-radius: Math.min(12px, Theme.r-xl);
     background: root.on ? Theme.accent : Theme.dim;
     animate background { duration: 200ms; }
     accessible-role: switch;
@@ -49,7 +49,7 @@ component Toggle inherits Rectangle {
         x: root.on ? 26px : 2px;
         width: 20px;
         height: 20px;
-        border-radius: 10px;
+        border-radius: Math.min(10px, Theme.r-xl);
         background: root.on ? Theme.bright : Theme.bg;
         animate x { duration: 200ms; easing: ease-in-out; }
     }
@@ -67,7 +67,7 @@ component Slider inherits Rectangle {
     }
     Rectangle { height: 4px; border-radius: 2px; background: Theme.dim.with-alpha(0.5); }
     Rectangle { x: 0; width: 10px + (parent.width - 20px) * root.part; height: 4px; border-radius: 2px; background: Theme.accent; }
-    Rectangle { x: (parent.width - 20px) * root.part; width: 20px; height: 20px; border-radius: 10px; background: Theme.accent; }
+    Rectangle { x: (parent.width - 20px) * root.part; width: 20px; height: 20px; border-radius: Math.min(10px, Theme.r-xl); background: Theme.accent; }
     area := TouchArea {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
@@ -95,7 +95,7 @@ component Round inherits Rectangle {
     callback clicked();
     width: root.icon + 2 * root.pad;
     height: self.width;
-    border-radius: self.width / 2;
+    border-radius: Math.min(self.width / 2, Theme.r-xl);
     background: area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     area := TouchArea { clicked => { root.clicked(); } }
@@ -108,7 +108,7 @@ component Pill inherits Rectangle {
     callback clicked();
     height: 32px;
     min-width: label.preferred-width + 32px;
-    border-radius: 16px;
+    border-radius: Math.min(16px, Theme.r-xl);
     background: root.main ? (area.has-hover ? Theme.accent.darker(10%) : Theme.accent) : area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : Theme.faint;
     accessible-role: button;
     accessible-label: root.text;
@@ -170,7 +170,7 @@ export component CosmicApplet inherits Window {
     }
 
     Rectangle {
-        border-radius: 16px;
+        border-radius: Math.min(16px, Theme.r-xl);
         border-width: 1px;
         border-color: Theme.line;
         background: Theme.bg;
@@ -263,7 +263,7 @@ export component CosmicApplet inherits Window {
                         spacing: 24px;
                         for s[k] in ["Suspend", "Reboot", "Shutdown"]: Rectangle {
                             horizontal-stretch: 1;
-                            border-radius: 16px;
+                            border-radius: Math.min(16px, Theme.r-xl);
                             background: power-area.pressed ? Theme.pressed : power-area.has-hover ? Theme.hover : transparent;
                             accessible-role: button;
                             accessible-label: r.actions[k];
@@ -285,7 +285,7 @@ export component CosmicApplet inherits Window {
                         Text { text: root.password-label; color: Theme.text; wrap: word-wrap; horizontal-alignment: center; }
                         Rectangle {
                             height: 32px;
-                            border-radius: 8px;
+                            border-radius: Theme.r-s;
                             border-width: 2px;
                             border-color: secret.has-focus ? Theme.accent : Theme.line;
                             background: Theme.field;
@@ -316,7 +316,7 @@ export component CosmicApplet inherits Window {
                         padding-top: 4px;
                         padding-bottom: 4px;
                         Rectangle {
-                            border-radius: 12px;
+                            border-radius: Math.min(12px, Theme.r-xl);
                             background: card-area.has-hover ? Theme.selected : Theme.field;
                             card-area := TouchArea { clicked => { root.clicked(r.id); } }
                             VerticalLayout {
@@ -381,7 +381,7 @@ export component CosmicApplet inherits Window {
                                 y: 16px + floor(k / 7) * 44px;
                                 width: 44px;
                                 height: 44px;
-                                border-radius: 22px;
+                                border-radius: Math.min(22px, Theme.r-xl);
                                 background: d.chosen ? Theme.accent : d.today ? Theme.faint : day-area.has-hover && !d.other ? Theme.hover : transparent;
                                 day-area := TouchArea { enabled: !d.other; clicked => { root.part(r.id, 100 + k); } }
                                 Text { text: d.day; color: d.chosen ? Theme.bright : d.other ? Theme.dim.with-alpha(0.6) : Theme.text; }
@@ -395,7 +395,7 @@ export component CosmicApplet inherits Window {
                         Rectangle {
                             width: right-text.preferred-width + 24px;
                             height: 32px;
-                            border-radius: 16px;
+                            border-radius: Math.min(16px, Theme.r-xl);
                             background: right-area.has-hover ? Theme.hover : transparent;
                             accessible-role: button;
                             accessible-label: r.text;
@@ -421,12 +421,12 @@ export component CosmicApplet inherits Window {
                         Text { text: r.text; color: Theme.text; }
                         Rectangle {
                             height: 32px;
-                            border-radius: 16px;
+                            border-radius: Math.min(16px, Theme.r-xl);
                             background: Theme.field;
                             for a[k] in r.actions: Rectangle {
                                 x: k * self.width;
                                 width: parent.width / r.actions.length;
-                                border-radius: 16px;
+                                border-radius: Math.min(16px, Theme.r-xl);
                                 background: k == r.value ? Theme.selected : choice-area.has-hover ? Theme.hover : transparent;
                                 choice-area := TouchArea { clicked => { root.part(r.id, k); } }
                                 Text { text: a; color: k == r.value ? Theme.accent : Theme.text; }
@@ -465,7 +465,7 @@ export component CosmicToasts inherits Window {
         spacing: 8px;
         alignment: start;
         for n in root.cards: Rectangle {
-            border-radius: 12px;
+            border-radius: Math.min(12px, Theme.r-xl);
             border-width: 1px;
             border-color: Theme.line;
             background: card.has-hover ? Theme.selected : Theme.field;
@@ -506,7 +506,7 @@ export component CosmicOsd inherits Window {
     in property <int> value: -1;        // none: only the text
     in property <string> text;
     Rectangle {
-        border-radius: root.value >= 0 ? 26px : 16px;
+        border-radius: Math.min(root.value >= 0 ? 26px : 16px, Theme.r-xl);
         border-width: 1px;
         border-color: Theme.line;
         background: Theme.bg;
@@ -543,7 +543,7 @@ export component CosmicMode inherits Window {
     in property <string> second;
     in property <string> second-text;
     out property <length> wanted-width: words.preferred-width + 48px;
-    Rectangle { border-radius: 16px; background: Theme.accent; }
+    Rectangle { border-radius: Math.min(16px, Theme.r-xl); background: Theme.accent; }
     words := HorizontalLayout {
         x: 24px;
         width: self.preferred-width;

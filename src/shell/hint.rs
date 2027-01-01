@@ -15,7 +15,7 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-const THICK: f32 = 3.0;
+pub static THICK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(3);
 
 static ON: AtomicBool = AtomicBool::new(false);
 /// 0xRRGGBB
@@ -265,7 +265,7 @@ unsafe fn follow() {
             return;
         };
         let scale = scale_at(h);
-        let t = (THICK * scale).round();
+        let t = (THICK.load(Ordering::Relaxed) as f32 * scale).round();
         let (x, y, w, hh) = (r.left - t as i32, r.top - t as i32, r.right - r.left + 2 * t as i32, r.bottom - r.top + 2 * t as i32);
         if w <= 0 || hh <= 0 {
             return;

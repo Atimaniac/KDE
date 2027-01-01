@@ -7,7 +7,7 @@ use super::flyouts::{Anchor, Fly};
 use super::{AppletDay, AppletRow, CosmicApplet, State};
 use crate::i18n::{tr, trf};
 use crate::shell::powermode::{self, Mode};
-use crate::shell::{audio, bt, quick, vpn, win};
+use crate::shell::{access, audio, bt, quick, vpn, win};
 use chrono::Datelike;
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -26,6 +26,7 @@ pub enum Kind {
     Tiling,
     Session,
     Calendar,
+    Access,
 }
 
 const LINE: i32 = 0;
@@ -67,6 +68,11 @@ const LEAVE: i32 = 19;
 const ENDING: i32 = 20;
 const NEW_DESKS: i32 = 21;
 const VPNS: i32 = 22;
+const READER: i32 = 23;
+const LENS: i32 = 24;
+const CONTRAST: i32 = 25;
+const INVERT: i32 = 26;
+const GREY: i32 = 27;
 const MODE: i32 = 30;
 // From here on with a number.
 /// A VPN connection, a Bluetooth device.
@@ -87,6 +93,9 @@ struct Slow {
     adapters: Vec<crate::settings::sys::Adapter>,
     mode: Option<Mode>,
     vpns: Vec<vpn::Vpn>,
+    /// The screen reader runs, high contrast is on.
+    reader: bool,
+    contrast: bool,
 }
 
 struct Applet {
@@ -365,6 +374,7 @@ fn settings_page(k: Kind) -> &'static str {
         Kind::Tiling => "ms-settings:personalization",
         Kind::Session => "ms-settings:",
         Kind::Calendar => "ms-settings:dateandtime",
+        Kind::Access => "ms-settings:easeofaccess-display",
     }
 }
 
@@ -415,7 +425,7 @@ impl Applet {
     fn ask(&mut self) {
         self.asked = Some(Instant::now());
         let (slow, kind) = (self.slow.clone(), self.kind);
-        if !matches!(kind, Kind::Network | Kind::Bluetooth | Kind::Battery) {
+        if !matches!(kind, Kind::Network | Kind::Bluetooth | Kind::Battery | Kind::Access) {
             return;
         }
         std::thread::spawn(move || {
@@ -430,6 +440,7 @@ impl Applet {
                     new.radio = crate::settings::sys::bluetooth();
                     new.devices = bt::devices();
                 }
+                Kind::Access => (new.reader, new.contrast) = (access::reader(), access::contrast()),
                 _ => new.mode = powermode::get(),
             }
             *slow.lock().unwrap_or_else(|p| p.into_inner()) = new;
@@ -455,6 +466,7 @@ impl Applet {
             Kind::Tiling => self.tiling(s),
             Kind::Session => self.session(),
             Kind::Calendar => self.calendar(),
+            Kind::Access => self.access(&slow),
         };
         let same_kinds = rows.len() == self.rows.row_count() && rows.iter().zip(self.rows.iter()).all(|(a, b)| a.kind == b.kind && a.id == b.id);
         if same_kinds {
@@ -725,6 +737,20 @@ impl Applet {
         ]
     }
 
+    fn access(&mut self, slow: &Slow) -> Vec<AppletRow> {
+        use crate::shell::zoom;
+        let switch = |id: i32, text: &str, on: bool| AppletRow { on, ..row(SWITCH, id, text) };
+        vec![
+            switch(READER, tr("Screen reader"), slow.reader),
+            switch(LENS, tr("Magnifier"), zoom::level() > 100),
+            switch(CONTRAST, tr("High contrast"), slow.contrast),
+            switch(INVERT, tr("Invert colors"), zoom::effect() == 1),
+            switch(GREY, tr("Shades of grey"), zoom::effect() == 2),
+            line(),
+            row(ITEM, SETTINGS, tr("Accessibility settings…")),
+        ]
+    }
+
     fn session(&mut self) -> Vec<AppletRow> {
         if let Some((i, since)) = self.ending {
             let left = 60u64.saturating_sub(since.elapsed().as_secs());
@@ -918,6 +944,17 @@ impl Applet {
                 x.dnd = on;
                 x.show_bell(s);
             }
+            READER | CONTRAST => {
+                let slow = self.slow.clone();
+                let mut now = slow.lock().unwrap_or_else(|p| p.into_inner());
+                *if id == READER { &mut now.reader } else { &mut now.contrast } = on;
+                drop(now);
+                self.asked = Some(Instant::now());
+                std::thread::spawn(move || if id == READER { access::set_reader(on) } else { access::set_contrast(on) });
+            }
+            LENS => crate::shell::zoom::set(if on { 150 } else { 100 }),
+            INVERT => crate::shell::zoom::set_effect(on as u8),
+            GREY => crate::shell::zoom::set_effect(2 * on as u8),
             TILE => super::cosmic::set_tiling(s, on),
             HINT => {
                 let mut c = crate::shell::panelcfg::PanelCfg::load();

@@ -30,9 +30,11 @@ pub(crate) mod tiling;
 pub(crate) mod toast_activate;
 pub(crate) mod tray;
 pub(crate) mod usb;
+pub(crate) mod access;
 pub(crate) mod vpn;
 pub(crate) mod win;
 pub(crate) mod winmouse;
+pub(crate) mod zoom;
 
 /// `--apart`: a shell for tests, on a Windows desktop of its own beside the
 /// one in use. What there is one of in a session gets another name.

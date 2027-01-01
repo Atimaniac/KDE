@@ -1009,6 +1009,11 @@ impl Extras {
         self.osd_at = Some(Instant::now());
     }
 
+    /// How much the screen is enlarged.
+    pub fn show_zoom(&mut self, s: &State) {
+        self.show_osd(s, "Search", -1, &format!("{}%", crate::shell::zoom::level()));
+    }
+
     /// Another keyboard layout is in use.
     pub fn show_layout(&mut self, s: &State, name: &str) {
         if super::cosmic::on() {

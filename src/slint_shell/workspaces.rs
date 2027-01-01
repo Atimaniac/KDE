@@ -187,6 +187,14 @@ fn make(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<View>>, slint::Platform
             x.go(&mut s, i as usize);
         }
     });
+    on!(on_desk_pinned, |x, s, i| {
+        let n = s.desks.toggle_pinned(i.max(0) as usize);
+        let mut c = crate::shell::panelcfg::PanelCfg::load();
+        c.pinned = n as u8;
+        c.save();
+        s.look.pinned = n as u8;
+        x.fill(&mut s);
+    });
     on!(on_scrolled, |x, s, by| {
         if vdesk::active() {
             let to = (s.desks.index() as i32 - by).rem_euclid(s.desks.count() as i32) as usize;
@@ -314,11 +322,12 @@ impl View {
                         DeskWindow { x: r[0], y: r[1], w: r[2], h: r[3], has_picture: shot.is_some(), picture: shot.unwrap_or_default() }
                     })
                     .collect();
-                DeskItem { name: trf("Workspace {}", &[&(i + 1)]).into(), windows: crate::ui::list(windows) }
+                DeskItem { pinned: s.desks.is_pinned(i), name: trf("Workspace {}", &[&(i + 1)]).into(), windows: crate::ui::list(windows) }
             })
             .collect();
         self.desks.set_vec(desks);
         self.ui.set_current(now as i32);
+        self.ui.set_can_pin(vdesk::active());
         self.ui.set_shape((m.rect[3] - m.rect[1]) as f32 / (m.rect[2] - m.rect[0]).max(1) as f32);
         // ---- the windows of this one
         let k = self.scale;

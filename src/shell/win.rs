@@ -215,6 +215,12 @@ pub fn hide(h: isize) {
     }
 }
 
+/// Above all other windows, or no longer.
+pub fn set_topmost(h: isize, on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST};
+    unsafe { SetWindowPos(h as HWND, if on { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, 0x1 | 0x2 | 0x10) }; // NOSIZE | NOMOVE | NOACTIVATE
+}
+
 /// The whole monitor for a window without a frame, or back to what it was.
 pub fn toggle_full_screen(h: isize) {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO};
@@ -791,6 +797,11 @@ pub enum Hotkey {
     LauncherOrResize,
     /// To the front with it: it is being moved with the mouse.
     Raise(isize),
+    /// COSMIC: the menu of a window: of the one in front (0), or of the one under the pointer.
+    WindowMenu(isize),
+    /// COSMIC: the screen larger or smaller; else Windows' magnifier, or emoji.
+    Zoom(i32),
+    EmojiOrZoom,
     /// COSMIC: the Windows key was let go.
     WinUp,
     /// Win+Tab: the switcher in COSMIC, else all windows.
@@ -811,6 +822,9 @@ pub enum SwitchKey {
     Down,
     Confirm,
     Cancel,
+    /// Alt+` and Alt+Shift+`, with COSMIC: the windows of the program in front.
+    NextSame,
+    PrevSame,
     /// Win+Tab and Win+Shift+Tab, with COSMIC.
     NextByWin,
     PrevByWin,
@@ -947,7 +961,17 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
             hook_send(Hotkey::TaskManager);
             return 1;
         }
+        let cosmic = COSMIC.load(Ordering::Relaxed);
+        // Alt+Space: COSMIC's menu of the window instead of Windows'.
+        if cosmic && alt && !open && k.vkCode == 0x20 && GetAsyncKeyState(0x11) >= 0 {
+            if down {
+                mask_alt_menu();
+                hook_send(Hotkey::WindowMenu(0));
+            }
+            return 1;
+        }
         let key = match k.vkCode {
+            0xC0 if cosmic && (alt || open) => Some(if shift { SwitchKey::PrevSame } else { SwitchKey::NextSame }),
             0x09 if alt || open => Some(if shift { SwitchKey::Prev } else { SwitchKey::Next }),
             0x25 if open => Some(SwitchKey::Prev),  // Left
             0x27 if open => Some(SwitchKey::Next),  // Right
@@ -978,7 +1002,7 @@ const ALT: u32 = 0x1;
 /// (id, modifiers besides the Windows key, key, what it does)
 const WIN_KEYS: &[(i32, u32, u32, Hotkey)] = &[
     (40, 0, b'V' as u32, Hotkey::Clipboard),
-    (41, 0, 0xBE /* . */, Hotkey::Emoji),
+    (41, 0, 0xBE /* . */, Hotkey::EmojiOrZoom),
     (42, 0, 0xBA /* ; */, Hotkey::Emoji),
     (43, SHIFT, b'S' as u32, Hotkey::Screenshot(false)),
     (44, 0, 0x2C /* Print Screen */, Hotkey::Screenshot(true)),
@@ -1048,6 +1072,18 @@ const COSMIC_KEYS: &[(i32, u32, u32, Hotkey)] = {
         (108, ALT | SHIFT, 0x26, C(K::TakeToScreen(Dir::Left))),
         (109, ALT | SHIFT, 0x28, C(K::TakeToScreen(Dir::Right))),
         (110, SHIFT, 0x09, Hotkey::Switch(SwitchKey::PrevByWin)),
+        (111, 0, 0xBD /* - */, Hotkey::Zoom(-1)),
+        (112, 0, 0x6D /* - of the number pad */, Hotkey::Zoom(-1)),
+        (113, 0, 0xBC /* , */, Hotkey::Zoom(-1)),
+        (114, ALT, b'S' as u32, Hotkey::Run("narrator.exe")),
+        (115, ALT, b'H' as u32, C(K::ToScreen(Dir::Left))),
+        (116, ALT, b'L' as u32, C(K::ToScreen(Dir::Right))),
+        (117, ALT, b'K' as u32, C(K::ToScreen(Dir::Left))),
+        (118, ALT, b'J' as u32, C(K::ToScreen(Dir::Right))),
+        (119, ALT | SHIFT, b'H' as u32, C(K::TakeToScreen(Dir::Left))),
+        (120, ALT | SHIFT, b'L' as u32, C(K::TakeToScreen(Dir::Right))),
+        (121, ALT | SHIFT, b'K' as u32, C(K::TakeToScreen(Dir::Left))),
+        (122, ALT | SHIFT, b'J' as u32, C(K::TakeToScreen(Dir::Right))),
     ]
 };
 

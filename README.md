@@ -130,8 +130,9 @@ virtual desktops and the Windows key. Without Explorer the panel takes them over
 
 Settings › Personalization › *COSMIC look* makes the shell look and work like the COSMIC desktop of Pop!_OS:
 
-- a **panel along the top** (workspaces, applications, clock, notification area, tiling, sound, network,
-  notifications, power) and a **dock** with a dot under running programs
+- a **panel along the top** (workspaces, applications, clock, notification area, accessibility, tiling, sound, network,
+  notifications, power; right-click it to choose what is on it, where, and in which order: numbered workspaces and a
+  launcher button can be added) and a **dock** with a dot under running programs
 - one icon a program: a click shows the list when it has several windows, a middle click starts another one,
   minimised windows wait at the end of the dock with a picture of them, and icons are dragged to pin and sort them
 - with a maximised window the dock becomes a bar over the whole width; both can sit on other edges, in five
@@ -152,7 +153,7 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 - **stacks** (`Win+S`): windows that share one place, with tabs above them. New windows open in the stack in front;
   drag tabs to sort them or out of the stack, `Win+←/→` goes through them. Works without tiling too
 - **workspaces** that come and go as they are needed: there is always an empty one at the end. They slide past when
-  you switch. `Win+W` shows all of them, the windows of the current one with live pictures; drag a window onto a
+  you switch. `Win+W` shows all of them (pin one there to keep it when it is empty), the windows of the current one with live pictures; drag a window onto a
   workspace to move it, scroll to switch. (Beside Explorer there is only one: Windows keeps
   its own virtual desktops to itself.)
 - the **pop-ups of the panel** with the contents of COSMIC's: sound, network with the VPN connections of
@@ -160,7 +161,12 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
   notifications by program, tiling, calendar, session (restart and shut down ask first)
 - new **notifications** below the clock, up to three at once, and COSMIC's indicator for the volume and the keyboard
   layout
+- the **menu of a window** (`Alt+Space`, or `Win` and a right click): stack, float, full screen, a screenshot of it,
+  move and resize by its edges, other workspaces, or keep it on all of them
+- a **magnifier** (`Win+=`, `Win+-`, or `Win` and the wheel), inverted colours and shades of grey for the whole screen
 - a line in the accent colour around the window in front (can be switched off in the pop-up of the tiling button)
+- COSMIC's nine accent colours, round, slightly round or square corners, the gaps around tiled windows, how thick the
+  line is, focus that follows the pointer and a pointer that follows the focus (Settings › Personalization)
 - COSMIC's colours in every Delfin window, light and dark
 
 | | |
@@ -174,6 +180,8 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 | `Win+X`, then arrows | Let two tiled windows change places |
 | `Win` + left or right mouse button | Move or resize the window under the pointer |
 | `Win+O`, `Win+G` | Turn the split, take a window out of the tiling |
+| ``Alt+` `` | The next window of the same program |
+| `Win+=`, `Win+-`, `Win+.`, `Win+,` | Magnifier (emoji are on `Win+;`) |
 | `Win+S` | Stack this window, or take the stack apart |
 | `Win+M`, `Win+F11`, `Win+Q` | Maximize, full screen, close |
 | `Win+Esc`, `Win+Shift+Esc` | Lock, log out (asks first) |
