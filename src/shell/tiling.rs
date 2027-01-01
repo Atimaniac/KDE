@@ -439,7 +439,10 @@ impl Tiler {
             if self.in_tree(h) {
                 self.arrange(desk);
             } else {
-                let moves = self.with_tabs(h, sys::visible(h));
+                // (With the tabs below the panel.)
+                let mut r = sys::visible(h);
+                r[1] = r[1].max(sys::work_area(sys::monitor(h))[1]);
+                let moves = self.with_tabs(h, r);
                 self.send(moves);
             }
             return;

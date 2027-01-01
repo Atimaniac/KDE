@@ -57,6 +57,7 @@ fn self_with(arg: &str) {
 
 impl Ctx {
     fn close_all(&self) {
+        super::applets::close();
         self.fly.borrow_mut().close_all();
         self.extra.borrow_mut().close_all();
         self.menus.close();

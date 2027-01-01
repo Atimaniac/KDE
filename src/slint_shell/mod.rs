@@ -1346,6 +1346,7 @@ fn wire_panel(
 
 /// COSMIC: the app library, below the panel `index`.
 fn toggle_library(state: &Rc<RefCell<State>>, menus: &Menus, fly: &Rc<RefCell<flyouts::Flyouts>>, index: usize) {
+    applets::close();
     fly.borrow_mut().close_all();
     let Some((m, scale)) = state.borrow().panels.get(index).map(|p| (p.monitor, p.ui.window().scale_factor())) else { return };
     menus.cosmic.borrow_mut().open_library(&m, scale);
@@ -1359,6 +1360,7 @@ fn toggle_launcher(
     fly: &Rc<RefCell<flyouts::Flyouts>>,
     index: usize,
 ) {
+    applets::close();
     fly.borrow_mut().close_all();
     if cosmic::on() {
         let Some((m, scale)) = state.borrow().panels.get(index).map(|p| (p.monitor, p.ui.window().scale_factor())) else { return };
