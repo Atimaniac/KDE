@@ -183,8 +183,11 @@ pub fn activate(h: isize) {
 }
 
 pub fn minimize(h: isize) {
-    unsafe {
-        show_state(h as HWND, true);
+    fn now(h: isize) {
+        unsafe { show_state(h as HWND, true) };
+    }
+    if !super::anim::minimise(h, now) && !super::anim::is_flying(h) {
+        now(h);
     }
 }
 
@@ -1354,6 +1357,14 @@ pub fn mask_alt_menu() {
 
 /// Bring a window to the front from the Alt+Tab switcher.
 pub fn switch_to(h: isize) {
+    // A minimised one flies out of the dock first.
+    if unsafe { IsIconic(h as HWND) } != 0 && !ELSEWHERE.lock().unwrap_or_else(|p| p.into_inner()).contains(&h) && (super::anim::bring_back(h, switch_now) || super::anim::is_flying(h)) {
+        return;
+    }
+    switch_now(h);
+}
+
+fn switch_now(h: isize) {
     if ELSEWHERE.lock().unwrap_or_else(|p| p.into_inner()).contains(&h) {
         WANTED.store(h, std::sync::atomic::Ordering::Relaxed);
         return;

@@ -46,6 +46,13 @@ pub struct PanelCfg {
     pub shot_part: [i32; 4],
     /// COSMIC: title bars of other programs in its colours.
     pub frames: bool,
+    /// COSMIC: Delfin's header bars over those of Windows, rounder corners, and
+    /// windows flying into the dock.
+    pub headers: bool,
+    pub round: bool,
+    pub fly: bool,
+    /// COSMIC: how much the windows let through, in percent (0: nothing).
+    pub glass: u8,
     /// Settings, the Store and apps of that kind also without Explorer (see `takeover`).
     pub store_apps: bool,
     /// COSMIC: programs (file names, lower case) whose windows are never tiled.
@@ -189,6 +196,10 @@ impl Default for PanelCfg {
             active_hint: true,
             desk_slide: true,
             frames: true,
+            headers: true,
+            round: true,
+            fly: true,
+            glass: 0,
             store_apps: true,
             float: BTreeSet::new(),
             middle_paste: false,
@@ -248,6 +259,10 @@ impl PanelCfg {
                 }
                 Some(("look", v)) => look = v.trim().parse().unwrap_or(1),
                 Some(("frames", v)) => c.frames = v.trim() != "0",
+                Some(("headers", v)) => c.headers = v.trim() != "0",
+                Some(("round", v)) => c.round = v.trim() != "0",
+                Some(("fly", v)) => c.fly = v.trim() != "0",
+                Some(("glass", v)) => c.glass = v.trim().parse().unwrap_or(0).min(50),
                 Some(("store_apps", v)) => c.store_apps = v.trim() != "0",
                 Some(("float", v)) => {
                     c.float.insert(v.trim().to_lowercase());
@@ -301,6 +316,7 @@ impl PanelCfg {
         s += &format!("dock_previews={}\nactive_hint={}\ndesk_slide={}\n", self.dock_previews as u8, self.active_hint as u8, self.desk_slide as u8);
         s += &format!("frames={}\nstore_apps={}\n", self.frames as u8, self.store_apps as u8);
         s += &format!("middle_paste={}\nupdate_news={}\nnight={},{},{},{}\n", self.middle_paste as u8, self.update_news as u8, self.night, self.night_warm, self.night_hours[0], self.night_hours[1]);
+        s += &format!("headers={}\nround={}\nfly={}\nglass={}\n", self.headers as u8, self.round as u8, self.fly as u8, self.glass);
         for f in &self.float {
             s += &format!("float={f}\n");
         }

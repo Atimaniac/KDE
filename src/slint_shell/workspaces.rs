@@ -271,6 +271,22 @@ impl View {
             });
             self.paper_from = Some(rx);
         }
+        // The panel and the dock as they are now, for the small pictures.
+        let bars: Vec<DeskWindow> = s
+            .panels
+            .first()
+            .into_iter()
+            .flat_map(|p| [Some((p.hwnd, p.ui.window())), p.dock.as_ref().map(|d| (d.hwnd, d.ui.window()))])
+            .flatten()
+            .filter_map(|(h, w)| {
+                let r = win::rect_of(h)?;
+                let (mw, mh) = ((m.rect[2] - m.rect[0]) as f32, (m.rect[3] - m.rect[1]) as f32);
+                let on = r[0] >= m.rect[0] && r[1] >= m.rect[1] && r[2] <= m.rect[2] && r[3] <= m.rect[3]; // (not hidden)
+                let picture = slint::Image::from_rgba8(w.take_snapshot().ok().filter(|_| on)?);
+                Some(DeskWindow { x: (r[0] - m.rect[0]) as f32 / mw, y: (r[1] - m.rect[1]) as f32 / mh, w: (r[2] - r[0]) as f32 / mw, h: (r[3] - r[1]) as f32 / mh, has_picture: true, picture })
+            })
+            .collect();
+        self.ui.set_bars(crate::ui::list(bars));
         self.dragged = None;
         let w = self.ui.window();
         w.set_position(slint::PhysicalPosition::new(m.rect[0], m.rect[1]));

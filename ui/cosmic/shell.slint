@@ -1193,6 +1193,7 @@ export component CosmicWorkspaces inherits Window {
     in property <image> paper;
     in property <[DeskItem]> desks;
     in property <[ViewItem]> windows;
+    in property <[DeskWindow]> bars;     // the panel and the dock
     in property <int> current;
     in property <float> shape: 0.5625;      // of the screen: height to width
     // What the panel and the dock take.
@@ -1395,6 +1396,15 @@ export component CosmicWorkspaces inherits Window {
                         border-width: w.has-picture ? 0px : 1px;
                         border-color: Theme.line;
                         if w.has-picture: Image { width: 100%; height: 100%; source: w.picture; image-fit: fill; image-rendering: smooth; }
+                    }
+                    for b in root.bars: Image {
+                        x: b.x * parent.width;
+                        y: b.y * parent.height;
+                        width: b.w * parent.width;
+                        height: b.h * parent.height;
+                        source: b.picture;
+                        image-fit: fill;
+                        image-rendering: smooth;
                     }
                 }
                 Text {

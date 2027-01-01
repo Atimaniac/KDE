@@ -1842,6 +1842,14 @@ impl Settings {
             self.float_rows(b);
             let panel = &self.cached.panel;
             b.switch(ico::BRUSH, tr("Title bars in COSMIC's colours"), tr("Of every program whose title bar Windows draws (Windows 11)"), panel.frames, |s, on| s.change_panel(|p| p.frames = on));
+            b.switch(ico::BRUSH, tr("COSMIC's header bars"), tr("Title in the middle and COSMIC's buttons, over the title bars Windows draws"), panel.headers, |s, on| s.change_panel(|p| p.headers = on));
+            b.switch(ico::SLIDERS, tr("Window corners as on COSMIC"), tr("Rounder than Windows draws them, where the desktop is behind"), panel.round, |s, on| s.change_panel(|p| p.round = on));
+            b.switch(ico::MONITOR, tr("Windows fly into the dock"), tr("COSMIC's animation when a window is minimised or comes back"), panel.fly, |s, on| s.change_panel(|p| p.fly = on));
+            b.slider(ico::SLIDERS, tr("Frosted windows"), tr("Every program lets through what is behind it, blurred. Its text becomes paler too. 0: off"), panel.glass as i32, (0, 50), " %", |s, v, done| {
+                if done {
+                    s.change_panel(|p| p.glass = v as u8);
+                }
+            });
             use crate::shell::panelcfg::Bar;
             let texts = |v: &[&'static str]| -> Vec<String> { v.iter().map(|t| tr(t).to_string()).collect() };
             let bar = |b: &mut Rows, heads: [(&'static str, &'static str); 3], sides: &'static [(&'static str, u8)], now: Bar, set: fn(&mut PanelCfg) -> &mut Bar| {

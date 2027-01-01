@@ -70,7 +70,10 @@ pub fn dress(windows: &[isize], front: isize, look: Option<Look>) {
     let told = guard.get_or_insert_with(HashMap::new);
     told.retain(|h, _| super::win::is_window(*h));
     for &h in windows {
-        let new = colours(l, h == front);
+        let mut new = colours(l, h == front);
+        if super::deco::heads(h) {
+            new[4] = new[3]; // its title is on Delfin's header bar
+        }
         if told.get(&h) != Some(&new) {
             tell(h, told.get(&h), &new);
             told.insert(h, new);

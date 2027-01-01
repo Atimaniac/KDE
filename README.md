@@ -168,6 +168,9 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 - the **pop-ups of the panel** with the contents of COSMIC's: sound, network with the VPN connections of
   Windows, Bluetooth (new devices are paired there, headphones and speakers connect), power mode and brightness,
   notifications by program, tiling, calendar, session (restart and shut down ask first)
+- **windows of other programs**: COSMIC's header bar over the title bar Windows draws, rounder corners, windows that fly into
+  the dock and back, and, if you want, frosted windows (all four in Settings › Personalization). Programs that draw their own
+  title bar (browsers, Store apps) keep it;
 - **screenshots** (`PrtScn`, `Win+Shift+S`): the screen stands still; take a part (pull its edges and corners, or move
   it), a window, or a whole monitor, to the clipboard, Pictures or Documents (files are copied as well)
   `Ctrl+C` copies it, `Ctrl+S` saves it to Pictures; the part is remembered. Typing over the workspaces opens the launcher.

@@ -21,6 +21,8 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// 0xRRGGBB
 static COLOUR: AtomicU32 = AtomicU32::new(0x63d0df);
 static THREAD: AtomicU32 = AtomicU32::new(0);
+/// The corners windows are given (f32 bits); 0: those of Windows.
+pub static ROUND: AtomicU32 = AtomicU32::new(0);
 
 /// No line: only the tabs of stacks are looked after.
 pub const NONE: u32 = u32::MAX;
@@ -88,7 +90,50 @@ pub fn set_tabs(list: &[isize]) {
 /// show them and not what is behind. (Logical pixels.)
 pub const TABS_BELOW: f32 = 8.0;
 
-fn scale_at(h: HWND) -> f32 {
+/// The pieces that lie over windows: the line, header bars, corners. They may
+/// be between a window and each other.
+static OURS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+
+pub fn ours(h: isize, there: bool) {
+    let mut o = OURS.lock().unwrap_or_else(|p| p.into_inner());
+    o.retain(|x| *x != h);
+    if there {
+        o.push(h);
+    }
+}
+
+pub fn is_ours(h: isize) -> bool {
+    OURS.lock().unwrap_or_else(|p| p.into_inner()).contains(&h)
+}
+
+/// The window of a stack that shows, and those that don't.
+pub fn stack_front(h: isize) -> bool {
+    stacks().iter().any(|s| s.front == h)
+}
+
+pub fn behind_in_stack(h: isize) -> bool {
+    stacks().iter().any(|s| s.front != h && s.all.contains(&h))
+}
+
+/// Put one of our pieces just above this window, not above everything: the
+/// panel, and what else is always on top, stays above it.
+pub unsafe fn put_over(piece: HWND, h: HWND, x: i32, y: i32, flags: u32) {
+    let on_top = |w: HWND| !w.is_null() && GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+    let above = GetWindow(h, GW_HWNDPREV);
+    let after = if on_top(h) {
+        if above.is_null() { HWND_TOPMOST } else { above }
+    } else if above.is_null() || on_top(above) {
+        if on_top(piece) {
+            SetWindowPos(piece, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+        }
+        HWND_TOP // (of those that aren't always on top: HWND_NOTOPMOST moves nothing that is one of them already)
+    } else {
+        above
+    };
+    SetWindowPos(piece, after, x, y, 0, 0, flags);
+}
+
+pub unsafe fn scale_at(h: HWND) -> f32 {
     let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) } as isize;
     super::tiling::SCALES.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|s| s.0 == mon).map_or(1.0, |s| s.1)
 }
@@ -168,7 +213,7 @@ pub fn corner() -> f32 {
 /// The ring, and what it was last drawn for.
 struct Ring {
     hwnd: HWND,
-    drawn: (i32, i32, u32),
+    drawn: (i32, i32, u32, f32),
     /// Around which window it lies, and where.
     around: (HWND, i32, i32),
 }
@@ -271,20 +316,31 @@ unsafe fn follow() {
             return;
         }
         let colour = COLOUR.load(Ordering::Relaxed);
-        if ring.drawn != (w, hh, colour) {
-            ring.drawn = (w, hh, colour);
-            draw(ring.hwnd, w, hh, t, corner() * scale, colour);
+        // (As round as the window looks: see `deco`.)
+        let round = match f32::from_bits(ROUND.load(Ordering::Relaxed)) {
+            r if r > 0.0 => r,
+            _ => corner(),
+        };
+        if ring.drawn != (w, hh, colour, round) {
+            ring.drawn = (w, hh, colour, round);
+            draw(ring.hwnd, w, hh, t, round * scale, colour);
         }
-        // Just above its window, not above everything. (Put behind a window
-        // that is always on top, such as the panel, it would be that as well.)
-        let on_top = |w: HWND| !w.is_null() && GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
-        let above = GetWindow(h, GW_HWNDPREV);
-        if above == ring.hwnd && ring.around == (h, x, y) {
+        // Above its header bar and corners, too.
+        let (mut under, mut above) = (h, GetWindow(h, GW_HWNDPREV));
+        while !above.is_null() && is_ours(above as isize) {
+            (under, above) = (above, GetWindow(above, GW_HWNDPREV));
+        }
+        let right = under == ring.hwnd;
+        if right && ring.around == (h, x, y) {
             return; // as it is
         }
         ring.around = (h, x, y);
-        let after = if above.is_null() || on_top(above) && !on_top(h) { if on_top(h) { HWND_TOPMOST } else { HWND_NOTOPMOST } } else { above };
-        SetWindowPos(ring.hwnd, after, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | if above == ring.hwnd { SWP_NOZORDER } else { 0 });
+        let flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        if right {
+            SetWindowPos(ring.hwnd, null_mut(), x, y, 0, 0, flags | SWP_NOZORDER);
+        } else {
+            put_over(ring.hwnd, under, x, y, flags);
+        }
     });
 }
 
@@ -312,7 +368,8 @@ unsafe fn run() {
     if hwnd.is_null() {
         return;
     }
-    RING.with(|r| *r.borrow_mut() = Some(Ring { hwnd, drawn: (0, 0, 0), around: (null_mut(), 0, 0) }));
+    ours(hwnd as isize, true);
+    RING.with(|r| *r.borrow_mut() = Some(Ring { hwnd, drawn: (0, 0, 0, 0.0), around: (null_mut(), 0, 0) }));
     const QUIET: u32 = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNTHREAD;
     for (from, to) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE), (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE)] {
         SetWinEventHook(from, to, null_mut(), Some(event), 0, 0, QUIET);

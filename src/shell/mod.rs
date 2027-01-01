@@ -10,6 +10,7 @@ pub(crate) mod clip;
 pub(crate) mod compose;
 pub(crate) mod desktop;
 pub(crate) mod explorer_catch;
+pub(crate) mod deco;
 pub(crate) mod frames;
 pub(crate) mod guard;
 pub(crate) mod hint;

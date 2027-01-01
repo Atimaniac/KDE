@@ -327,6 +327,7 @@ struct State {
     tray_open: bool,
     /// How the title bars of other programs should look.
     frames: Option<crate::shell::frames::Look>,
+    deco: Option<crate::shell::deco::Look>,
     balloons: Vec<tray::Balloon>,
     /// COSMIC: the windows share the screen, and the window the next new one takes half of.
     tiler: crate::shell::tiling::Tiler,
@@ -527,6 +528,11 @@ fn apply_look(s: &mut State) {
     if s.tiler.new_desks != (c.cosmic && s.look.tiling) {
         s.tiler.set_all(c.cosmic && s.look.tiling);
     }
+    // (COSMIC's windows are rounder than the things on them by 4, unless they are square.)
+    let radius = if !s.look.round { 0.0 } else if c.corners == 2 { 2.0 } else { 12.0 };
+    s.deco = c.cosmic.then_some(crate::shell::deco::Look { header: s.look.headers, radius, dark: c.dark, glass: s.look.glass });
+    crate::shell::hint::ROUND.store(if c.cosmic { radius.to_bits() } else { 0 }, Ordering::Relaxed);
+    crate::shell::anim::FLY.store(c.cosmic && s.look.fly, Ordering::Relaxed);
     s.desks.set_dynamic(c.cosmic);
     s.desks.wrap = c.cosmic && s.look.wrap;
     if c.cosmic && s.panels.is_empty() {
@@ -623,6 +629,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         big_icons: BigIcons::new(),
         tray_open: false,
         frames: None,
+        deco: None,
         balloons: Vec::new(),
         tiler: crate::shell::tiling::Tiler::new(),
         split_at: 0,
@@ -950,6 +957,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         crate::shell::zoom::stop();
         crate::shell::night::stop();
         crate::shell::frames::dress(&[], 0, None);
+        crate::shell::deco::undo_glass();
         s.desks.show_all();
         for h in std::mem::take(&mut s.shelved) {
             win::unhide(h);
@@ -1961,6 +1969,7 @@ fn dress_frames(s: &State, mut windows: Vec<isize>) {
         windows.push(fg);
     }
     crate::shell::frames::dress(&windows, fg, s.frames);
+    crate::shell::deco::set(&windows, s.deco);
 }
 
 fn refresh_tasks(s: &mut State) {

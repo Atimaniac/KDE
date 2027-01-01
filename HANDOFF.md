@@ -119,8 +119,20 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
 
 Mierzone na zrzutach COSMIC Epoch 1.9 w 1280×800. Poprawione: odstęp ikon paska (34 px), dok 72 px bez obwódki i płaski
 w przeglądzie, tytuły okien po lewej, pole szukania 36 px, biblioteka 690 px nad dokiem, okienko kafelkowania, pisanie w przeglądzie.
-Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem. Zostaje inne: zaokrąglenia i paski tytułowe programów,
-minimalizacja (DWM), brak rozmycia za oknami, miniatury obszarów bez paska i doku.
+Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
+
+## COSMIC: to, co rysował Windows (runda 9)
+
+- `src/shell/deco.rs`: własny wątek i małe okna Delfina nad cudzymi. Pasek tytułowy (tylko tam, gdzie rysuje go Windows; tak wysoki
+  jak tamten), narożniki 12 px (w rogu leży obraz pulpitu; nad innym oknem zostaje narożnik Windows), matowe okna (domyślnie
+  wyłączone, tak jak w COSMIC). Przesuwanie robi Delfin sam (`drag`), bo pętla Windows nie rusza z cudzego okna; przyciąganie przez `snap::move_size`.
+- `src/shell/anim.rs` (`minimise`, `bring_back`): lot do doku, 320 ms, krzywa i zanikanie jak w cosmic-comp. Tylko gdy minimalizuje
+  Delfin (jego przyciski, dok, skróty). Przycisk, który program rysuje sam, daje animację Windows.
+- Przezroczystość zapisuje na oknie znacznik `DelfinGlass`; zdejmuje ją koniec powłoki, następny start i strażnik.
+- `hint::ours`: okna nakładek; `hint::put_over` wkłada je tuż nad okno (HWND_NOTOPMOST nic nie przesuwa, gdy okno nie jest „zawsze na wierzchu”).
+- Próby pod Wine: `Decorated=N`, `Managed=N` w `HKCU\Software\Wine\X11 Driver`, inaczej Wine nie rysuje pasków tytułowych. Kolejność okien
+  w X11 bywa wtedy inna niż w Windows. Kompilacja testowa wywraca wineserver przy skrótach z klawiszem Windows; wydanie nie.
+- Nie na Windows: wygląd narożników na cieniu DWM, akryl pod oknem, PrintWindow programów z GPU.
 
 ## Nie sprawdzone w działaniu
 

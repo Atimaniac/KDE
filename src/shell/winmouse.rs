@@ -53,7 +53,7 @@ fn edges(r: &RECT, p: &POINT) -> [bool; 4] {
 }
 
 unsafe fn grab(p: POINT, button: u32) -> Option<Drag> {
-    let h = GetAncestor(WindowFromPoint(p), GA_ROOT);
+    let h = super::deco::belongs_to(GetAncestor(WindowFromPoint(p), GA_ROOT) as isize) as HWND;
     if h.is_null() || super::win::pid_of(h as isize) == std::process::id() || IsZoomed(h) != 0 {
         return None;
     }
