@@ -117,6 +117,13 @@ impl Node {
         }
     }
 
+    /// Another window in the place of this one.
+    pub fn replace(&mut self, old: isize, new: isize) {
+        if let Some(n) = self.find(old) {
+            *n = Node::Window(new);
+        }
+    }
+
     pub fn swap(&mut self, a: isize, b: isize) {
         match self {
             Node::Window(w) if *w == a => *w = b,
@@ -199,6 +206,61 @@ pub fn ease_in_out(t: f32) -> f32 {
     }
 }
 
+// ---------------------------------------------------------------- stacks
+
+/// Windows that share one place, with tabs above them (Win+S). The tree and
+/// the rest only know the one that shows.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Stack {
+    pub windows: Vec<isize>,
+    pub active: usize,
+}
+
+impl Stack {
+    pub fn front(&self) -> isize {
+        self.windows[self.active]
+    }
+
+    /// After the one that shows; then it is the one that shows.
+    fn add(&mut self, h: isize) {
+        self.active += 1;
+        self.windows.insert(self.active, h);
+    }
+
+    /// The last window can't be taken out (the stack ends instead).
+    fn take(&mut self, h: isize) {
+        let Some(i) = self.windows.iter().position(|w| *w == h) else { return };
+        if self.windows.len() > 1 {
+            self.windows.remove(i);
+            if self.active > i || self.active == self.windows.len() {
+                self.active -= 1;
+            }
+        }
+    }
+
+    /// The tab beside the one that shows.
+    fn beside(&self, d: Dir) -> Option<usize> {
+        match d {
+            Dir::Left => self.active.checked_sub(1),
+            Dir::Right => Some(self.active + 1).filter(|i| *i < self.windows.len()),
+            _ => None,
+        }
+    }
+
+    /// Put a tab elsewhere in the row.
+    fn shift(&mut self, from: usize, to: usize) {
+        if from < self.windows.len() {
+            let front = self.front();
+            let h = self.windows.remove(from);
+            self.windows.insert(to.min(self.windows.len()), h);
+            self.active = self.windows.iter().position(|w| *w == front).unwrap_or(0);
+        }
+    }
+}
+
+/// The height of the tabs, in logical pixels.
+pub const TAB: f32 = 24.0;
+
 // ---------------------------------------------------------------- the windows
 
 pub const GAP: f32 = 8.0;
@@ -243,12 +305,15 @@ pub struct Tiler {
     before: HashMap<isize, Rect>,
     /// Where each window was last sent.
     sent: HashMap<isize, Rect>,
+    pub stacks: Vec<Stack>,
+    /// Seen before (a new window joins the stack in front).
+    known: HashSet<isize>,
     mover: Option<Sender<Vec<(isize, Rect)>>>,
 }
 
 impl Tiler {
     pub fn new() -> Self {
-        Tiler { on: false, trees: HashMap::new(), floating: HashSet::new(), before: HashMap::new(), sent: HashMap::new(), mover: None }
+        Tiler { on: false, trees: HashMap::new(), floating: HashSet::new(), before: HashMap::new(), sent: HashMap::new(), stacks: Vec::new(), known: HashSet::new(), mover: None }
     }
 
     /// Turn it on or off. Off: every window goes back to where it was.
@@ -263,6 +328,9 @@ impl Tiler {
             self.floating.clear();
             lock(&TILED).clear();
             let back: Vec<_> = self.before.drain().filter(|(h, _)| sys::alive(*h)).collect();
+            // (A stack goes back as one.)
+            let back: Vec<_> = back.into_iter().filter(|(h, _)| self.stack_of(*h).is_none_or(|i| self.stacks[i].front() == *h)).collect();
+            let back = back.into_iter().flat_map(|(h, r)| self.with_tabs(h, r)).collect();
             self.send(back);
         }
     }
@@ -273,15 +341,259 @@ impl Tiler {
         }
     }
 
+    // ---- stacks
+
+    fn stack_of(&self, h: isize) -> Option<usize> {
+        self.stacks.iter().position(|s| s.windows.contains(&h))
+    }
+
+    /// The windows that go wherever this one goes, itself among them.
+    pub fn group(&self, h: isize) -> Vec<isize> {
+        self.stack_of(h).map_or_else(|| vec![h], |i| self.stacks[i].windows.clone())
+    }
+
+    /// Is it behind another window of its stack?
+    pub fn is_behind(&self, h: isize) -> bool {
+        self.stack_of(h).is_some_and(|i| self.stacks[i].front() != h)
+    }
+
+    /// Where the windows of a place go: all of a stack to the same, below the tabs.
+    fn with_tabs(&self, h: isize, mut r: Rect) -> Vec<(isize, Rect)> {
+        match self.stack_of(h) {
+            None => vec![(h, r)],
+            Some(i) => {
+                r[1] += (TAB * sys::scale(sys::monitor(h))).round() as i32;
+                self.stacks[i].windows.iter().map(|w| (*w, r)).collect()
+            }
+        }
+    }
+
+    /// One window takes over everything from another.
+    fn hand_over(&mut self, old: isize, new: isize) {
+        if old == new {
+            return;
+        }
+        self.trees.values_mut().for_each(|t| t.replace(old, new));
+        if self.floating.remove(&old) {
+            self.floating.insert(new);
+        }
+        if let Some(r) = self.before.get(&old).copied() {
+            self.before.entry(new).or_insert(r);
+        }
+    }
+
+    /// Show this window of its stack.
+    pub fn show_tab(&mut self, h: isize) {
+        let Some(i) = self.stack_of(h) else { return };
+        let old = self.stacks[i].front();
+        self.stacks[i].active = self.stacks[i].windows.iter().position(|w| *w == h).unwrap_or(0);
+        self.hand_over(old, h);
+    }
+
+    fn in_tree(&self, h: isize) -> bool {
+        self.trees.values().any(|t| t.windows().contains(&h))
+    }
+
+    /// Put `h` (and what is stacked with it) into the place of `at`.
+    pub fn stack_onto(&mut self, at: isize, h: isize) {
+        if self.group(at).contains(&h) {
+            return;
+        }
+        let joining = self.group(h);
+        if let Some(i) = self.stack_of(h) {
+            self.stacks.remove(i);
+        }
+        // Out of its own place first.
+        for w in &joining {
+            for (k, t) in std::mem::take(&mut self.trees) {
+                if let Some(t) = t.without(*w) {
+                    self.trees.insert(k, t);
+                }
+            }
+            self.sent.remove(w);
+            self.floating.remove(w);
+        }
+        let i = self.stack_of(at).unwrap_or_else(|| {
+            self.stacks.push(Stack { windows: vec![at], active: 0 });
+            self.sent.remove(&at);
+            self.stacks.len() - 1
+        });
+        let old = self.stacks[i].front();
+        joining.iter().for_each(|w| self.stacks[i].add(*w));
+        self.hand_over(old, self.stacks[i].front());
+        self.show_tab(h);
+        if !self.in_tree(h) {
+            // Where the stack is, which may just have got its tabs.
+            let r = sys::visible(old);
+            let had_tabs = self.stacks[i].windows.len() > joining.len() + 1;
+            let moves = if had_tabs { self.stacks[i].windows.iter().map(|w| (*w, r)).collect() } else { self.with_tabs(h, r) };
+            self.send(moves);
+        }
+    }
+
+    /// Win+S: a stack of this window, or an end to the one it is in.
+    pub fn toggle_stack(&mut self, desk: usize, h: isize) {
+        let Some(i) = self.stack_of(h) else {
+            self.stacks.push(Stack { windows: vec![h], active: 0 });
+            self.sent.remove(&h);
+            if self.in_tree(h) {
+                self.arrange(desk);
+            } else {
+                let moves = self.with_tabs(h, sys::visible(h));
+                self.send(moves);
+            }
+            return;
+        };
+        let s = self.stacks.remove(i);
+        let front = s.front();
+        for w in &s.windows {
+            self.sent.remove(w);
+        }
+        if self.in_tree(front) {
+            // They share the place, in their order.
+            let mut at = front;
+            let k = s.active;
+            for w in s.windows[..k].iter().rev() {
+                self.divide(desk, at, *w, true);
+                at = *w;
+            }
+            at = front;
+            for w in &s.windows[k + 1..] {
+                self.divide(desk, at, *w, false);
+                at = *w;
+            }
+            self.arrange(desk);
+        } else {
+            let (r, scale) = (sys::visible(front), sys::scale(sys::monitor(front)));
+            let px = |v: f32| (v * scale).round() as i32;
+            let moves = s.windows.iter().enumerate().map(|(n, w)| {
+                let d = (n as i32 - s.active as i32) * px(32.0);
+                (*w, [r[0] + d, r[1] - px(TAB) + d, r[2] + d, r[3] + d])
+            });
+            self.send(moves.collect());
+        }
+    }
+
+    /// Give half of the place of `at` to `new`.
+    fn divide(&mut self, desk: usize, at: isize, new: isize, first: bool) {
+        let Some((m, t)) = self.tree_of(desk, at) else { return };
+        let r = t.layout(sys::work_area(m), 0).into_iter().find(|x| x.0 == at).map_or([0, 0, 2, 1], |x| x.1);
+        let side = match (width(r) > height(r), first) {
+            (true, false) => Dir::Right,
+            (true, true) => Dir::Left,
+            (false, false) => Dir::Down,
+            (false, true) => Dir::Up,
+        };
+        t.insert(at, new, side);
+    }
+
+    /// A window leaves its stack, to this side of it (or to where the pointer is).
+    pub fn leave_stack(&mut self, desk: usize, h: isize, side: Option<Dir>) {
+        let Some(i) = self.stack_of(h).filter(|i| self.stacks[*i].windows.len() > 1) else { return };
+        let was = self.stacks[i].front();
+        self.stacks[i].take(h);
+        let now = self.stacks[i].front();
+        self.hand_over(was, now);
+        self.sent.remove(&h);
+        if self.in_tree(now) {
+            match side {
+                Some(d) => {
+                    if let Some((_, t)) = self.tree_of(desk, now) {
+                        t.insert(now, h, d);
+                    }
+                }
+                None => self.divide(desk, now, h, false),
+            }
+            self.arrange(desk);
+        } else {
+            let (r, p) = (sys::visible(now), sys::pointer());
+            let d = (40.0 * sys::scale(sys::monitor(now))) as i32;
+            let (x, y) = if side.is_none() { (p[0] - d, p[1] - d / 3) } else { (r[0] + d, r[1] + d) };
+            self.send(vec![(h, [x, y, x + width(r), y + height(r)])]);
+        }
+        sys::to_front(h);
+    }
+
+    pub fn shift_tab(&mut self, h: isize, to: usize) {
+        if let Some(i) = self.stack_of(h) {
+            let from = self.stacks[i].windows.iter().position(|w| *w == h).unwrap_or(0);
+            self.stacks[i].shift(from, to);
+        }
+    }
+
+    /// Windows that closed, came to the front, or were minimised.
+    fn tidy_stacks(&mut self, windows: &[Seen], new_front: isize) {
+        for i in (0..self.stacks.len()).rev() {
+            let old = self.stacks[i].front();
+            let gone: Vec<isize> = self.stacks[i].windows.iter().copied().filter(|h| !sys::alive(*h)).collect();
+            if gone.len() == self.stacks[i].windows.len() {
+                self.stacks.remove(i);
+                continue;
+            }
+            gone.iter().for_each(|h| self.stacks[i].take(*h));
+            let s = &mut self.stacks[i];
+            if let Some(k) = s.windows.iter().position(|h| *h == new_front) {
+                s.active = k;
+            }
+            let now = s.front();
+            let all = s.windows.clone();
+            self.hand_over(old, now);
+            if gone.contains(&old) && sys::shown(now) {
+                sys::to_front(now);
+            }
+            // Minimised and brought back together.
+            let small = |h: isize| windows.iter().find(|w| w.hwnd == h).map(|w| w.minimized);
+            for h in all.iter().filter(|h| **h != now) {
+                match (small(now), small(*h)) {
+                    (Some(true), Some(false)) => sys::minimize(*h),
+                    (Some(false), Some(true)) => sys::restore_behind(*h, now),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Let the tabs know their windows (they follow them on a thread of their own).
+    fn tell_followers(&self) {
+        super::hint::set_stacks(self.stacks.iter().map(|s| (s.front(), s.windows.clone())).collect());
+    }
+
     /// The windows as they are now. `front` is the one that was in front.
     pub fn update(&mut self, desk: usize, windows: &[Seen], front: isize) {
+        let now = sys::in_front();
+        self.tidy_stacks(windows, now);
+        let first_look = self.known.is_empty();
+        for w in windows {
+            if self.known.insert(w.hwnd) && !first_look && !w.minimized && sys::tileable(w.hwnd) {
+                // A new window opens in the stack that was in front.
+                if let Some(i) = self.stack_of(front).filter(|i| sys::monitor(self.stacks[*i].front()) == w.monitor && self.stack_of(w.hwnd).is_none()) {
+                    let at = self.stacks[i].front();
+                    self.before.entry(w.hwnd).or_insert_with(|| sys::visible(w.hwnd));
+                    self.stack_onto(at, w.hwnd);
+                }
+            }
+        }
+        self.known.retain(|h| sys::alive(*h));
+        // Dropped onto the tabs of a stack.
+        let dropped: Vec<isize> = lock(&DROPPED).drain(..).collect();
+        for h in &dropped {
+            let p = sys::pointer();
+            let onto = self.stacks.iter().filter(|s| !s.windows.contains(h)).map(Stack::front).find(|f| {
+                let (r, t) = (sys::visible(*f), (TAB * sys::scale(sys::monitor(*f))).round() as i32);
+                sys::shown(*f) && p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] - t && p[1] < r[1]
+            });
+            if let Some(f) = onto {
+                self.stack_onto(f, *h);
+            }
+        }
+        self.tell_followers();
         if !self.on {
             return;
         }
-        let fits = |w: &Seen| !w.minimized && !self.floating.contains(&w.hwnd) && sys::tileable(w.hwnd);
+        let fits = |w: &Seen| !w.minimized && !self.floating.contains(&w.hwnd) && !self.is_behind(w.hwnd) && sys::tileable(w.hwnd);
         let here: Vec<Seen> = windows.iter().copied().filter(fits).collect();
         // A maximised window fills the screen; the others keep their places under it.
-        for h in lock(&DROPPED).drain(..).collect::<Vec<_>>() {
+        for h in dropped {
             self.let_go(desk, h);
         }
         // Gone, minimised, or on another monitor now.
@@ -339,12 +651,13 @@ impl Tiler {
                 }
                 if self.sent.get(&h) != Some(&r) {
                     self.sent.insert(h, r);
-                    moves.push((h, r));
+                    moves.extend(self.with_tabs(h, r));
                 }
             }
         }
         *lock(&TILED) = self.trees.values().flat_map(Node::windows).collect();
         self.send(moves);
+        self.tell_followers();
     }
 
     fn tree_of(&mut self, desk: usize, h: isize) -> Option<(isize, &mut Node)> {
@@ -354,7 +667,10 @@ impl Tiler {
     /// A tiled window was dragged or resized by hand.
     fn let_go(&mut self, desk: usize, h: isize) {
         let (now, pointer) = (sys::visible(h), sys::pointer());
-        let Some(sent) = self.sent.remove(&h) else { return };
+        let Some(mut sent) = self.sent.remove(&h) else { return };
+        if let Some(below) = self.with_tabs(h, sent).first() {
+            sent = below.1;
+        }
         let Some((m, tree)) = self.tree_of(desk, h) else { return };
         let area = sys::work_area(m);
         let gap = (GAP * sys::scale(m)).round() as i32;
@@ -369,7 +685,8 @@ impl Tiler {
         let under = tree.layout(area, gap).into_iter().find(|(w, r)| *w != h && pointer[0] >= r[0] && pointer[0] < r[2] && pointer[1] >= r[1] && pointer[1] < r[3]);
         let Some((other, r)) = under else { return };
         match side(r, pointer[0], pointer[1]) {
-            None => tree.swap(h, other),
+            // Onto its middle: they become a stack.
+            None => self.stack_onto(other, h),
             Some(d) => {
                 if let Some(mut t) = tree.clone().without(h) {
                     t.insert(other, h, d);
@@ -379,15 +696,35 @@ impl Tiler {
         }
     }
 
-    /// The window next to `h` on that side.
+    /// The window next to `h` on that side: first within its stack.
     pub fn next_to(&mut self, desk: usize, h: isize, dir: Dir) -> Option<isize> {
+        if let Some(s) = self.stack_of(h).map(|i| &self.stacks[i]) {
+            if let Some(k) = s.beside(dir) {
+                return Some(s.windows[k]);
+            }
+        }
         let (m, t) = self.tree_of(desk, h)?;
         neighbour(&t.layout(sys::work_area(m), 0), h, dir)
     }
 
     pub fn move_window(&mut self, desk: usize, h: isize, dir: Dir) -> bool {
-        let Some(other) = self.next_to(desk, h, dir) else { return false };
-        if let Some((_, t)) = self.tree_of(desk, h) {
+        // In a stack: along its tabs, and out of it at their ends.
+        if let Some(i) = self.stack_of(h) {
+            if let Some(k) = self.stacks[i].beside(dir) {
+                self.shift_tab(h, k);
+                self.tell_followers();
+                return true;
+            }
+            if self.stacks[i].windows.len() > 1 {
+                self.leave_stack(desk, h, Some(dir));
+                return true;
+            }
+        }
+        let Some((m, t)) = self.tree_of(desk, h) else { return false };
+        let Some(other) = neighbour(&t.layout(sys::work_area(m), 0), h, dir) else { return false };
+        if self.stack_of(other).is_some() && self.stack_of(h).is_none() {
+            self.stack_onto(other, h);
+        } else if let Some((_, t)) = self.tree_of(desk, h) {
             t.swap(h, other);
         }
         self.arrange(desk);
@@ -407,10 +744,16 @@ impl Tiler {
             self.floating.insert(h);
             self.sent.remove(&h);
             if let Some(r) = self.before.remove(&h) {
-                self.send(vec![(h, r)]);
+                let moves = self.with_tabs(h, r);
+                self.send(moves);
             }
         }
     }
+}
+
+/// The window without its invisible resize borders.
+pub fn visible(h: isize) -> Rect {
+    sys::visible(h)
 }
 
 mod sys {
@@ -423,6 +766,34 @@ mod sys {
 
     pub fn alive(h: isize) -> bool {
         unsafe { IsWindow(h as HWND) != 0 }
+    }
+
+    pub fn monitor(h: isize) -> isize {
+        unsafe { windows_sys::Win32::Graphics::Gdi::MonitorFromWindow(h as HWND, 2 /* the nearest */) as isize }
+    }
+
+    pub fn in_front() -> isize {
+        unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) as isize }
+    }
+
+    pub fn shown(h: isize) -> bool {
+        unsafe { IsWindowVisible(h as HWND) != 0 && IsIconic(h as HWND) == 0 }
+    }
+
+    pub fn to_front(h: isize) {
+        super::super::win::switch_to(h);
+    }
+
+    pub fn minimize(h: isize) {
+        unsafe { ShowWindowAsync(h as HWND, SW_SHOWMINNOACTIVE) };
+    }
+
+    /// Back on the screen, behind that one.
+    pub fn restore_behind(h: isize, front: isize) {
+        unsafe {
+            ShowWindowAsync(h as HWND, SW_SHOWNOACTIVATE);
+            SetWindowPos(h as HWND, front as HWND, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
     }
 
     pub fn maximized(h: isize) -> bool {
@@ -602,6 +973,33 @@ mod tests {
         // The edge of the screen stays where it is.
         t.resize(SCREEN, 3, [768, 326, 1500, 900]);
         assert_eq!(t.layout(SCREEN, 0)[2].1, [768, 326, 1920, 1012]);
+    }
+
+    #[test]
+    fn stacks() {
+        let mut s = Stack { windows: vec![1], active: 0 };
+        s.add(2);
+        s.add(3);
+        assert_eq!((s.windows.clone(), s.front()), (vec![1, 2, 3], 3));
+        assert_eq!((s.beside(Dir::Left), s.beside(Dir::Right), s.beside(Dir::Up)), (Some(1), None, None));
+        s.active = 0;
+        s.add(4);
+        assert_eq!((s.windows.clone(), s.front()), (vec![1, 4, 2, 3], 4));
+        s.shift(1, 3);
+        assert_eq!((s.windows.clone(), s.front()), (vec![1, 2, 3, 4], 4));
+        // Taking one out leaves the same one showing, or its neighbour.
+        s.take(1);
+        assert_eq!((s.windows.clone(), s.front()), (vec![2, 3, 4], 4));
+        s.take(4);
+        assert_eq!(s.front(), 3);
+        s.active = 0;
+        s.take(2);
+        assert_eq!(s.front(), 3);
+        s.take(3);
+        assert_eq!(s.windows, [3], "the last one stays");
+        let mut t = three();
+        t.replace(2, 9);
+        assert_eq!(t.windows(), [1, 9, 3]);
     }
 
     #[test]

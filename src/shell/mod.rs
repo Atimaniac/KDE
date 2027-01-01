@@ -3,6 +3,7 @@
 //! looks is in `slint_shell`.
 
 pub(crate) mod anim;
+pub(crate) mod appfolders;
 pub(crate) mod audio;
 pub(crate) mod clip;
 pub(crate) mod desktop;
@@ -21,6 +22,7 @@ pub(crate) mod startmenu;
 pub(crate) mod startup;
 pub(crate) mod sysevents;
 pub(crate) mod tabs;
+pub(crate) mod shots;
 pub(crate) mod tiling;
 pub(crate) mod toast_activate;
 pub(crate) mod tray;

@@ -103,6 +103,7 @@ fn as_cosmic(key: Hotkey) -> Hotkey {
         Hotkey::QuickSettings => Hotkey::Cosmic(Key::Library),
         Hotkey::MinimizeAll => Hotkey::Cosmic(Key::Maximize),
         Hotkey::LauncherOrClose => Hotkey::Cosmic(Key::Close),
+        Hotkey::LauncherOrStack => Hotkey::Cosmic(Key::Stack),
         k => k,
     }
 }
@@ -119,7 +120,7 @@ fn handle(key: Hotkey) {
                 super::toggle_library(&c.state, &c.menus, &c.fly, 0);
             }
             Hotkey::Cosmic(k) => super::cosmic::key(&mut c.state.borrow_mut(), k),
-            Hotkey::Launcher | Hotkey::LauncherOrClose => {
+            Hotkey::Launcher | Hotkey::LauncherOrClose | Hotkey::LauncherOrStack => {
                 c.extra.borrow_mut().close_all();
                 super::toggle_launcher(&c.state, &c.menus, &c.fly, 0);
             }

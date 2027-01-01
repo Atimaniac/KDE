@@ -723,6 +723,8 @@ pub enum Hotkey {
     Cosmic(crate::slint_shell::CosmicKey),
     /// Win+Q: closes the window in COSMIC, else the launcher.
     LauncherOrClose,
+    /// Win+S: stacks windows in COSMIC, else the launcher.
+    LauncherOrStack,
     /// Keyboard media keys: next, previous, play / pause, stop.
     Media(MediaKey),
     /// Keyboard volume keys (also volume knobs and sliders): +1 up, -1 down, 0 mute.
@@ -888,7 +890,7 @@ const WIN_KEYS: &[(i32, u32, u32, Hotkey)] = &[
     (47, 0, b'M' as u32, Hotkey::MinimizeAll),
     (48, SHIFT, b'M' as u32, Hotkey::RestoreAll),
     (49, 0, 0x24 /* Home */, Hotkey::MinimizeOthers),
-    (50, 0, b'S' as u32, Hotkey::Launcher),
+    (50, 0, b'S' as u32, Hotkey::LauncherOrStack),
     (51, 0, b'Q' as u32, Hotkey::LauncherOrClose),
     (52, SHIFT, 0x25, Hotkey::ToMonitor(super::snap::Dir::Left)),
     (53, SHIFT, 0x27, Hotkey::ToMonitor(super::snap::Dir::Right)),

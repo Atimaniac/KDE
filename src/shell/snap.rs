@@ -276,6 +276,9 @@ pub fn move_size(event: u32, h: HWND) {
             });
         } else {
             // EVENT_SYSTEM_MOVESIZEEND
+            if super::hint::any_stacks() && !super::tiling::is_tiled(h as isize) {
+                super::tiling::dropped(h as isize); // perhaps onto the tabs of a stack
+            }
             if super::tiling::is_tiled(h as isize) {
                 return super::tiling::dropped(h as isize);
             }

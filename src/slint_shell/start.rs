@@ -184,6 +184,8 @@ enum Act {
     Pin(bool),
     Location(PathBuf),
     Props(PathBuf),
+    /// Out of its folder in COSMIC's library.
+    Home,
 }
 
 /// What became of it.
@@ -194,11 +196,12 @@ pub enum Chosen {
     Pinned,
     /// Something else opens: the start menu is in the way.
     Elsewhere,
+    Home,
 }
 
 /// The menu of a program in the start menus; waits for a choice and carries it
 /// out, except for starting the program. Nothing may stay borrowed.
-pub fn app_menu(owner: isize, name: &str, target: &Launch) -> Chosen {
+pub fn app_menu(owner: isize, name: &str, target: &Launch, in_folder: bool) -> Chosen {
     let pinned = pins::load().iter().any(|p| p.same_target(target));
     let mut entries = vec![item(tr("Open"), "", Act::Open)];
     entries.push(item(if pinned { tr("Unpin from taskbar") } else { tr("Pin to taskbar") }, "", Act::Pin(!pinned)));
@@ -208,8 +211,12 @@ pub fn app_menu(owner: isize, name: &str, target: &Launch) -> Chosen {
             entries.push(item(tr("Properties"), "", Act::Props(p.clone())));
         }
     }
+    if in_folder {
+        entries.push(item(tr("Move to the library home"), "", Act::Home));
+    }
     match popup::show(owner, entries) {
         None => Chosen::Nothing,
+        Some(Act::Home) => Chosen::Home,
         Some(Act::Open) => Chosen::Open,
         Some(Act::Pin(on)) => {
             let mut all = pins::load();
@@ -254,8 +261,8 @@ pub fn file_menu(owner: isize, p: &std::path::Path) -> Chosen {
 
 fn context_menu(x: &Rc<RefCell<Start>>, state: &Rc<RefCell<State>>, i: usize) {
     let Some((e, owner)) = x.try_borrow().ok().and_then(|x| Some((x.entries.get(i)?.clone(), x.fly.hwnd))) else { return };
-    match app_menu(owner, &e.name, &e.target) {
-        Chosen::Nothing => {}
+    match app_menu(owner, &e.name, &e.target, false) {
+        Chosen::Nothing | Chosen::Home => {}
         Chosen::Open => x.borrow_mut().run(i),
         Chosen::Pinned => {
             state.borrow_mut().pins_loaded = false;

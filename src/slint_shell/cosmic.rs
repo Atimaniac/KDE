@@ -7,10 +7,11 @@
 //! shows the same tasks and hands its clicks to the panel's callbacks.
 
 use super::flyouts::Fly;
-use super::{launch, launcher, monitor_of, CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, MiniItem, Monitor, Slot, State};
+use crate::shell::appfolders::{self, Folders};
+use super::{launch, LibraryWords, launcher, monitor_of, CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, MiniItem, Monitor, Slot, State};
 use crate::i18n::{lang, month_in_date, tr, Lang};
 use crate::shell::panelcfg::Bar;
-use crate::shell::startmenu::{self, Category, Launch};
+use crate::shell::startmenu::{self, Launch};
 use crate::shell::tiling::{self, Dir};
 use crate::shell::win;
 use chrono::{Datelike, Timelike};
@@ -114,6 +115,7 @@ pub enum Key {
     Tiling,
     Float,
     Turn,
+    Stack,
 }
 
 /// A window of ours without a frame of any kind: exactly as large as asked
@@ -370,7 +372,7 @@ impl Dock {
     }
 
     /// The minimised windows, at its end.
-    pub fn show_minis(&mut self, list: Vec<(isize, String)>, icon: impl Fn(isize) -> Option<Image>) {
+    pub fn show_minis(&mut self, list: Vec<(isize, String)>, icon: impl Fn(isize) -> Option<Image>, picture: impl Fn(isize) -> Option<Image>) {
         // (An icon may come later than its window.)
         let list: Vec<_> = list.into_iter().map(|(h, title)| (h, title, icon(h).is_some())).collect();
         if list == self.hidden_windows {
@@ -380,7 +382,8 @@ impl Dock {
             .iter()
             .map(|(h, title, _)| {
                 let icon = icon(*h);
-                MiniItem { id: *h as i32, title: title.into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), letter: title.chars().take(1).collect::<String>().to_uppercase().into() }
+                let picture = picture(*h);
+                MiniItem { has_picture: picture.is_some(), picture: picture.unwrap_or_default(), id: *h as i32, title: title.into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), letter: title.chars().take(1).collect::<String>().to_uppercase().into() }
             })
             .collect();
         self.minis.set_vec(items);
@@ -525,7 +528,9 @@ pub struct Menus {
     menu: Rc<RefCell<launcher::Menu>>,
     state: std::rc::Weak<RefCell<State>>,
     found: Vec<Found>,
+    /// 0: home, else the folder with this number, counted from 1.
     group: usize,
+    folders: Folders,
     /// Files on the whole PC, when the service for that is installed.
     seeker: Option<crate::search::Seeker>,
     files: Vec<(Found, FoundItem)>,
@@ -533,24 +538,23 @@ pub struct Menus {
     me: std::rc::Weak<RefCell<Menus>>,
 }
 
-/// The folders along the bottom of the library: what is in them, the name, the icon.
-const GROUPS: [(Option<Category>, &str, i32); 7] = [
-    (None, "Library Home", 0),
-    (Some(Category::Office), "Office", 1),
-    (Some(Category::System), "System", 2),
-    (Some(Category::Internet), "Internet", 3),
-    (Some(Category::Graphics), "Graphics", 4),
-    (Some(Category::Games), "Games", 5),
-    (Some(Category::Multimedia), "Multimedia", 6),
-];
-
 pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> Result<Rc<RefCell<Menus>>, slint::PlatformError> {
     let (launcher, library) = (CosmicLauncher::new()?, CosmicLibrary::new()?);
     crate::glass::dress(&launcher);
     crate::glass::dress(&library);
     launcher.set_hint(tr("Type to search apps…").into());
     library.set_hint(tr("Type to search apps…").into());
-    library.set_groups(crate::ui::list(GROUPS.iter().map(|g| LibraryGroup { name: tr(g.1).into(), icon: g.2 }).collect()));
+    library.set_words(LibraryWords {
+        add: tr("Add folder").into(),
+        title: tr("Create a new folder").into(),
+        label: tr("Folder name").into(),
+        save: tr("Save").into(),
+        cancel: tr("Cancel").into(),
+        delete: tr("Delete").into(),
+        ask: tr("Delete this folder?").into(),
+        about: tr("The apps in it move to the library home.").into(),
+        rename: tr("Rename").into(),
+    });
     let all = Rc::new(RefCell::new(Menus {
         launcher,
         fly: Fly::new("Delfin COSMIC Launcher (Slint)"),
@@ -560,6 +564,7 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
         state: Rc::downgrade(state),
         found: Vec::new(),
         group: 0,
+        folders: Folders::load(),
         seeker: None,
         files: Vec::new(),
         poll: Rc::default(),
@@ -584,9 +589,38 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
     on!(library.on_run, |x, i| x.run(i));
     on!(library.on_close_requested, |x| x.close());
     on!(library.on_group_picked, |x, i| {
-        x.group = (i.max(0) as usize).min(GROUPS.len() - 1);
+        x.group = (i.max(0) as usize).min(x.folders.0.len());
         x.library.set_query("".into());
         x.fill_library();
+    });
+    on!(library.on_group_moved, |x, from, to| {
+        // (The first one is home.)
+        let open = x.group.checked_sub(1).and_then(|i| x.folders.0.get(i).cloned());
+        x.folders.reorder((from - 1).max(0) as usize, (to - 1).max(0) as usize);
+        x.group = open.and_then(|f| x.folders.0.iter().position(|g| *g == f)).map_or(0, |i| i + 1);
+        x.arranged();
+    });
+    on!(library.on_app_dropped, |x, i, to| x.move_app(i, to));
+    on!(library.on_folder_added, |x, name| {
+        if let Some(n) = x.folders.add(&name) {
+            x.group = n + 1;
+        }
+        x.arranged();
+    });
+    on!(library.on_folder_renamed, |x, name| {
+        if x.group > 0 {
+            let i = x.group - 1;
+            x.folders.rename(i, &name);
+        }
+        x.arranged();
+    });
+    on!(library.on_folder_deleted, |x| {
+        if x.group > 0 {
+            let i = x.group - 1;
+            x.folders.remove(i);
+            x.group = 0;
+        }
+        x.arranged();
     });
     let weak = Rc::downgrade(&all);
     a.library.on_menu(move |i| {
@@ -594,10 +628,11 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
         let weak = weak.clone();
         slint::Timer::single_shot(Duration::from_millis(10), move || {
             let Some(x) = weak.upgrade() else { return };
-            let found = x.try_borrow().ok().and_then(|x| Some((x.found.get(i.max(0) as usize)?.clone(), x.lib_fly.hwnd)));
-            let Some((Found::App(name, target), owner)) = found else { return };
+            let found = x.try_borrow().ok().and_then(|x| Some((x.found.get(i.max(0) as usize)?.clone(), x.lib_fly.hwnd, x.group > 0)));
+            let Some((Found::App(name, target), owner, in_folder)) = found else { return };
             use super::start::Chosen;
-            match super::start::app_menu(owner, &name, &target) {
+            match super::start::app_menu(owner, &name, &target, in_folder) {
+                Chosen::Home => x.borrow_mut().move_app(i, 0),
                 Chosen::Open => x.borrow_mut().run(i),
                 Chosen::Elsewhere => x.borrow_mut().close(),
                 _ => {}
@@ -612,7 +647,7 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
             let found = x.try_borrow().ok().and_then(|x| Some((x.found.get(i.max(0) as usize)?.clone(), x.fly.hwnd)));
             use super::start::Chosen;
             let chosen = match found {
-                Some((Found::App(name, target), owner)) => super::start::app_menu(owner, &name, &target),
+                Some((Found::App(name, target), owner)) => super::start::app_menu(owner, &name, &target, false),
                 Some((Found::File(p, _), owner)) => super::start::file_menu(owner, &p),
                 _ => return,
             };
@@ -695,6 +730,7 @@ impl Menus {
             return;
         }
         self.group = 0;
+        self.library.set_dialog(0);
         self.library.set_query("".into());
         self.library.set_selected(-1);
         self.fill_library();
@@ -791,13 +827,30 @@ impl Menus {
         }
     }
 
+    /// The folders are others now.
+    fn arranged(&mut self) {
+        self.folders.save();
+        self.library.set_query("".into());
+        self.library.set_selected(-1);
+        self.fill_library();
+        self.library.invoke_focus_search();
+    }
+
+    /// An app into a folder (0: home).
+    fn move_app(&mut self, i: i32, to: i32) {
+        let Some(Found::App(_, target)) = self.found.get(i.max(0) as usize).cloned() else { return };
+        self.folders.put(&appfolders::id_of(&target), (to > 0).then(|| to as usize - 1));
+        self.folders.save();
+        self.fill_library();
+    }
+
     fn fill_library(&mut self) {
         let query = self.library.get_query().trim().to_string();
         let menu = self.menu.clone();
         let m = menu.borrow();
         let list: Vec<_> = if query.is_empty() {
-            let wanted = GROUPS[self.group].0;
-            m.apps().iter().filter(|a| wanted.is_none() || startmenu::category_of(a) == wanted).map(|a| self.app(&m, a)).collect()
+            let folder = self.group.checked_sub(1);
+            m.apps().iter().filter(|a| self.folders.shows(folder, a)).map(|a| self.app(&m, a)).collect()
         } else {
             startmenu::search(m.apps(), &query).into_iter().map(|i| self.app(&m, &m.apps()[i])).collect()
         };
@@ -806,7 +859,11 @@ impl Menus {
         self.found = found;
         self.library.set_apps(crate::ui::list(items));
         self.library.set_group(self.group as i32);
-        self.library.set_group_name(tr(GROUPS[self.group].1).into());
+        let name = |f: &appfolders::Folder| if f.kind.is_some() { tr(&f.name).to_string() } else { f.name.clone() };
+        let mut groups = vec![LibraryGroup { name: tr("Library Home").into() }];
+        groups.extend(self.folders.0.iter().map(|f| LibraryGroup { name: name(f).into() }));
+        self.library.set_group_name(groups[self.group.min(groups.len() - 1)].name.clone());
+        self.library.set_groups(crate::ui::list(groups));
     }
 
     fn run(&mut self, i: i32) {
@@ -880,6 +937,7 @@ pub fn key(s: &mut State, key: Key) {
         Key::Focus(d) => {
             let to = s.tiler.next_to(desk, front, d).or_else(|| nearest(s, front, d));
             if let Some(h) = to {
+                s.tiler.show_tab(h);
                 win::switch_to(h);
             }
         }
@@ -895,11 +953,20 @@ pub fn key(s: &mut State, key: Key) {
                 });
             }
         }
-        Key::TakeTo(n) => s.desks.move_window(front, n, true),
+        Key::TakeTo(n) => {
+            for h in s.tiler.group(front).into_iter().filter(|h| *h != front) {
+                s.desks.move_window(h, n, false);
+            }
+            s.desks.move_window(front, n, true);
+        }
         Key::Close => win::close(front),
         Key::Maximize => win::toggle_maximized(front),
         Key::Float => s.tiler.float(front),
         Key::Turn => s.tiler.turn(desk, front),
+        Key::Stack => {
+            s.tiler.toggle_stack(desk, front);
+            super::stackbars::sync(s);
+        }
         Key::Library => {}
     }
     win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);

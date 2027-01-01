@@ -350,7 +350,7 @@ pub fn setup_launcher(menu: Rc<RefCell<Menu>>) -> Result<Launcher, slint::Platfo
             let Some(l) = weak.upgrade() else { return };
             let found = m.try_borrow().ok().and_then(|m| Some((m.apps[*m.shown.get(i.max(0) as usize)?].clone(), m.hwnd)));
             let Some((app, owner)) = found else { return };
-            match super::start::app_menu(owner, &app.name, &app.target) {
+            match super::start::app_menu(owner, &app.name, &app.target, false) {
                 Chosen::Open => l.invoke_app_activated(i),
                 Chosen::Elsewhere => close_launcher(&l, &mut m.borrow_mut()),
                 _ => {}

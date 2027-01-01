@@ -46,6 +46,93 @@ pub fn nudge() {
     }
 }
 
+/// Stacked windows: the one that shows, all of them, and the window with their tabs.
+struct Stacked {
+    front: isize,
+    all: Vec<isize>,
+    tabs: isize,
+}
+
+static STACKS: std::sync::Mutex<Vec<Stacked>> = std::sync::Mutex::new(Vec::new());
+
+fn stacks() -> std::sync::MutexGuard<'static, Vec<Stacked>> {
+    STACKS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub fn any_stacks() -> bool {
+    !stacks().is_empty()
+}
+
+pub fn set_stacks(list: Vec<(isize, Vec<isize>)>) {
+    let mut s = stacks();
+    if s.len() == list.len() && s.iter().zip(&list).all(|(a, b)| a.front == b.0 && a.all == b.1) {
+        return;
+    }
+    let tabs: Vec<isize> = s.iter().map(|x| x.tabs).collect();
+    *s = list.into_iter().enumerate().map(|(i, (front, all))| Stacked { front, all, tabs: tabs.get(i).copied().unwrap_or(0) }).collect();
+    drop(s);
+    nudge();
+}
+
+/// The windows with the tabs, in the order of the stacks.
+pub fn set_tabs(list: &[isize]) {
+    for (s, t) in stacks().iter_mut().zip(list) {
+        s.tabs = *t;
+    }
+}
+
+/// How far the tabs reach below the top of their window: its round corners
+/// show them and not what is behind. (Logical pixels.)
+pub const TABS_BELOW: f32 = 8.0;
+
+fn scale_at(h: HWND) -> f32 {
+    let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) } as isize;
+    super::tiling::SCALES.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|s| s.0 == mon).map_or(1.0, |s| s.1)
+}
+
+/// The tabs, and the windows behind the one that shows, go where it goes.
+unsafe fn follow_stacks() {
+    for s in stacks().iter() {
+        let f = s.front as HWND;
+        let t = s.tabs as HWND;
+        let shows = IsWindowVisible(f) != 0 && IsIconic(f) == 0 && IsZoomed(f) == 0;
+        if !shows {
+            if !t.is_null() && IsWindowVisible(t) != 0 {
+                ShowWindowAsync(t, SW_HIDE);
+            }
+            continue;
+        }
+        let r = super::tiling::visible(s.front);
+        let px = |v: f32| (v * scale_at(f)).round() as i32;
+        if !t.is_null() {
+            let to = [r[0], r[1] - px(super::tiling::TAB), r[2] - r[0], px(super::tiling::TAB + TABS_BELOW)];
+            let mut now: RECT = std::mem::zeroed();
+            GetWindowRect(t, &mut now);
+            let same = [now.left, now.top, now.right - now.left, now.bottom - now.top] == to;
+            // Just behind it: what lies over the window lies over its tabs.
+            if !same || GetWindow(f, GW_HWNDNEXT) != t || IsWindowVisible(t) == 0 {
+                SetWindowPos(t, f, to[0], to[1], to[2], to[3], SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+            }
+        }
+        for h in s.all.iter().filter(|h| **h != s.front) {
+            let w = *h as HWND;
+            let v = super::tiling::visible(*h);
+            if v == r || IsWindowVisible(w) == 0 || IsIconic(w) != 0 {
+                continue;
+            }
+            if IsZoomed(w) != 0 {
+                ShowWindowAsync(w, SW_SHOWNOACTIVATE);
+                continue;
+            }
+            let mut o: RECT = std::mem::zeroed();
+            GetWindowRect(w, &mut o);
+            let (x, y) = (r[0] - (v[0] - o.left), r[1] - (v[1] - o.top));
+            let (right, bottom) = (r[2] + (o.right - v[2]), r[3] + (o.bottom - v[3]));
+            SetWindowPos(w, null_mut(), x, y, right - x, bottom - y, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+
 /// How much of a pixel the ring covers (0..1). `x`, `y`: the pixel in a
 /// window of `w` x `h` whose corners have the radius `r`.
 fn cover(x: i32, y: i32, w: i32, h: i32, thick: f32, r: f32) -> f32 {
@@ -62,7 +149,7 @@ fn cover(x: i32, y: i32, w: i32, h: i32, thick: f32, r: f32) -> f32 {
 }
 
 /// Windows 11 rounds the corners of windows, Windows 10 doesn't.
-fn corner() -> f32 {
+pub fn corner() -> f32 {
     static ROUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let round = *ROUND.get_or_init(|| {
         winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
@@ -113,6 +200,10 @@ unsafe fn wanted() -> Option<(HWND, RECT)> {
     let m = mi.rcMonitor;
     if r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom {
         return None;
+    }
+    // Around its tabs as well.
+    if stacks().iter().any(|s| s.front == h as isize) {
+        r.top -= (super::tiling::TAB * scale_at(h)).round() as i32;
     }
     Some((h, r))
 }
@@ -170,8 +261,7 @@ unsafe fn follow() {
             }
             return;
         };
-        let mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) as isize;
-        let scale = super::tiling::SCALES.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|s| s.0 == mon).map_or(1.0, |s| s.1);
+        let scale = scale_at(h);
         let t = (THICK * scale).round();
         let (x, y, w, hh) = (r.left - t as i32, r.top - t as i32, r.right - r.left + 2 * t as i32, r.bottom - r.top + 2 * t as i32);
         if w <= 0 || hh <= 0 {
@@ -197,6 +287,12 @@ unsafe fn follow() {
 
 unsafe extern "system" fn event(_: HWINEVENTHOOK, e: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
     // (Every program's caret and pointer say where they are, too.)
+    if object == 0 && !h.is_null() {
+        let ours = |h: isize| stacks().iter().any(|s| s.front == h);
+        if any_stacks() && (e != EVENT_OBJECT_LOCATIONCHANGE || ours(h as isize)) {
+            follow_stacks();
+        }
+    }
     if object == 0 && !h.is_null() && (e != EVENT_OBJECT_LOCATIONCHANGE || h == GetForegroundWindow()) {
         follow();
     }
@@ -222,6 +318,7 @@ unsafe fn run() {
     let mut msg: MSG = std::mem::zeroed();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
         if msg.message == WM_APP {
+            follow_stacks();
             follow();
         }
         DispatchMessageW(&msg);

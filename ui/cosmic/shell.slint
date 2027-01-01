@@ -7,7 +7,7 @@
 import { Theme } from "../theme.slint";
 import "../../assets/fonts/OpenSans-Regular.ttf";
 import "../../assets/fonts/OpenSans-Semibold.ttf";
-import { ShutdownIcon, VolumeHighIcon, VolumeMediumIcon, VolumeLowIcon, VolumeMutedIcon, WiredIcon, OfflineIcon, WifiFullIcon, WifiGoodIcon, WifiOkIcon, WifiWeakIcon, BellIcon, BellNewIcon, BellOffIcon, TilingOnIcon, TilingOffIcon, SearchIcon, ClearIcon, HomeIcon, OfficeIcon, SystemIcon, UtilitiesIcon, GraphicsIcon, GamesIcon, MultimediaIcon } from "icons.slint";
+import { ShutdownIcon, VolumeHighIcon, VolumeMediumIcon, VolumeLowIcon, VolumeMutedIcon, WiredIcon, OfflineIcon, WifiFullIcon, WifiGoodIcon, WifiOkIcon, WifiWeakIcon, BellIcon, BellNewIcon, BellOffIcon, TilingOnIcon, TilingOffIcon, SearchIcon, ClearIcon, HomeIcon, FolderIcon, FolderNewIcon, EditIcon, DeleteIcon, StackIcon, CloseIcon, Sign } from "icons.slint";
 
 export struct TaskItem {
     id: int,            // window handle, or -(pin index + 1) for a pin without windows
@@ -277,6 +277,8 @@ export struct MiniItem {
     icon: image,
     has-icon: bool,
     letter: string,
+    picture: image,     // of the window, as it last was
+    has-picture: bool,
 }
 
 // An icon of the dock, with a dot (one window) or a bar (more) towards the
@@ -288,10 +290,19 @@ component DockIcon inherits Applet {
     in property <int> windows;
     in property <length> size: 40px;
     in property <int> side;         // of the screen: 0 bottom, 1 left, 2 right, 3 top
-    in property <bool> mini;        // a minimised window: its icon in a little window
+    in property <bool> mini;        // a minimised window: its picture, its icon in the corner
+    in property <image> picture;
+    in property <bool> has-picture;
+    property <float> ratio: root.picture.width > 0 ? root.picture.height / root.picture.width : 1;
     property <length> dot: 4px;
     property <length> mark: root.windows > 1 ? 12px : root.dot;
-    if root.mini: Rectangle {
+    if root.mini && root.has-picture: Rectangle {
+        width: (root.ratio > 1 ? (root.size - 2px) / root.ratio : root.size - 2px) + 2px;
+        height: (root.ratio > 1 ? root.size - 2px : (root.size - 2px) * root.ratio) + 2px;
+        background: Theme.line;
+        Image { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px; source: root.picture; image-rendering: smooth; }
+    }
+    if root.mini && !root.has-picture: Rectangle {
         width: root.size;
         height: root.size * 0.75;
         border-radius: 4px;
@@ -301,12 +312,14 @@ component DockIcon inherits Applet {
         Rectangle { y: 0; height: root.size * 0.14; border-radius: 4px; background: Theme.hover; }
     }
     if root.has-icon: Image {
-        width: root.mini ? root.size * 0.5 : root.size;
+        x: root.mini && root.has-picture ? (parent.width + root.size) / 2 - self.width : (parent.width - self.width) / 2;
+        y: root.mini && root.has-picture ? (parent.height + root.size) / 2 - self.height : (parent.height - self.height) / 2;
+        width: root.mini ? root.size * (root.has-picture ? 0.3333 : 0.5) : root.size;
         height: self.width;
         source: root.icon;
         image-rendering: smooth;
     }
-    if !root.has-icon: Rectangle {
+    if !root.has-icon && !(root.mini && root.has-picture): Rectangle {
         width: root.mini ? root.size * 0.5 : root.size;
         height: self.width;
         border-radius: 8px;
@@ -495,12 +508,153 @@ export component CosmicDock inherits Window {
         size: root.shown;
         side: root.side;
         mini: true;
+        picture: m.picture;
+        has-picture: m.has-picture;
         icon: m.icon;
         has-icon: m.has-icon;
         letter: m.letter;
         label: m.title;
         left => { root.mini-left(m.id); }
         hover(on) => { root.hover(0, m.title, self.at + root.step / 2, on); }
+    }
+}
+
+// ------------------------------------------------------------------ stacks
+
+export struct TabItem {
+    title: string,
+    icon: image,
+    has-icon: bool,
+}
+
+// The tabs above a stack of windows.
+export component CosmicTabs inherits Window {
+    in property <string> tabs-title: "Delfin Tabs (Slint)";
+    title: root.tabs-title;
+    no-frame: true;
+    background: transparent;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+    in property <[TabItem]> tabs;
+    in property <int> active;
+    in property <bool> front;           // one of them is the window in front
+    in property <bool> rounded;
+    callback picked(int);
+    callback closed(int);
+    callback menu(int);
+    callback grabbed();                 // move the whole stack
+    callback dropped(int, int, bool);   // a tab to this place, or out of the stack
+
+    property <length> room: root.width - 128px;
+    property <length> even: root.room / Math.max(1, root.tabs.length);
+    property <length> wide: root.tabs.length == 1 ? root.room : Math.max(140px, root.even);
+    property <length> narrow: root.even >= 140px ? root.even : Math.max(38px, (root.room - 140px) / Math.max(1, root.tabs.length - 1));
+    property <int> dragged: -1;
+    property <length> pulled;
+    property <bool> out;
+
+    Rectangle {
+        y: 0;
+        height: root.height;
+        border-top-left-radius: root.rounded ? 8px : 0px;
+        border-top-right-radius: root.rounded ? 8px : 0px;
+        background: Theme.field;
+    }
+    for end[k] in [0, 1]: TouchArea {
+        x: k == 0 ? 0px : root.width - 64px;
+        y: 0;
+        width: 64px;
+        height: 24px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.grabbed();
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                root.menu(-1);
+            }
+        }
+        if k == 0: StackIcon { ink: Theme.text; }
+    }
+    Rectangle {
+        x: 64px;
+        y: 0;
+        width: root.room;
+        height: 24px;
+        clip: root.dragged < 0;
+        for t[i] in root.tabs: one := Rectangle {
+            property <bool> on: i == root.active;
+            x: (i > root.active ? (i - 1) * root.narrow + root.wide : i * root.narrow) + (root.dragged == i ? root.pulled : 0px);
+            y: 0;
+            width: self.on ? root.wide : root.narrow;
+            height: 24px;
+            opacity: root.dragged == i && root.out ? 0.5 : 1;
+            background: self.on ? (root.front ? Theme.selected : Theme.hover) : area.has-hover ? Theme.hover : transparent;
+            animate width { duration: 150ms; easing: ease-in-out; }
+            accessible-role: button;
+            accessible-label: t.title;
+            area := TouchArea {
+                property <bool> moving;
+                property <length> held;
+                clicked => {
+                    if !self.moving {
+                        root.picked(i);
+                    }
+                }
+                moved => {
+                    if !self.pressed {
+                        return;
+                    }
+                    if !self.moving {
+                        self.held = self.absolute-position.x + self.pressed-x;
+                    }
+                    if self.moving || abs((self.mouse-x - self.pressed-x) / 1px) + abs((self.mouse-y - self.pressed-y) / 1px) > 12 {
+                        self.moving = true;
+                        root.dragged = i;
+                        root.pulled = self.absolute-position.x + self.mouse-x - self.held;
+                        root.out = self.mouse-y < -24px || self.mouse-y > 48px;
+                    }
+                }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.moving = false;
+                    }
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.moving {
+                        root.dropped(i, Math.clamp(i + round(root.pulled / root.narrow), 0, root.tabs.length - 1), root.out);
+                        root.dragged = -1;
+                        root.out = false;
+                    }
+                    if e.kind == PointerEventKind.cancel {
+                        root.dragged = -1;
+                    }
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                        root.closed(i);
+                    }
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                        root.menu(i);
+                    }
+                }
+            }
+            if i > 0 && i != root.active && i != root.active + 1: Rectangle { x: 0; y: 4px; width: 1px; height: 16px; background: Theme.line; }
+            if t.has-icon: Image { x: 11px; width: 16px; height: 16px; source: t.icon; image-rendering: smooth; }
+            if one.width >= 44px: Text {
+                x: 35px;
+                width: one.width - 35px - (one.width >= 125px ? 32px : 4px);
+                height: 24px;
+                text: t.title;
+                color: one.on && root.front ? Theme.accent : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if one.width >= 125px: Rectangle {
+                x: one.width - 26px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: shut.has-hover ? Theme.hover : transparent;
+                shut := TouchArea { clicked => { root.closed(i); } }
+                CloseIcon { ink: one.on && root.front ? Theme.accent : Theme.text; }
+            }
+        }
     }
 }
 
@@ -692,20 +846,77 @@ export component CosmicLauncher inherits Window {
 
 // ------------------------------------------------------------------ app library
 
-component GroupIcon inherits Rectangle {
-    in property <int> kind;
-    width: 32px;
-    height: 32px;
-    if root.kind == 0: HomeIcon { width: 32px; height: 32px; ink: Theme.text; }
-    if root.kind == 1: OfficeIcon { width: 32px; height: 32px; ink: Theme.text; }
-    if root.kind == 2: SystemIcon { width: 32px; height: 32px; ink: Theme.text; }
-    if root.kind == 3: UtilitiesIcon { width: 32px; height: 32px; ink: Theme.text; }
-    if root.kind == 4: GraphicsIcon { width: 32px; height: 32px; ink: Theme.text; }
-    if root.kind == 5: GamesIcon { width: 32px; height: 32px; ink: Theme.text; }
-    if root.kind == 6: MultimediaIcon { width: 32px; height: 32px; ink: Theme.text; }
+export struct LibraryGroup { name: string }
+
+export struct LibraryWords {
+    add: string,
+    title: string,
+    label: string,
+    save: string,
+    cancel: string,
+    delete: string,
+    ask: string,
+    about: string,
+    rename: string,
 }
 
-export struct LibraryGroup { name: string, icon: int }
+// A field for a name, and the buttons of the library.
+component NameField inherits Rectangle {
+    callback accepted(string);
+    callback edited(string);
+    public function start(text: string) {
+        input.text = text;
+        input.focus();
+        input.select-all();
+    }
+    height: 32px;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: Theme.accent;
+    background: Theme.bg;
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        single-line: true;
+        font-size: 14px;
+        color: Theme.text;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.bright;
+        vertical-alignment: center;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> sign;
+    in property <string> label;
+    in property <length> icon: 32px;
+    callback clicked();
+    width: root.icon + 24px;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    area := TouchArea { clicked => { root.clicked(); } }
+    Sign { name: root.sign; size: root.icon; ink: Theme.text; }
+}
+
+component WideButton inherits Rectangle {
+    in property <string> text;
+    in property <color> fill: Theme.faint;
+    callback clicked();
+    width: 142px;
+    height: 32px;
+    border-radius: 16px;
+    background: area.pressed ? root.fill.darker(20%) : area.has-hover ? root.fill.brighter(10%) : root.fill;
+    accessible-role: button;
+    accessible-label: root.text;
+    area := TouchArea { clicked => { root.clicked(); } }
+    Text { text: root.text; color: root.fill == Theme.faint ? Theme.text : Theme.bright; }
+}
 
 export component CosmicLibrary inherits Window {
     title: "Delfin COSMIC Library (Slint)";
@@ -728,6 +939,25 @@ export component CosmicLibrary inherits Window {
     callback run(int);
     callback menu(int);
     callback group-picked(int);
+    callback group-moved(int, int);             // dragged to before this one
+    callback app-dropped(int, int);             // an app onto a folder
+    callback folder-added(string);
+    callback folder-renamed(string);
+    callback folder-deleted();
+    in property <LibraryWords> words;
+    // 1: a name for a new folder, 2: really delete this one, 3: another name for this one.
+    in-out property <int> dialog;
+    // What is being dragged: an app (its number) or a folder.
+    property <int> app-dragged: -1;
+    property <int> group-dragged: -1;
+    property <length> at-x;
+    property <length> at-y;
+    property <length> group-step: Math.min(136px, (root.width - 32px) / (root.groups.length + 1));
+    property <length> groups-x: (root.width - (root.groups.length + 1) * root.group-step + 8px) / 2;
+    property <length> groups-y: root.height - 129px;
+    // The folder under the pointer, while something is dragged.
+    property <int> over: root.at-y < root.groups-y || root.at-y > root.groups-y + 90px || root.at-x < root.groups-x ? -1 : floor((root.at-x - root.groups-x) / root.group-step);
+    property <int> gap: Math.clamp(round((root.at-x - root.groups-x) / root.group-step), 1, root.groups.length);
     callback close-requested();
 
     property <length> cell-w: (root.width - 128px - 48px) / 7;
@@ -749,6 +979,13 @@ export component CosmicLibrary inherits Window {
     }
     FocusScope {
         capture-key-pressed(e) => {
+            if root.dialog != 0 {
+                if e.text == Key.Escape {
+                    root.dialog = 0;
+                    return accept;
+                }
+                return reject;
+            }
             if e.text == Key.Escape {
                 root.close-requested();
                 return accept;
@@ -788,13 +1025,28 @@ export component CosmicLibrary inherits Window {
                 root.edited(t);
             }
         }
-        if root.group != 0: Text {
+        if root.group != 0 && root.dialog != 3: Text {
             y: 32px;
             height: 32px;
             text: root.group-name;
             color: Theme.text;
             font-size: 24px;
             vertical-alignment: center;
+        }
+        if root.group != 0 && root.dialog == 3: NameField {
+            y: 32px;
+            width: 200px;
+            init => { self.start(root.group-name); }
+            accepted(t) => { root.dialog = 0; root.folder-renamed(t); }
+        }
+        if root.group != 0: HorizontalLayout {
+            x: root.width - 32px - 120px;
+            y: 20px;
+            width: 120px;
+            height: 56px;
+            spacing: 8px;
+            IconButton { sign: "Edit"; label: root.words.rename; clicked => { root.dialog = root.dialog == 3 ? 0 : 3; } }
+            IconButton { sign: "Delete"; label: root.words.delete; clicked => { root.dialog = 2; } }
         }
         grid := Flickable {
             x: 64px;
@@ -811,9 +1063,35 @@ export component CosmicLibrary inherits Window {
                 background: one.pressed ? Theme.pressed : one.has-hover || i == root.selected ? Theme.hover : transparent;
                 accessible-role: button;
                 accessible-label: a.name;
+                opacity: root.app-dragged == i ? 0.3 : 1;
                 one := TouchArea {
-                    clicked => { root.run(i); }
+                    property <bool> moving;
+                    clicked => {
+                        if !self.moving {
+                            root.run(i);
+                        }
+                    }
+                    moved => {
+                        if self.pressed && (self.moving || abs((self.mouse-x - self.pressed-x) / 1px) + abs((self.mouse-y - self.pressed-y) / 1px) > 12) {
+                            self.moving = true;
+                            root.app-dragged = i;
+                            root.at-x = self.absolute-position.x + self.mouse-x;
+                            root.at-y = self.absolute-position.y + self.mouse-y;
+                        }
+                    }
                     pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            self.moving = false;
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.moving {
+                            root.app-dragged = -1;
+                            if root.over >= 0 && root.over < root.groups.length {
+                                root.app-dropped(i, root.over);
+                            }
+                        }
+                        if e.kind == PointerEventKind.cancel {
+                            root.app-dragged = -1;
+                        }
                         if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
                             root.menu(i);
                         }
@@ -848,35 +1126,160 @@ export component CosmicLibrary inherits Window {
             height: 1px;
             background: Theme.line;
         }
-        HorizontalLayout {
-            x: (root.width - self.width) / 2;
-            y: root.height - 129px;
-            width: self.preferred-width;
+        for g[i] in root.groups: Rectangle {
+            property <length> held;
+            x: root.groups-x + i * root.group-step + (root.group-dragged == i ? root.at-x - self.held : 0px);
+            y: root.groups-y;
+            width: root.group-step - 8px;
             height: 77px;       // 32 + 21 + 8 + 16
-            spacing: 8px;
-            for g[i] in root.groups: Rectangle {
-                width: 128px;
-                border-radius: 16px;
-                background: pick.pressed || i == root.group ? Theme.pressed : pick.has-hover ? Theme.hover : transparent;
-                accessible-role: button;
-                accessible-label: g.name;
-                pick := TouchArea {
-                    clicked => {
+            border-radius: 16px;
+            opacity: root.group-dragged == i ? 0.7 : 1;
+            background: pick.pressed || (root.app-dragged >= 0 && root.over >= 0 ? i == root.over : i == root.group) ? Theme.pressed : pick.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: g.name;
+            pick := TouchArea {
+                property <bool> moving;
+                clicked => {
+                    if !self.moving {
+                        root.dialog = 0;
                         root.selected = -1;
                         grid.content-y = 0;
                         root.group-picked(i);
                     }
                 }
-                GroupIcon { y: 8px; kind: g.icon; }
+                moved => {
+                    // (Home stays the first.)
+                    if !self.moving {
+                        parent.held = self.absolute-position.x + self.pressed-x;
+                    }
+                    if self.pressed && i > 0 && (self.moving || abs((self.mouse-x - self.pressed-x) / 1px) > 16) {
+                        self.moving = true;
+                        root.group-dragged = i;
+                        root.at-x = self.absolute-position.x + self.mouse-x;
+                    }
+                }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.moving = false;
+                    }
+                    if e.kind == PointerEventKind.up && self.moving {
+                        root.group-dragged = -1;
+                        root.group-moved(i, root.gap);
+                    }
+                    if e.kind == PointerEventKind.cancel {
+                        root.group-dragged = -1;
+                    }
+                }
+            }
+            if i == 0: HomeIcon { y: 8px; width: 32px; height: 32px; ink: Theme.text; }
+            if i != 0: FolderIcon { y: 8px; width: 32px; height: 32px; ink: Theme.text; }
+            Text {
+                y: 48px;
+                width: parent.width - 8px;
+                text: g.name;
+                color: Theme.text;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.group-dragged >= 0: Rectangle {
+            x: root.groups-x + root.gap * root.group-step - 5px;
+            y: root.groups-y + 8px;
+            width: 2px;
+            height: 61px;
+            background: Theme.accent;
+        }
+        Rectangle {
+            x: root.groups-x + root.groups.length * root.group-step;
+            y: root.groups-y;
+            width: root.group-step - 8px;
+            height: 77px;
+            border-radius: 16px;
+            background: new-area.pressed ? Theme.pressed : new-area.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: root.words.add;
+            new-area := TouchArea { clicked => { root.dialog = 1; } }
+            FolderNewIcon { y: 8px; width: 32px; height: 32px; ink: Theme.text; }
+            Text {
+                y: 48px;
+                width: parent.width - 8px;
+                text: root.words.add;
+                color: Theme.text;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.app-dragged >= 0: Image {
+            x: root.at-x - 36px;
+            y: root.at-y - 36px;
+            width: 72px;
+            height: 72px;
+            source: root.apps[root.app-dragged].icon;
+            opacity: 0.8;
+        }
+        if root.dialog == 1 || root.dialog == 2: Rectangle {
+            // (Nothing behind it can be clicked.)
+            TouchArea { clicked => { root.dialog = 0; } }
+            Rectangle {
+                width: 432px;
+                height: root.dialog == 1 ? 204px : 196px;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.field;
+                TouchArea { }
+                if root.dialog == 2: DeleteIcon { x: 24px; y: 24px; width: 48px; height: 48px; ink: Theme.text; }
                 Text {
-                    y: 48px;
-                    width: parent.width - 8px;
-                    text: g.name;
+                    x: root.dialog == 2 ? 88px : 24px;
+                    y: 24px;
+                    text: root.dialog == 1 ? root.words.title : root.words.ask;
                     color: Theme.text;
-                    horizontal-alignment: center;
-                    overflow: elide;
+                    font-size: 20px;
+                }
+                if root.dialog == 1: Text { x: 24px; y: 66px; text: root.words.label; color: Theme.text; }
+                if root.dialog == 1: field := NameField {
+                    x: 24px;
+                    y: 90px;
+                    width: 384px;
+                    init => { self.start(""); }
+                    edited(t) => { root.new-name = t; }
+                    accepted(t) => { root.dialog = 0; root.folder-added(t); }
+                }
+                if root.dialog == 2: Text {
+                    x: 88px;
+                    y: 60px;
+                    width: 320px;
+                    text: root.words.about;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                WideButton {
+                    x: 432px - 24px - 142px - 8px - 142px;
+                    y: parent.height - 24px - 32px;
+                    text: root.words.cancel;
+                    clicked => { root.dialog = 0; }
+                }
+                WideButton {
+                    x: 432px - 24px - 142px;
+                    y: parent.height - 24px - 32px;
+                    text: root.dialog == 1 ? root.words.save : root.words.delete;
+                    fill: root.dialog == 1 ? Theme.accent : Theme.danger;
+                    clicked => {
+                        if root.dialog == 1 {
+                            root.typed-name();
+                        } else {
+                            root.dialog = 0;
+                            root.folder-deleted();
+                        }
+                    }
                 }
             }
         }
+    }
+    callback typed-name();
+    in-out property <string> new-name;
+    typed-name => {
+        root.dialog = 0;
+        root.folder-added(root.new-name);
     }
 }

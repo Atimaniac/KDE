@@ -25,6 +25,23 @@ ICONS = {
     "OfficeIcon": "applications-office-symbolic", "SystemIcon": "applications-system-symbolic",
     "UtilitiesIcon": "applications-utilities-symbolic", "GraphicsIcon": "applications-graphics-symbolic",
     "GamesIcon": "applications-games-symbolic", "MultimediaIcon": "applications-multimedia-symbolic",
+    "MicHighIcon": "microphone-sensitivity-high-symbolic", "MicMediumIcon": "microphone-sensitivity-medium-symbolic",
+    "MicLowIcon": "microphone-sensitivity-low-symbolic", "MicMutedIcon": "microphone-sensitivity-muted-symbolic",
+    "BrightHighIcon": "display-brightness-high-symbolic", "BrightMediumIcon": "display-brightness-medium-symbolic",
+    "BrightLowIcon": "display-brightness-low-symbolic", "ProfileIcon": "cosmic-applet-battery-display-brightness-high-symbolic",
+    "BluetoothIcon": "cosmic-applet-bluetooth-active-symbolic", "BluetoothOffIcon": "cosmic-applet-bluetooth-disabled-symbolic",
+    "AirplaneIcon": "airplane-mode-symbolic", "DownIcon": "go-down-symbolic", "UpIcon": "go-up-symbolic", "OkIcon": "emblem-ok-symbolic",
+    "LockIcon": "system-lock-screen-symbolic", "LogOutIcon": "system-log-out-symbolic", "SuspendIcon": "system-suspend-symbolic",
+    "RebootIcon": "system-reboot-symbolic", "PlayIcon": "media-playback-start-symbolic", "PauseIcon": "media-playback-pause-symbolic",
+    "SkipBackIcon": "media-skip-backward-symbolic", "SkipOnIcon": "media-skip-forward-symbolic", "CloseIcon": "window-close-symbolic",
+    "StackIcon": "window-stack-symbolic", "FolderNewIcon": "folder-new-symbolic", "FolderIcon": "folder-symbolic", "EditIcon": "edit-symbolic",
+    "DeleteIcon": "edit-delete-symbolic", "HeadphonesIcon": "audio-headphones-symbolic", "KeyboardIcon": "input-keyboard-symbolic",
+    "MouseIcon": "input-mouse-symbolic", "PhoneIcon": "phone-symbolic",
+    "Battery100Icon": "cosmic-applet-battery-level-100-symbolic", "Charging100Icon": "cosmic-applet-battery-level-100-charging-symbolic",
+    "Battery80Icon": "cosmic-applet-battery-level-80-symbolic", "Charging80Icon": "cosmic-applet-battery-level-80-charging-symbolic",
+    "Battery50Icon": "cosmic-applet-battery-level-50-symbolic", "Charging50Icon": "cosmic-applet-battery-level-50-charging-symbolic",
+    "Battery20Icon": "cosmic-applet-battery-level-20-symbolic", "Charging20Icon": "cosmic-applet-battery-level-20-charging-symbolic",
+    "Battery10Icon": "cosmic-applet-battery-level-10-symbolic", "Charging10Icon": "cosmic-applet-battery-level-10-charging-symbolic",
 }
 src = pathlib.Path(sys.argv[1])
 found = {}
@@ -61,4 +78,7 @@ for name, icon in ICONS.items():
     out += [f"export component {name} inherits Rectangle {{", "    in property <color> ink;", "    width: 16px;", "    height: 16px;"]
     walk(root, box, 1.0, out)
     out += ["}", ""]
+# One that is chosen by its name (without "Icon").
+out += ["// The icon with this name.", "export component Sign inherits Rectangle {", "    in property <string> name;", "    in property <length> size: 16px;", "    in property <color> ink;", "    width: root.size;", "    height: root.size;"]
+out += [f'    if root.name == "{n[:-4]}": {n} {{ width: root.size; height: root.size; ink: root.ink; }}' for n in ICONS] + ["}", ""]
 pathlib.Path(__file__).parent.parent.joinpath("ui/cosmic/icons.slint").write_text("\n".join(out))

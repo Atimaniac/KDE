@@ -15,6 +15,7 @@ mod flyouts;
 mod keys;
 mod launcher;
 mod pickers;
+mod stackbars;
 mod start;
 mod switcher;
 mod vdesk;
@@ -327,6 +328,55 @@ struct State {
     popup_open: bool,
     /// The desktop (wallpaper and icons) is up: started once Explorer's isn't there.
     desktop_started: bool,
+    /// COSMIC: the tabs above stacked windows.
+    stack_bars: Vec<stackbars::Bar>,
+    /// COSMIC: how each window looked when it was last in front.
+    shots: HashMap<isize, Image>,
+    camera: Camera,
+}
+
+/// Takes small pictures of the window in front now and then, on a thread of
+/// its own, so that there is one when it gets minimised.
+struct Camera {
+    ask: std::sync::mpsc::Sender<isize>,
+    done: std::sync::mpsc::Receiver<(isize, crate::shell::shots::Picture)>,
+    last: (isize, Option<Instant>),
+}
+
+impl Camera {
+    fn new() -> Self {
+        let (ask, wanted) = std::sync::mpsc::channel::<isize>();
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(h) = wanted.recv() {
+                if let Some(p) = crate::shell::shots::of_front(h, 192) {
+                    if tx.send((h, p)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Camera { ask, done, last: (0, None) }
+    }
+}
+
+/// Half a second after a window came to the front, then every three seconds.
+fn take_shots(s: &mut State) {
+    while let Ok((h, (w, hh, px))) = s.camera.done.try_recv() {
+        if let Some(img) = image_from_rgba(w, hh, &px) {
+            s.shots.insert(h, img);
+        }
+    }
+    let fg = win::foreground();
+    if fg != s.camera.last.0 {
+        s.camera.last = (fg, Some(Instant::now()));
+    } else if s.camera.last.1.is_some_and(|t| t.elapsed() >= Duration::from_millis(if s.shots.contains_key(&fg) { 3000 } else { 500 })) {
+        // (Not through a pop-up that lies over it, and never of a game.)
+        if s.task_order.contains(&fg) && !s.popup_open && !s.panels.iter().any(|p| p.cover != 0) {
+            let _ = s.camera.ask.send(fg);
+        }
+        s.camera.last.1 = Some(Instant::now());
+    }
 }
 
 /// Large icons of programs, for the dock: read on a thread of their own (a
@@ -532,6 +582,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         rebuild: false,
         popup_open: false,
         desktop_started: false,
+        stack_bars: Vec::new(),
+        shots: HashMap::new(),
+        camera: Camera::new(),
     }));
     apply_look(&mut state.borrow_mut());
     FOR_FOREGROUND.with(|w| *w.borrow_mut() = Rc::downgrade(&state));
@@ -640,6 +693,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 p.ui.set_popup_open(s.popup_open);
             }
             cosmic::step(&mut s);
+            if cosmic::on() {
+                take_shots(&mut s);
+            }
+            stackbars::sync(&mut s);
             run_desktop_commands(&mut s);
             if !s.desktop_started && !win::explorer_running() {
                 s.desktop_started = true;
@@ -1736,6 +1793,7 @@ fn refresh_tasks(s: &mut State) {
     // one that is busy. (All of them were asked every 2 s.) Beside Explorer
     // nobody tells us: every 10 s there.
     s.win_icons.retain(|h, _| alive.contains(h));
+    s.shots.retain(|h, _| alive.contains(h));
     let redrawn = std::mem::take(&mut *win::REDRAWN.lock().unwrap_or_else(|p| p.into_inner()));
     let recheck = s.tray_shared.is_none() && s.icons_at.elapsed() >= Duration::from_secs(10);
     if recheck {
@@ -1788,11 +1846,11 @@ fn refresh_tasks(s: &mut State) {
     // COSMIC: the minimised ones at the end of the dock too, and where the pins end.
     for (pi, p) in s.panels.iter_mut().enumerate() {
         let Some(d) = &mut p.dock else { continue };
-        let minis = windows.iter().filter(|w| w.minimized && monitor_of(w.hwnd) == p.monitor.handle).map(|w| (w.hwnd, w.title.clone())).collect();
+        let minis = windows.iter().filter(|w| w.minimized && !s.tiler.is_behind(w.hwnd) && monitor_of(w.hwnd) == p.monitor.handle).map(|w| (w.hwnd, w.title.clone())).collect();
         d.show_minis(minis, |h| {
             let large = s.win_exe.get(&h).filter(|e| !is_host(std::path::Path::new(e))).and_then(|e| s.big_icons.map.get(std::path::Path::new(e)).cloned().flatten());
             large.or_else(|| s.win_icons.get(&h).and_then(|i| i.1.clone()))
-        });
+        }, |h| s.shots.get(&h).cloned());
         d.ui.set_pins(per_panel.get(pi).map_or(0, |l| l.iter().filter(|x| matches!(x, Slot::Pin { .. })).count() as i32));
     }
 
