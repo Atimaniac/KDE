@@ -7,16 +7,16 @@
 <p align="center">The COSMIC desktop of Pop!_OS, rebuilt for Windows in Rust: panel, dock, tiling, workspaces, launcher, file manager, settings and task manager. The program is called Delfin.</p>
 
 <p align="center">
-  <a href="https://github.com/Atimaniac/Cosmic/releases/latest"><img src="https://img.shields.io/github/v/release/Atimaniac/Cosmic?label=version&color=63d0df" alt="Latest version"></a>
-  <a href="https://github.com/Atimaniac/Cosmic/releases"><img src="https://img.shields.io/github/downloads/Atimaniac/Cosmic/total?label=downloads&color=63d0df" alt="Downloads of all versions"></a>
-  <a href="https://github.com/Atimaniac/Cosmic/stargazers"><img src="https://img.shields.io/github/stars/Atimaniac/Cosmic?style=flat&color=63d0df" alt="Stars"></a>
+  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Atimaniac/Cosmic?label=version&color=63d0df" alt="Latest version"></a>
+  <a href="../../releases"><img src="https://img.shields.io/github/downloads/Atimaniac/Cosmic/total?label=downloads&color=63d0df" alt="Downloads of all versions"></a>
+  <a href="../../stargazers"><img src="https://img.shields.io/github/stars/Atimaniac/Cosmic?style=flat&color=63d0df" alt="Stars"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-63d0df" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/made%20with-Rust%20%2B%20Slint-63d0df" alt="Made with Rust and Slint">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Atimaniac/Cosmic/releases/latest/download/delfin-setup.exe"><b>Download for Windows</b></a>
-  · <a href="https://github.com/Atimaniac/Cosmic/releases">All versions</a>
+  <a href="../../releases/latest/download/delfin-setup.exe"><b>Download for Windows</b></a>
+  · <a href="../../releases">All versions</a>
   · <a href="#install">How to install</a>
 </p>
 
@@ -220,7 +220,7 @@ To get Explorer back: Settings › Delfin → *Back to Explorer*, or Ctrl+Alt+De
 
 ### Install
 
-Download **`delfin-setup.exe`** from [Releases](https://github.com/Atimaniac/Cosmic/releases) and run it
+Download **`delfin-setup.exe`** from [Releases](../../releases) and run it
 (or run `delfin.exe --setup`). The installer:
 
 - copies Delfin to `%LOCALAPPDATA%\Programs\Delfin\delfin.exe` (per user, no admin rights),

@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-const API: &str = "https://api.github.com/repos/Atimaniac/Cosmic/releases/latest";
+// The repository by its number: this keeps working when the repository is renamed.
+const API: &str = "https://api.github.com/repositories/1462539351/releases/latest";
 const ASSET: &str = "delfin.exe";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
