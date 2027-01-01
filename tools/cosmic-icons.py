@@ -37,6 +37,7 @@ ICONS = {
     "StackIcon": "window-stack-symbolic", "FolderNewIcon": "folder-new-symbolic", "FolderIcon": "folder-symbolic", "EditIcon": "edit-symbolic",
     "DeleteIcon": "edit-delete-symbolic", "HeadphonesIcon": "audio-headphones-symbolic", "KeyboardIcon": "input-keyboard-symbolic",
     "MouseIcon": "input-mouse-symbolic", "PhoneIcon": "phone-symbolic", "VpnIcon": "preferences-vpn-symbolic", "AccessIcon": "applications-accessibility-symbolic", "PinIcon": "pin-symbolic",
+    "DownloadIcon": "folder-download-symbolic", "DriveIcon": "drive-removable-media-symbolic", "EjectIcon": "media-eject-symbolic",
     "Battery100Icon": "cosmic-applet-battery-level-100-symbolic", "Charging100Icon": "cosmic-applet-battery-level-100-charging-symbolic",
     "Battery80Icon": "cosmic-applet-battery-level-80-symbolic", "Charging80Icon": "cosmic-applet-battery-level-80-charging-symbolic",
     "Battery50Icon": "cosmic-applet-battery-level-50-symbolic", "Charging50Icon": "cosmic-applet-battery-level-50-charging-symbolic",

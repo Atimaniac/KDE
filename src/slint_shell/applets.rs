@@ -7,7 +7,7 @@ use super::flyouts::{Anchor, Fly};
 use super::{AppletDay, AppletRow, CosmicApplet, State};
 use crate::i18n::{tr, trf};
 use crate::shell::powermode::{self, Mode};
-use crate::shell::{access, audio, bt, quick, vpn, win};
+use crate::shell::{access, devices, downloads, audio, bt, quick, vpn, win};
 use chrono::Datelike;
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -27,6 +27,8 @@ pub enum Kind {
     Session,
     Calendar,
     Access,
+    Downloads,
+    Devices,
 }
 
 const LINE: i32 = 0;
@@ -44,6 +46,7 @@ const RIGHT: i32 = 11;
 const SMALL: i32 = 12;
 const ANSWER: i32 = 13;
 const CHOICE: i32 = 14;
+const BAR: i32 = 15;
 
 // What a row does.
 const SETTINGS: i32 = 1;
@@ -74,6 +77,9 @@ const CONTRAST: i32 = 25;
 const INVERT: i32 = 26;
 const GREY: i32 = 27;
 const PAIR_ASK: i32 = 28;
+const LOADS: i32 = 34;
+const NO_LOADS: i32 = 35;
+const PHOTO_JOB: i32 = 36;
 const MODE: i32 = 30;
 // From here on with a number.
 /// A VPN connection, a Bluetooth device.
@@ -82,6 +88,11 @@ const BT: i32 = 300;
 /// A Bluetooth device that isn't paired.
 const NEW_BT: i32 = 600;
 const DEVICE: i32 = 1000;
+/// A download; a drive, a phone, and its photos.
+const LOAD: i32 = 5000;
+const USB: i32 = 6000;
+const PHONE: i32 = 6100;
+const PHOTOS: i32 = 6200;
 const NET: i32 = 2000;
 const GROUP: i32 = 3000;
 const GROUP_CLEAR: i32 = 4000;
@@ -126,6 +137,8 @@ struct Applet {
     vpns: Vec<vpn::Vpn>,
     bts: Vec<bt::Device>,
     new_bts: Vec<bt::Found>,
+    loads: Vec<downloads::Download>,
+    plugged: devices::Devices,
     /// What is being connected.
     busy: Option<String>,
     done: Arc<Mutex<Option<bool>>>,
@@ -265,6 +278,8 @@ fn make(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) -> Result<Rc<Re
         vpns: Vec::new(),
         bts: Vec::new(),
         new_bts: Vec::new(),
+        loads: Vec::new(),
+        plugged: Default::default(),
         busy: None,
         done: Arc::default(),
         apps: Vec::new(),
@@ -372,6 +387,14 @@ fn speed(bits: u64) -> String {
     }
 }
 
+fn time_left(s: u64) -> String {
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => format!("{} min", s.div_ceil(60)),
+        _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
 fn settings_page(k: Kind) -> &'static str {
     match k {
         Kind::Sound => "ms-settings:sound",
@@ -383,6 +406,8 @@ fn settings_page(k: Kind) -> &'static str {
         Kind::Session => "ms-settings:",
         Kind::Calendar => "ms-settings:dateandtime",
         Kind::Access => "ms-settings:easeofaccess-display",
+        Kind::Downloads => "ms-settings:",
+        Kind::Devices => "ms-settings:connecteddevices",
     }
 }
 
@@ -407,6 +432,7 @@ impl Applet {
         if kind == Kind::Bluetooth {
             bt::look(true);
         }
+        devices::WATCHED.store(kind == Kind::Devices, std::sync::atomic::Ordering::Relaxed);
         self.ui.set_password_label(tr(if kind == Kind::Bluetooth { "Enter the PIN of the device (often 0000 or 1234)" } else { "Enter the password or encryption key" }).into());
         self.ask();
         self.rows.set_vec(Vec::new());
@@ -422,6 +448,7 @@ impl Applet {
     fn close(&mut self) {
         if self.fly.open {
             bt::look(false);
+            devices::WATCHED.store(false, std::sync::atomic::Ordering::Relaxed);
             self.fly.closing();
             let _ = self.ui.hide();
             if let Some(s) = self.state.upgrade() {
@@ -480,6 +507,8 @@ impl Applet {
             Kind::Session => self.session(),
             Kind::Calendar => self.calendar(),
             Kind::Access => self.access(&slow),
+            Kind::Downloads => self.downloads(),
+            Kind::Devices => self.devices(),
         };
         let same_kinds = rows.len() == self.rows.row_count() && rows.iter().zip(self.rows.iter()).all(|(a, b)| a.kind == b.kind && a.id == b.id);
         if same_kinds {
@@ -776,6 +805,100 @@ impl Applet {
         ]
     }
 
+    fn downloads(&mut self) -> Vec<AppletRow> {
+        use downloads::State as S;
+        self.loads = downloads::list();
+        let size = |b: u64| crate::fsops::fmt_size(b);
+        let mut r = Vec::new();
+        for done in [false, true] {
+            let some: Vec<(usize, &downloads::Download)> = self.loads.iter().enumerate().filter(|(_, d)| (d.state == S::Done) == done).collect();
+            if some.is_empty() {
+                continue;
+            }
+            if !r.is_empty() {
+                r.push(line());
+            }
+            if done {
+                r.push(row(RIGHT, NO_LOADS, tr("Clear list")));
+            }
+            r.extend(some.into_iter().take(8).map(|(i, d)| {
+                let got = match d.total {
+                    _ if d.state == S::Done => size(d.got),
+                    Some(t) => trf("{} of {}", &[&size(d.got), &size(t)]),
+                    None => size(d.got),
+                };
+                let more = match d.state {
+                    S::Waiting => format!(" \u{2013} {}", tr("waiting")),
+                    S::Running if d.speed > 0.0 => format!(" \u{2013} {}/s{}", size(d.speed as u64), d.seconds_left().map(|s| format!(" \u{2013} {}", time_left(s))).unwrap_or_default()),
+                    _ => String::new(),
+                };
+                let sign = if done { "Ok" } else { "Download" };
+                AppletRow {
+                    sign: sign.into(),
+                    sub: format!("{got}{more}").into(),
+                    value: if done { -1 } else { d.part().map_or(2000, |p| (p * 1000.0) as i32) },
+                    on: d.state == S::Waiting,
+                    actions: crate::ui::list(vec!["Folder".into()]),
+                    ..row(BAR, LOAD + i as i32, &d.name)
+                }
+            }));
+        }
+        if r.is_empty() {
+            r.push(AppletRow { sign: "Download".into(), sign_size: 40.0, sub: tr("Files your browser downloads show up here.").into(), ..row(SIGN, 0, tr("No downloads")) });
+        }
+        r.extend([line(), row(ITEM, LOADS, tr("Open the Downloads folder"))]);
+        r
+    }
+
+    fn devices(&mut self) -> Vec<AppletRow> {
+        self.plugged = devices::now();
+        let d = &self.plugged;
+        let size = |b: u64| crate::fsops::fmt_size(b);
+        let used = |free: u64, total: u64| if total > 0 { 1000 - (free as f64 / total as f64 * 1000.0) as i32 } else { -1 };
+        let mut r: Vec<AppletRow> = d
+            .usb
+            .iter()
+            .enumerate()
+            .map(|(i, u)| AppletRow {
+                sign: "Drive".into(),
+                sub: if u.total > 0 { trf("{} free of {}", &[&size(u.free), &size(u.total)]).into() } else { "".into() },
+                value: used(u.free, u.total),
+                actions: crate::ui::list(vec!["Eject".into()]),
+                ..row(BAR, USB + i as i32, &u.name())
+            })
+            .collect();
+        for (i, p) in d.phones.iter().enumerate() {
+            if !r.is_empty() {
+                r.push(line());
+            }
+            let battery = p.battery.map(|b| format!(" \u{2013} {}", trf("battery {}%", &[&b]))).unwrap_or_default();
+            let room = if p.total > 0 { trf("{} free of {}", &[&size(p.free), &size(p.total)]) } else { tr("Phone").to_string() };
+            r.push(AppletRow {
+                sign: "Phone".into(),
+                sub: if p.locked { tr("Unlock it and allow file transfer.").into() } else { format!("{room}{battery}").into() },
+                value: if p.locked { -1 } else { used(p.free, p.total) },
+                actions: if p.locked { Default::default() } else { crate::ui::list(vec!["Folder".into()]) },
+                ..row(BAR, PHONE + i as i32, &p.name)
+            });
+            match d.job.as_ref().filter(|j| j.phone == p.name) {
+                Some(j) => r.push(AppletRow {
+                    sign: "Download".into(),
+                    sub: j.total.map_or(j.file.clone(), |t| format!("{} / {t} \u{2013} {}", j.done, j.file)).into(),
+                    value: j.total.map_or(2000, |t| (j.done * 1000 / t.max(1)) as i32),
+                    actions: crate::ui::list(vec!["Close".into()]),
+                    ..row(BAR, PHOTO_JOB, if j.total.is_some() { tr("Copying photos") } else { tr("Looking for photos…") })
+                }),
+                None if !p.locked && d.job.is_none() => r.push(AppletRow { indent: true, ..row(ITEM, PHOTOS + i as i32, tr("Copy new photos to this PC")) }),
+                None => {}
+            }
+        }
+        if r.is_empty() {
+            r.push(AppletRow { sign: "Drive".into(), sign_size: 40.0, ..row(SIGN, 0, tr("Nothing is plugged in")) });
+        }
+        r.extend([line(), row(ITEM, SETTINGS, tr("Device settings…"))]);
+        r
+    }
+
     fn access(&mut self, slow: &Slow) -> Vec<AppletRow> {
         use crate::shell::zoom;
         let switch = |id: i32, text: &str, on: bool| AppletRow { on, ..row(SWITCH, id, text) };
@@ -875,6 +998,32 @@ impl Applet {
                     let now = powermode::get();
                     slow.lock().unwrap_or_else(|p| p.into_inner()).mode = now;
                 });
+            }
+            LOADS => {
+                self.close_with(s);
+                win::spawn_self(dirs::download_dir().as_deref());
+            }
+            NO_LOADS => downloads::clear(),
+            PHOTO_JOB => {}
+            LOAD..USB => {
+                let Some(d) = self.loads.get((id - LOAD) as usize).cloned() else { return };
+                self.close_with(s);
+                if d.state == downloads::State::Done { win::shell_open(d.target.as_os_str()) } else { win::spawn_self(d.target.parent()) }
+            }
+            USB..PHONE => {
+                let Some(u) = self.plugged.usb.get((id - USB) as usize).cloned() else { return };
+                self.close_with(s);
+                win::spawn_self(Some(&u.root()));
+            }
+            PHONE..PHOTOS => {
+                let Some(p) = self.plugged.phones.get((id - PHONE) as usize).cloned() else { return };
+                self.close_with(s);
+                win::spawn_self(Some(&p.path));
+            }
+            PHOTOS..=6299 => {
+                if let Some(p) = self.plugged.phones.get((id - PHOTOS) as usize) {
+                    devices::bring_photos(p);
+                }
             }
             TOAST.. => {
                 let t = x.notifier.all().into_iter().find(|t| t.id as i32 == id - TOAST);
@@ -1031,6 +1180,18 @@ impl Applet {
     fn part(&mut self, s: &mut State, x: &mut Extras, id: i32, k: i32) {
         match id {
             PLAYER => x.media_do(s, k),
+            PHOTO_JOB => devices::stop_photos(),
+            LOAD..USB => {
+                let Some(d) = self.loads.get((id - LOAD) as usize).cloned() else { return };
+                self.close_with(s);
+                if d.state == downloads::State::Done { win::reveal(&d.target) } else { win::spawn_self(d.target.parent()) }
+            }
+            USB..PHONE => {
+                if let Some(u) = self.plugged.usb.get((id - USB) as usize) {
+                    x.eject(u.drive.clone());
+                }
+            }
+            PHONE..PHOTOS => self.clicked(s, x, id),
             NEW_DESKS => super::cosmic::set_new_desks(s, k == 0),
             PAIR_ASK => bt::answer(if k == 1 { bt::Answer::Yes } else { bt::Answer::No }),
             ENDING if self.ending.is_some() => {

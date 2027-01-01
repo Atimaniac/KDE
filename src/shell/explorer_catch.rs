@@ -69,7 +69,7 @@ fn explorer_windows() -> Vec<isize> {
 /// Delfin owns the taskbar (it is the shell), so stray Explorer windows are
 /// programs asking to show a folder.
 fn we_are_shell() -> bool {
-    super::win::find_class("Shell_TrayWnd").is_some_and(|h| super::win::pid_of(h) == std::process::id())
+    !super::win::explorer_running() && super::win::find_class("Shell_TrayWnd").is_some_and(|h| super::win::pid_of(h) == std::process::id())
 }
 
 static WATCHER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();

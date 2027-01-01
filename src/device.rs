@@ -206,6 +206,34 @@ pub fn portable() -> Vec<(String, PathBuf)> {
     list(Path::new(ROOT)).map(|v| v.into_iter().filter(|e| is_device(&e.path)).map(|e| (e.name, e.path)).collect()).unwrap_or_default()
 }
 
+/// (free, in all) of a storage of a phone.
+pub fn room(p: &Path) -> Option<(u64, u64)> {
+    use windows::Win32::Storage::EnhancedStorage::{PKEY_Capacity, PKEY_FreeSpace};
+    let i = item_of(p)?.cast::<IShellItem2>().ok()?;
+    unsafe { Some((i.GetUInt64(&PKEY_FreeSpace).ok()?, i.GetUInt64(&PKEY_Capacity).ok().filter(|t| *t > 0)?)) }
+}
+
+/// How full the battery of a phone is, in percent.
+pub fn battery(p: &Path) -> Option<u32> {
+    use windows::Win32::Devices::PortableDevices::*;
+    com();
+    // The shell's name of it is "::{This PC}\\\?\usb#vid_…": the device's own name is the end.
+    let name = shell_name(p)?;
+    let id = HSTRING::from(&name[name.find(r"\\?\")?..]);
+    unsafe {
+        let client: IPortableDeviceValues = CoCreateInstance(&PortableDeviceValues, None, CLSCTX_ALL).ok()?;
+        client.SetUnsignedIntegerValue(&WPD_CLIENT_DESIRED_ACCESS, 0x8000_0000 /* GENERIC_READ */).ok()?;
+        let d: IPortableDevice = CoCreateInstance(&PortableDeviceFTM, None, CLSCTX_ALL).ok()?;
+        d.Open(&id, &client).ok()?;
+        let keys: IPortableDeviceKeyCollection = CoCreateInstance(&PortableDeviceKeyCollection, None, CLSCTX_ALL).ok()?;
+        keys.Add(&WPD_DEVICE_POWER_LEVEL).ok()?;
+        let values = d.Content().ok()?.Properties().ok()?.GetValues(windows::core::w!("DEVICE"), &keys).ok();
+        let level = values.and_then(|v| v.GetUnsignedIntegerValue(&WPD_DEVICE_POWER_LEVEL).ok());
+        let _ = d.Close();
+        level.filter(|l| *l <= 100)
+    }
+}
+
 // ---------------------------------------------------------------- copying
 
 /// Hears from the shell how far its copying is, for the bar at the bottom of

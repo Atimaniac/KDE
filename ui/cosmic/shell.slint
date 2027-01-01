@@ -18,11 +18,16 @@ export struct TaskItem {
     active: bool,       // the window in front
     running: bool,      // has at least one window
     count: int,         // windows grouped under a pin
+    progress: float,    // of a download or the like: 0..1; -1 nothing, 2 nobody knows how far
+    progress-kind: int, // 0 goes on, 1 something went wrong, 2 paused
+    badge: image,       // over the icon: unread messages and such
+    has-badge: bool,
 }
 
 export struct TrayItem {
     id: int,
     tip: string,
+    own-tip: bool,      // the program shows something itself
     icon: image,
 }
 
@@ -96,6 +101,25 @@ component Applet inherits Rectangle {
     @children
 }
 
+// How far something is: along the bottom of an icon.
+export component Progress inherits Rectangle {
+    in property <float> part;           // 2: nobody knows
+    in property <int> kind;
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.dim.with-alpha(0.5);
+    clip: true;
+    property <color> ink: root.kind == 1 ? Theme.danger : root.kind == 2 ? #ffad00 : Theme.accent;
+    if root.part <= 1: Rectangle { x: 0; width: parent.width * Math.clamp(root.part, 0, 1); border-radius: 2px; background: root.ink; }
+    if root.part > 1: Rectangle {
+        property <float> t: mod(animation-tick() / 1.4s, 1);
+        x: (parent.width + self.width) * self.t - self.width;
+        width: parent.width * 0.4;
+        border-radius: 2px;
+        background: root.ink;
+    }
+}
+
 component TextApplet inherits Applet {
     in property <string> text;
     label: root.text;
@@ -161,6 +185,15 @@ component Wing inherits HorizontalLayout {
     callback apps();
     callback clock-left();
     callback tray-click(int, int);
+    callback tray-hover(int, length, length, bool);     // where it is, how wide
+    callback tray-place(int, length, length);
+    in property <float> loading;         // downloads: -1 none, 0..1, 2 nobody knows how far
+    in property <bool> downloads;        // there are some, or were
+    in property <bool> devices;          // something is plugged in
+    in property <string> downloads-text;
+    in property <string> devices-text;
+    callback downloads-left();
+    callback devices-left();
     callback tray-toggle();
     callback tray-choose();
     callback kbd-left();
@@ -279,13 +312,46 @@ component Wing inherits HorizontalLayout {
             for i in root.tray: Applet {
                 width: root.icon + 16px;
                 label: i.tip;
-                hover(on) => { root.hover(0, i.tip, self.absolute-position.x + self.width / 2, on); }
+                property <length> at: self.absolute-position.x;
+                init => { root.tray-place(i.id, self.at, self.width); }
+                changed at => { root.tray-place(i.id, self.at, self.width); }
+                hover(on) => {
+                    root.tray-hover(i.id, self.absolute-position.x, self.width, on);
+                    if !i.own-tip {
+                        root.hover(0, i.tip, self.absolute-position.x + self.width / 2, on);
+                    }
+                }
                 left => { root.tray-click(i.id, 0); }
                 right => { root.tray-click(i.id, 1); }
                 double => { root.tray-click(i.id, 2); }
                 middle => { root.tray-click(i.id, 3); }
                 Image { width: root.icon; height: root.icon; source: i.icon; image-rendering: smooth; }
             }
+        }
+        if name == "Downloads" && (root.status && root.downloads): IconApplet {
+            icon: root.icon;
+            pad: root.pad;
+            label: root.downloads-text;
+            hover(on) => { root.hover(0, root.downloads-text, self.absolute-position.x + self.width / 2, on); }
+            watch: root.popup-open && root.opened != 9;
+            rested => { root.opened = 9; root.downloads-left(); }
+            right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
+            left => { root.opened = 9; root.downloads-left(); }
+            Sign { name: "Download"; size: root.icon; ink: Theme.text; }
+            if root.loading >= 0: Progress { y: parent.height - self.height - 2px; width: root.icon + 8px; height: 3px; part: root.loading; }
+        }
+        if name == "Devices" && (root.status && root.devices): IconApplet {
+            icon: root.icon;
+            pad: root.pad;
+            label: root.devices-text;
+            hover(on) => { root.hover(0, root.devices-text, self.absolute-position.x + self.width / 2, on); }
+            watch: root.popup-open && root.opened != 10;
+            rested => { root.opened = 10; root.devices-left(); }
+            right => { root.configure(name); }
+            loose: true; dragged(x) => { root.dragged(name, x); } dropped(x) => { root.dropped(name, x); }
+            left => { root.opened = 10; root.devices-left(); }
+            Sign { name: "Drive"; size: root.icon; ink: Theme.text; }
         }
         if name == "Tiling" && (root.status): IconApplet {
             icon: root.icon;
@@ -422,6 +488,15 @@ export component CosmicBar inherits Rectangle {
     callback apps();
     callback clock-left();
     callback tray-click(int, int);
+    callback tray-hover(int, length, length, bool);     // where it is, how wide
+    callback tray-place(int, length, length);
+    in property <float> loading;         // downloads: -1 none, 0..1, 2 nobody knows how far
+    in property <bool> downloads;        // there are some, or were
+    in property <bool> devices;          // something is plugged in
+    in property <string> downloads-text;
+    in property <string> devices-text;
+    callback downloads-left();
+    callback devices-left();
     callback tray-toggle();
     callback tray-choose();
     callback kbd-left();
@@ -485,6 +560,15 @@ export component CosmicBar inherits Rectangle {
         apps => { root.apps(); }
         clock-left => { root.clock-left(); }
         tray-click(a, b) => { root.tray-click(a, b); }
+        tray-hover(a, b, c, d) => { root.tray-hover(a, b, c, d); }
+        tray-place(a, b, c) => { root.tray-place(a, b, c); }
+        loading: root.loading;
+        downloads: root.downloads;
+        devices: root.devices;
+        downloads-text: root.downloads-text;
+        devices-text: root.devices-text;
+        downloads-left => { root.downloads-left(); }
+        devices-left => { root.devices-left(); }
         tray-toggle => { root.tray-toggle(); }
         tray-choose => { root.tray-choose(); }
         kbd-left => { root.kbd-left(); }
@@ -547,6 +631,15 @@ export component CosmicBar inherits Rectangle {
         apps => { root.apps(); }
         clock-left => { root.clock-left(); }
         tray-click(a, b) => { root.tray-click(a, b); }
+        tray-hover(a, b, c, d) => { root.tray-hover(a, b, c, d); }
+        tray-place(a, b, c) => { root.tray-place(a, b, c); }
+        loading: root.loading;
+        downloads: root.downloads;
+        devices: root.devices;
+        downloads-text: root.downloads-text;
+        devices-text: root.devices-text;
+        downloads-left => { root.downloads-left(); }
+        devices-left => { root.devices-left(); }
         tray-toggle => { root.tray-toggle(); }
         tray-choose => { root.tray-choose(); }
         kbd-left => { root.kbd-left(); }
@@ -609,6 +702,15 @@ export component CosmicBar inherits Rectangle {
         apps => { root.apps(); }
         clock-left => { root.clock-left(); }
         tray-click(a, b) => { root.tray-click(a, b); }
+        tray-hover(a, b, c, d) => { root.tray-hover(a, b, c, d); }
+        tray-place(a, b, c) => { root.tray-place(a, b, c); }
+        loading: root.loading;
+        downloads: root.downloads;
+        devices: root.devices;
+        downloads-text: root.downloads-text;
+        devices-text: root.devices-text;
+        downloads-left => { root.downloads-left(); }
+        devices-left => { root.devices-left(); }
         tray-toggle => { root.tray-toggle(); }
         tray-choose => { root.tray-choose(); }
         kbd-left => { root.kbd-left(); }
@@ -656,6 +758,10 @@ component DockIcon inherits Applet {
     in property <bool> mini;        // a minimised window: its picture, its icon in the corner
     in property <image> picture;
     in property <bool> has-picture;
+    in property <float> progress: -1;
+    in property <int> progress-kind;
+    in property <image> badge;
+    in property <bool> has-badge;
     property <float> ratio: root.picture.width > 0 ? root.picture.height / root.picture.width : 1;
     property <length> dot: 4px;
     property <length> mark: root.windows > 1 ? 12px : root.dot;
@@ -688,6 +794,20 @@ component DockIcon inherits Applet {
         border-radius: Theme.r-s;
         background: Theme.faint;
         Text { text: root.letter; color: Theme.text; font-size: parent.width / 2; }
+    }
+    if root.progress >= 0: Progress {
+        y: (parent.height + root.size) / 2 - self.height - 1px;
+        width: root.size - 4px;
+        part: root.progress;
+        kind: root.progress-kind;
+    }
+    if root.has-badge: Image {
+        x: (parent.width + root.size) / 2 - self.width + 2px;
+        y: (parent.height - root.size) / 2 - 2px;
+        width: root.size * 0.42;
+        height: self.width;
+        source: root.badge;
+        image-rendering: smooth;
     }
     if root.windows > 0: Rectangle {
         x: root.side == 1 ? 3px : root.side == 2 ? parent.width - 3px - self.width : (parent.width - self.width) / 2;
@@ -807,6 +927,10 @@ export component CosmicDock inherits Window {
         label: t.title;
         selected: t.active;
         windows: t.running ? t.count : 0;
+        progress: t.progress;
+        progress-kind: t.progress-kind;
+        badge: t.badge;
+        has-badge: t.has-badge;
         hover(on) => { root.hover(t.id, "", self.at + root.step / 2, on); }
         // On top of the applet's own: a press that moves 16 pixels is a drag.
         grab := TouchArea {

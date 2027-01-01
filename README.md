@@ -29,8 +29,8 @@ if you like. It is in English and Polish. Use the whole desktop, or only the fil
 Every window is made with [Slint](https://slint.dev), drawn by the processor: no graphics memory is
 taken. (The desktop itself, the wallpaper with its icons, is a plain Windows window.)
 
-Next to Explorer the panel runs in a test mode: Explorer keeps the notification area, the work area, its
-virtual desktops and the Windows key. Without Explorer the panel takes them over.
+Next to Explorer the panel runs in a test mode: both show the icons of the notification area, and Explorer keeps
+the work area, its virtual desktops and the Windows key. Without Explorer the panel takes them over.
 
 ## Desktop shell (no Windows Explorer)
 
@@ -58,7 +58,7 @@ virtual desktops and the Windows key. Without Explorer the panel takes them over
   Open With…, Run as administrator, Cut / Copy, Paste Into Folder, Copy Location, archives, Create Shortcut,
   Rename (F2), Trash and Properties; right-click the wallpaper for a new folder or text document and Paste.
   Ctrl+C / Ctrl+X / Ctrl+V work there too.
-- **System tray** (notification area) (takes over as soon as Explorer is closed, also while the shell runs) that works like Explorer's: programs such as Steam,
+- **System tray** (notification area) (beside Explorer too: what programs say is passed on to it, so both show the same icons) that works like Explorer's: programs such as Steam,
   Discord or OneDrive show their icons, can hide to the tray when minimized, and get left / right /
   double / middle clicks and their context menus. Tooltips, balloon notifications; the icons sit behind a **^**
   (a right click on it chooses the ones that stay on the panel). Already-running programs re-add their icons when the shell starts.
@@ -161,6 +161,13 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
   notifications by program, tiling, calendar, session (restart and shut down ask first)
 - **screenshots** (`PrtScn`, `Win+Shift+S`): the screen stands still; take a part (pull its edges and corners, or move
   it), a window, or a whole monitor, to the clipboard, Pictures or Documents (files are copied as well)
+- **downloads**: a button with a progress bar appears on the panel while a browser (Chrome, Edge, Firefox and their
+  relatives) is loading something; its pop-up shows each file with size, speed and time left, and a notification
+  says when it is there. Browsers are only read, never changed
+- **progress on the dock**: what a program shows on its taskbar button (copying, loading, an error, a badge with
+  a count) is shown on its icon here, and Delfin's own copying does the same
+- **USB drives and phones**: a button with the room left on each drive, which opens or ejects it; phones with their
+  battery and room, their files, and *Copy new photos*, which brings only what isn't in Pictures yet
 - new **notifications** below the clock, up to three at once, and COSMIC's indicator for the volume and the keyboard
   layout
 - the **menu of a window** (`Alt+Space`, or `Win` and a right click): stack, float, full screen, a screenshot of it,

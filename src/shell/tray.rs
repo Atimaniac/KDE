@@ -4,6 +4,10 @@
 //! class `Shell_TrayWnd` and sends it a WM_COPYDATA message. Explorer normally
 //! owns that window; in shell mode we create it ourselves, decode the messages
 //! the same way Explorer does, and send mouse clicks back to the program.
+//!
+//! Beside Explorer there are two such windows. Programs find the one that is
+//! higher up: ours is kept there, and hands everything on to Explorer's, so
+//! both show the same icons.
 
 use super::win::{icon_rgba, pid_of, wide};
 use std::ffi::c_void;
@@ -38,6 +42,14 @@ const NIN_SELECT: u32 = 0x0400;
 pub const NIN_BALLOONTIMEOUT: u32 = 0x0404;
 pub const NIN_BALLOONUSERCLICK: u32 = 0x0405;
 const WM_CONTEXTMENU: u32 = 0x007B;
+const NIN_POPUPOPEN: u32 = 0x0406;
+const NIN_POPUPCLOSE: u32 = 0x0407;
+const NIF_SHOWTIP: u32 = 0x80;
+
+/// A property of our `Shell_TrayWnd`: tells it from Explorer's.
+pub const OURS: &str = "DelfinTray";
+/// Where the panel's icons are (screen pixels), and the edge it is on (as Windows numbers them).
+pub static PLACE: Mutex<([i32; 4], u32)> = Mutex::new(([0; 4], 3));
 
 /// NOTIFYICONDATAW as it travels inside WM_COPYDATA: handles are always
 /// 32-bit, whatever the bitness of the sending program.
@@ -87,6 +99,8 @@ pub struct TrayIcon {
     pub hidden: bool,
     pub icon: Option<(usize, usize, Arc<Vec<u8>>)>,
     pub icon_gen: u64,
+    /// It shows something of its own when the pointer is on it.
+    pub own_tip: bool,
 }
 
 #[derive(Clone)]
@@ -129,11 +143,18 @@ fn apply(ic: &mut TrayIcon, nid: &NotifyIconData32, gen: &mut u64) {
     if nid.flags & NIF_ICON != 0 {
         // Copy the pixels now: the program may destroy the icon right after.
         *gen += 1;
-        ic.icon = icon_rgba(handle(nid.hicon)).map(|(w, h, px)| (w, h, Arc::new(px)));
+        // (Without a readable picture: that of the program, so its menu stays within reach.)
+        ic.icon = icon_rgba(handle(nid.hicon))
+            .or_else(|| {
+                let exe = (nid.hicon != 0).then(|| super::win::window_exe(ic.hwnd))??;
+                super::win::file_icon_rgba(&exe, false)
+            })
+            .map(|(w, h, px)| (w, h, Arc::new(px)));
         ic.icon_gen = *gen;
     }
     if nid.flags & NIF_TIP != 0 {
         ic.tip = wstr(&nid.tip);
+        ic.own_tip = nid.flags & NIF_SHOWTIP == 0;
     }
     if nid.flags & NIF_STATE != 0 && nid.state_mask & NIS_HIDDEN != 0 {
         ic.hidden = nid.state & NIS_HIDDEN != 0;
@@ -171,7 +192,11 @@ unsafe fn handle_notify(cds: &CopyData) -> bool {
     let ok = match td.message {
         NIM_ADD => {
             match pos {
-                Some(p) => apply(&mut st.icons[p], &nid, &mut st.gen),
+                Some(p) => {
+                    // (An icon with a name of its own, from a program that was started again.)
+                    (st.icons[p].hwnd, st.icons[p].uid) = (hwnd, nid.uid);
+                    apply(&mut st.icons[p], &nid, &mut st.gen)
+                }
                 None => {
                     let mut ic = TrayIcon {
                         hwnd,
@@ -183,6 +208,7 @@ unsafe fn handle_notify(cds: &CopyData) -> bool {
                         hidden: false,
                         icon: None,
                         icon_gen: 0,
+                        own_tip: false,
                     };
                     apply(&mut ic, &nid, &mut st.gen);
                     st.icons.push(ic);
@@ -311,12 +337,124 @@ unsafe fn icon_rect_query(cds: &CopyData) -> LRESULT {
     }
 }
 
+/// `SHAppBarMessage` as it travels: APPBARDATA with 32-bit handles and a
+/// 64-bit lParam, the message, and where the answer goes.
+#[repr(C, packed(4))] // (that memory isn't at a multiple of eight)
+#[derive(Clone, Copy)]
+struct BarData {
+    size: u32,
+    hwnd: u32,
+    callback: u32,
+    edge: u32,
+    rc: [i32; 4],
+    lparam: i64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct BarMessage {
+    data: BarData,
+    message: u32,
+    _pad: u32,
+    shared: i64,
+    pid: u32,
+    _pad2: u32,
+}
+
+/// Programs ask where the taskbar is, to put their windows beside it.
+unsafe fn bar_message(cds: &CopyData, other: isize) -> LRESULT {
+    // (By name: which library they are in differs from one Windows to the next.)
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    let f = |name: &[u8]| {
+        ["shlwapi.dll", "shell32.dll"].iter().find_map(|d| {
+            let dll = LoadLibraryW(wide(d).as_ptr());
+            if dll.is_null() { None } else { GetProcAddress(dll, name.as_ptr()) }
+        })
+    };
+    let (Some(a), Some(b), Some(c), Some(d)) = (f(b"SHAllocShared\0"), f(b"SHFreeShared\0"), f(b"SHLockShared\0"), f(b"SHUnlockShared\0")) else { return 0 };
+    #[allow(non_snake_case)]
+    let SHAllocShared: unsafe extern "system" fn(*const c_void, u32, u32) -> *mut c_void = std::mem::transmute(a);
+    #[allow(non_snake_case)]
+    let SHFreeShared: unsafe extern "system" fn(*mut c_void, u32) -> i32 = std::mem::transmute(b);
+    #[allow(non_snake_case)]
+    let SHLockShared: unsafe extern "system" fn(*mut c_void, u32) -> *mut c_void = std::mem::transmute(c);
+    #[allow(non_snake_case)]
+    let SHUnlockShared: unsafe extern "system" fn(*mut c_void) -> i32 = std::mem::transmute(d);
+    let mut m = std::ptr::read_unaligned(cds.lp_data as *const BarMessage);
+    let shared = m.shared as isize as *mut c_void;
+    match m.message {
+        // ABM_GETSTATE: always on top, doesn't hide
+        4 if other == 0 => 2,
+        // ABM_GETTASKBARPOS
+        5 => {
+            let p = SHLockShared(shared, m.pid) as *mut BarData;
+            if p.is_null() {
+                return 0;
+            }
+            let (rc, edge) = *PLACE.lock().unwrap_or_else(|p| p.into_inner());
+            (*p).rc = rc;
+            (*p).edge = edge;
+            (*p).hwnd = super::win::find_class("Shell_TrayWnd").unwrap_or(0) as u32;
+            SHUnlockShared(p as _);
+            1
+        }
+        // ABM_QUERYPOS, ABM_SETPOS: the answer lies in memory that only its
+        // receiver may open. Explorer gets a copy of its own.
+        2 | 3 if other != 0 => {
+            let p = SHLockShared(shared, m.pid) as *mut BarData;
+            if p.is_null() {
+                return 0;
+            }
+            let pid = pid_of(other);
+            let copy = SHAllocShared(p as _, std::mem::size_of::<BarData>() as u32, pid);
+            m.shared = copy as isize as i64;
+            m.pid = pid;
+            let out = CopyData { dw_data: 0, cb_data: std::mem::size_of::<BarMessage>() as u32, lp_data: &m as *const _ as *const c_void };
+            let r = hand_on(other, 0x004A, 0, &out as *const _ as isize);
+            let q = SHLockShared(copy, pid) as *const BarData;
+            if !q.is_null() {
+                *p = *q;
+                SHUnlockShared(q as _);
+            }
+            SHFreeShared(copy, pid);
+            SHUnlockShared(p as _);
+            r
+        }
+        _ if other != 0 => hand_on(other, 0x004A, 0, cds as *const _ as isize),
+        // ABM_NEW, REMOVE, QUERYPOS, SETPOS, ACTIVATE, WINDOWPOSCHANGED
+        0..=3 | 6 | 9 => 1,
+        _ => 0,
+    }
+}
+
+/// To Explorer's window; not longer than it takes a program that hangs to be noticed.
+unsafe fn hand_on(other: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageTimeoutW;
+    let mut r = 0usize;
+    SendMessageTimeoutW(other as HWND, msg, wparam, lparam, 2 /* SMTO_ABORTIFHUNG */, 1500, &mut r);
+    r as LRESULT
+}
+
+/// Explorer's buttons show progress as well.
+unsafe fn tell_explorer(msg: u32, wparam: WPARAM, lparam: LPARAM) {
+    let other = super::win::explorer_tray();
+    if other != 0 {
+        let band = windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(other as HWND, wide("TaskbandHWND").as_ptr());
+        if !band.is_null() {
+            SendNotifyMessageW(band as HWND, msg, wparam, lparam);
+        }
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // Shell hook: keyboards whose volume / media keys send WM_APPCOMMAND
     // (instead of a key) reach the shell this way once the focused window
     // doesn't handle them. Explorer reacts to them; without it, Delfin does.
     static SHELLHOOK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     let shellhook = *SHELLHOOK.get_or_init(|| RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()));
+    if msg == shellhook && wparam == 5 && super::win::explorer_running() {
+        return 0; // Explorer answers
+    }
     if msg == shellhook && wparam == 5 {
         // HSHELL_GETMINRECT: Windows is about to draw a window going down
         // to the taskbar or coming up from it, and asks where its button is.
@@ -360,7 +498,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
         }
     }
-    if msg == shellhook && wparam == 12 {
+    if msg == shellhook && wparam == 12 && !super::win::explorer_running() {
         // HSHELL_APPCOMMAND: the command is in the high word of lParam.
         let cmd = ((lparam as u32 >> 16) & 0x0FFF) as u16;
         if super::win::app_command(cmd) {
@@ -370,13 +508,40 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     if msg == 0x004A {
         // WM_COPYDATA: 0 = app bar, 1 = notify icon, 3 = icon position query
         let cds = &*(lparam as *const CopyData);
+        let other = super::win::explorer_tray();
+        if cds.dw_data == 0 && !cds.lp_data.is_null() && cds.cb_data as usize == std::mem::size_of::<BarMessage>() {
+            return bar_message(cds, other);
+        }
         if cds.dw_data == 1 && !cds.lp_data.is_null() && cds.cb_data >= 32 {
-            return handle_notify(cds) as LRESULT;
+            let ok = handle_notify(cds);
+            // (To Explorer it is new or known as it pleases: our answer counts.)
+            return (ok | (other != 0 && hand_on(other, msg, wparam, lparam) != 0)) as LRESULT;
         }
         if cds.dw_data == 3 && !cds.lp_data.is_null() && cds.cb_data >= 20 {
-            return icon_rect_query(cds);
+            let r = icon_rect_query(cds);
+            return if r == 0 && other != 0 { hand_on(other, msg, wparam, lparam) } else { r };
+        }
+        return if other != 0 { hand_on(other, msg, wparam, lparam) } else { 0 };
+    }
+    // What programs say about their buttons.
+    if (0x0400..0x0400 + 100).contains(&msg) {
+        if super::taskbar::message(msg, wparam as isize, lparam) {
+            tell_explorer(msg, wparam, lparam);
         }
         return 0;
+    }
+    match msg {
+        // WM_DEVICECHANGE: something was plugged in or pulled out.
+        0x0219 => {
+            super::usb::CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+            return 1;
+        }
+        // WM_TIMER: programs must find ours first.
+        0x0113 => {
+            stay_on_top(hwnd);
+            return 0;
+        }
+        _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
@@ -429,6 +594,21 @@ unsafe fn set_taskman_window(hwnd: HWND) {
     }
 }
 
+unsafe fn stay_on_top(hwnd: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetWindowPos, HWND_TOPMOST};
+    if FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) != hwnd {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, 0x1 | 0x2 | 0x10); // NOSIZE | NOMOVE | NOACTIVATE
+    }
+}
+
+/// Explorer is gone: what only its one successor may be.
+pub fn take_over() {
+    if let Some(h) = super::win::find_class("Shell_TrayWnd") {
+        unsafe { set_taskman_window(h as HWND) };
+        super::win::hide_parked_minimized();
+    }
+}
+
 /// Create the hidden `Shell_TrayWnd` window on its own thread. `wake` runs
 /// there after every change.
 pub fn start(wake: Box<dyn Fn() + Send + Sync>) -> Shared {
@@ -467,16 +647,35 @@ pub fn start(wake: Box<dyn Fn() + Send + Sync>) -> Shared {
             hinst,
             null(),
         );
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetPropW, SetTimer};
+        SetPropW(hwnd, wide(OURS).as_ptr(), 1 as _);
+        // `ITaskbarList` sends to the window this names.
+        SetPropW(hwnd, wide("TaskbandHWND").as_ptr(), hwnd as _);
+        // (Some programs look for the notification area in it.)
+        let inner = wide("TrayNotifyWnd");
+        let notify = WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: hinst, lpszClassName: inner.as_ptr(), ..std::mem::zeroed() };
+        RegisterClassW(&notify);
+        CreateWindowExW(0, inner.as_ptr(), null(), 0x4000_0000 /* WS_CHILD */, 0, 0, 0, 0, hwnd, null_mut(), hinst, null());
+        stay_on_top(hwnd);
+        SetTimer(hwnd, 1, 1000, None);
+        let beside = super::win::explorer_running();
         // Let sandboxed / low-integrity programs reach us.
         // Like Explorer: register as the "task manager" window. Only then does
         // Windows honour ARW_HIDE and keep minimised windows off-screen instead
         // of parking them as little title bars above the panel.
-        set_taskman_window(hwnd);
+        if !beside {
+            set_taskman_window(hwnd);
+        }
         RegisterShellHookWindow(hwnd);
-        crate::shell::win::hide_parked_minimized();
+        if !beside {
+            crate::shell::win::hide_parked_minimized();
+        }
         let taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
         ChangeWindowMessageFilterEx(hwnd, 0x004A, 1, null_mut());
         ChangeWindowMessageFilterEx(hwnd, taskbar_created, 1, null_mut());
+        for m in [super::taskbar::PROGRESS_VALUE, super::taskbar::PROGRESS_STATE, super::taskbar::OVERLAY] {
+            ChangeWindowMessageFilterEx(hwnd, m, 1, null_mut());
+        }
         let _ = tx.send(());
         // Ask programs that are already running to add their icons again.
         SendNotifyMessageW(
@@ -503,6 +702,8 @@ pub enum Click {
     Right,
     Middle,
     Hover,
+    /// The pointer left it.
+    Leave,
 }
 
 fn makelong(lo: i32, hi: i32) -> u32 {
@@ -539,7 +740,7 @@ pub fn post(hwnd: isize, uid: u32, callback: u32, version: u32, m: u32, anchor: 
 
 /// Send a click on a tray icon, the way Explorer does.
 pub fn click(ic: &TrayIcon, kind: Click, anchor: (i32, i32)) {
-    if kind != Click::Hover {
+    if !matches!(kind, Click::Hover | Click::Leave) {
         // Allow the program to bring its window / menu to the front.
         unsafe {
             AllowSetForegroundWindow(pid_of(ic.hwnd));
@@ -569,6 +770,16 @@ pub fn click(ic: &TrayIcon, kind: Click, anchor: (i32, i32)) {
             p(0x0207);
             p(0x0208);
         }
-        Click::Hover => p(0x0200), // WM_MOUSEMOVE
+        Click::Hover => {
+            p(0x0200); // WM_MOUSEMOVE
+            if ic.version >= 4 {
+                p(NIN_POPUPOPEN);
+            }
+        }
+        Click::Leave => {
+            if ic.version >= 4 {
+                p(NIN_POPUPCLOSE);
+            }
+        }
     }
 }

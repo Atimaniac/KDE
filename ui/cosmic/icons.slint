@@ -480,6 +480,28 @@ export component PinIcon inherits Rectangle {
     Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M15.0002 6.00005L10.0002 1.00005C9.41456 1.78094 9.28025 2.77402 9.57382 3.64853L5.6855 6.37035C4.65291 5.82155 3.35923 5.91287 2.40349 6.67747L2 7.00027L5.00016 10.0001L2.50023 12.5C2.22408 12.7762 2.22408 13.2239 2.50023 13.5C2.77637 13.7762 3.22408 13.7762 3.50023 13.5L6.00021 11.0001L9.00049 14L9.32307 13.5968C10.0876 12.641 10.1788 11.3473 9.62996 10.3147L12.3517 6.42645C13.2263 6.72002 14.2193 6.58572 15.0002 6.00005Z"; }
 }
 
+export component DownloadIcon inherits Rectangle {
+    in property <color> ink;
+    width: 16px;
+    height: 16px;
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M10 0V6H12.5L8 13L3.5 6H6V0H10Z"; }
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M3 14C2.73478 14 2.48043 14.1054 2.29289 14.2929C2.10536 14.4804 2 14.7348 2 15C2 15.2652 2.10536 15.5196 2.29289 15.7071C2.48043 15.8946 2.73478 16 3 16H13C13.2652 16 13.5196 15.8946 13.7071 15.7071C13.8946 15.5196 14 15.2652 14 15C14 14.7348 13.8946 14.4804 13.7071 14.2929C13.5196 14.1054 13.2652 14 13 14H3Z"; }
+}
+
+export component DriveIcon inherits Rectangle {
+    in property <color> ink;
+    width: 16px;
+    height: 16px;
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M3 1.03003C3 1.03003 1 1.03003 1 3.03003V13.03C1 13.03 1 15.03 3 15.03H13C13 15.03 15 15.03 15 13.03V3.03003C15 1.03003 13 1.03003 13 1.03003H3ZM5 9.03003H11V11.03H5V9.03003ZM8 4.53003L11 8.03003H5L8 4.53003Z"; }
+}
+
+export component EjectIcon inherits Rectangle {
+    in property <color> ink;
+    width: 16px;
+    height: 16px;
+    Path { width: root.width; height: root.height; viewbox-width: 16; viewbox-height: 16; fill: root.ink; commands: "M8 3.46002C7.85866 3.45998 7.71891 3.48991 7.58998 3.54783C7.46104 3.60574 7.34585 3.69033 7.252 3.79602L3.658 7.39002C3.53048 7.53337 3.44707 7.7105 3.41781 7.90011C3.38855 8.08972 3.41467 8.28376 3.49304 8.45888C3.57142 8.634 3.6987 8.78276 3.85959 8.88727C4.02049 8.99179 4.20814 9.04761 4.4 9.04802L4.402 9.05202H11.602C11.7888 9.05213 11.972 8.99991 12.1306 8.90126C12.2893 8.80261 12.4171 8.66148 12.4997 8.49388C12.5822 8.32628 12.6162 8.1389 12.5977 7.95299C12.5792 7.76708 12.509 7.59007 12.395 7.44202L8.75 3.79702H8.746C8.65246 3.6914 8.53763 3.60677 8.40906 3.54869C8.28049 3.49061 8.14108 3.46039 8 3.46002ZM4 11.052C3.73478 11.052 3.48043 11.1574 3.29289 11.3449C3.10536 11.5325 3 11.7868 3 12.052C3 12.3172 3.10536 12.5716 3.29289 12.7591C3.48043 12.9467 3.73478 13.052 4 13.052H12C12.2652 13.052 12.5196 12.9467 12.7071 12.7591C12.8946 12.5716 13 12.3172 13 12.052C13 11.7868 12.8946 11.5325 12.7071 11.3449C12.5196 11.1574 12.2652 11.052 12 11.052H4Z"; }
+}
+
 export component Battery100Icon inherits Rectangle {
     in property <color> ink;
     width: 16px;
@@ -634,6 +656,9 @@ export component Sign inherits Rectangle {
     if root.name == "Vpn": VpnIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Access": AccessIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Pin": PinIcon { width: root.size; height: root.size; ink: root.ink; }
+    if root.name == "Download": DownloadIcon { width: root.size; height: root.size; ink: root.ink; }
+    if root.name == "Drive": DriveIcon { width: root.size; height: root.size; ink: root.ink; }
+    if root.name == "Eject": EjectIcon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Battery100": Battery100Icon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Charging100": Charging100Icon { width: root.size; height: root.size; ink: root.ink; }
     if root.name == "Battery80": Battery80Icon { width: root.size; height: root.size; ink: root.ink; }

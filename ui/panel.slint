@@ -3,7 +3,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Backdrop, Theme } from "theme.slint";
-import { TaskItem, TrayItem, CosmicBar } from "cosmic/shell.slint";
+import { TaskItem, TrayItem, CosmicBar, Progress } from "cosmic/shell.slint";
 export { TaskItem, TrayItem }
 export { CosmicShot, ShotWindow } from "cosmic/screenshot.slint";
 export { CosmicToasts, CosmicOsd, CosmicMode, CosmicApplet, AppletRow, AppletDay } from "cosmic/applets.slint";
@@ -205,6 +205,15 @@ export component Panel inherits Window {
     callback task-middle(int);
     callback task-right(int);
     callback task-placed(int, length, length);  // a task's button: its id, left edge and width
+    callback tray-hover(int, length, length, bool);
+    callback tray-place(int, length, length);
+    in property <float> loading: -1;
+    in property <bool> downloads;
+    in property <bool> devices;
+    in property <string> downloads-text;
+    in property <string> devices-text;
+    callback downloads-left();
+    callback devices-left();
     callback tray-click(int, int);   // id, kind: 0 left, 1 right, 2 double, 3 middle
     callback kbd-left();
     callback net-left();
@@ -275,6 +284,15 @@ export component Panel inherits Window {
         apps => { root.apps(); }
         clock-left => { root.clock-left(); }
         tray-click(id, kind) => { root.tray-click(id, kind); }
+        tray-hover(a, b, c, d) => { root.tray-hover(a, b, c, d); }
+        tray-place(a, b, c) => { root.tray-place(a, b, c); }
+        loading: root.loading;
+        downloads: root.downloads;
+        devices: root.devices;
+        downloads-text: root.downloads-text;
+        devices-text: root.devices-text;
+        downloads-left => { root.downloads-left(); }
+        devices-left => { root.devices-left(); }
         tray-toggle => { root.tray-toggle(); }
         tray-choose => { root.tray-choose(); }
         kbd-left => { root.kbd-left(); }
@@ -322,6 +340,7 @@ export component Panel inherits Window {
             // Where the button is, for Windows: a window is minimised into
             // its button and restored out of it.
             property <int> task: t.id;
+            if t.progress >= 0: Progress { y: parent.height - self.height; width: parent.width - 8px; height: 3px; part: t.progress; kind: t.progress-kind; }
             property <int> beat: root.pulse;
             init => { root.task-placed(t.id, self.absolute-position.x, self.width); }
             changed task => { root.task-placed(t.id, self.absolute-position.x, self.width); }

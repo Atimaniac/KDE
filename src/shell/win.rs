@@ -653,6 +653,13 @@ pub fn first_shell_start_this_session() -> bool {
 }
 
 /// Start another Delfin window (file manager), optionally in a folder.
+/// Show a file in its folder.
+pub fn reveal(file: &Path) {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = Command::new(exe).arg(format!("/select,{}", file.display())).spawn();
+    }
+}
+
 pub fn spawn_self(arg: Option<&Path>) {
     if let Ok(exe) = std::env::current_exe() {
         let mut c = Command::new(exe);
@@ -703,7 +710,24 @@ pub fn shell_open(target: impl AsRef<std::ffi::OsStr>) {
 
 /// Is Windows Explorer running as a shell (owning the taskbar)?
 pub fn explorer_running() -> bool {
-    find_class("Shell_TrayWnd").is_some_and(|h| pid_of(h) != std::process::id())
+    explorer_tray() != 0
+}
+
+/// The taskbar's window that isn't Delfin's (see `tray`; there can be both). 0: none.
+pub fn explorer_tray() -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetPropW};
+    let (class, ours) = (wide("Shell_TrayWnd"), wide(super::tray::OURS));
+    let mut h = null_mut();
+    for _ in 0..16 {
+        h = unsafe { FindWindowExW(null_mut(), h, class.as_ptr(), null()) };
+        if h.is_null() {
+            break;
+        }
+        if unsafe { GetPropW(h, ours.as_ptr()) }.is_null() {
+            return h as isize;
+        }
+    }
+    0
 }
 
 /// Windows' Settings app can't start without Explorer. Pages Delfin's own

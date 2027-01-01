@@ -222,7 +222,6 @@ pub struct Extras {
     listed: bool,
     listed_over: bool,
 
-    usb_mask: u32,
     pub usb_drives: Vec<usb::Drive>,
     eject: Option<Receiver<(String, Result<(), String>)>>,
 }
@@ -330,7 +329,6 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
         pointer_in_preview: false,
         listed: false,
         listed_over: false,
-        usb_mask: 0,
         usb_drives: Vec::new(),
         eject: None,
     }));
@@ -833,6 +831,9 @@ impl Extras {
             self.notifier.remove(t.id);
         }
         self.show_bell(s);
+        if let Some(f) = &t.file {
+            return win::reveal(f);
+        }
         if let Some(b) = &t.balloon {
             return tray::balloon_done(b, true);
         }
@@ -849,6 +850,14 @@ impl Extras {
             win::switch_to(w.hwnd);
         } else if t.aumid.contains('!') {
             win::activate_packaged(&t.aumid);
+        }
+    }
+
+    /// A file that is there now: a click shows it in its folder.
+    pub fn announce_file(&mut self, title: &str, body: &str, file: &std::path::Path) {
+        self.announce(title, body);
+        if let Some(t) = self.queue.back_mut() {
+            t.file = Some(file.to_path_buf());
         }
     }
 
@@ -1323,22 +1332,14 @@ impl Extras {
         });
     }
 
-    fn tick_usb(&mut self, s: &State) {
-        let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
-        if mask != self.usb_mask || usb::CHANGED.swap(false, Ordering::Relaxed) {
-            self.usb_mask = mask;
-            self.usb_drives = usb::drives();
-            if let Some(p) = s.panels.first() {
-                p.ui.set_usb(!self.usb_drives.is_empty());
-            }
-        }
+    fn tick_usb(&mut self) {
         if let Some((name, r)) = self.eject.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.eject = None;
             match r {
                 Ok(()) => self.announce(tr("Safe to remove hardware"), &trf("{} can now be removed.", &[&name])),
                 Err(e) => self.announce(&trf("Can't eject {}", &[&name]), &e),
             }
-            self.usb_mask = 0;
+            crate::shell::devices::look_again();
         }
     }
 
@@ -1376,7 +1377,7 @@ impl Extras {
 
     /// Once a second.
     pub fn slow_tick(&mut self, s: &State) {
-        self.tick_usb(s);
+        self.tick_usb();
         self.show_bell(s);
         self.show_media(s);
         if self.quick_fly.open {

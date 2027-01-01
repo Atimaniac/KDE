@@ -45,7 +45,7 @@ pub struct PanelCfg {
 }
 
 /// What can be on COSMIC's panel, by its name in panel.ini, and what it is called.
-pub const APPLETS: [(&str, &str); 15] = [
+pub const APPLETS: [(&str, &str); 17] = [
     ("Workspaces", "Workspaces button"),
     ("Apps", "Applications button"),
     ("Launcher", "Launcher button"),
@@ -54,6 +54,8 @@ pub const APPLETS: [(&str, &str); 15] = [
     ("Input", "Keyboard layout"),
     ("Access", "Accessibility"),
     ("Tray", "Notification area"),
+    ("Downloads", "Downloads"),
+    ("Devices", "USB drives and phones"),
     ("Tiling", "Tiling"),
     ("Sound", "Sound"),
     ("Bluetooth", "Bluetooth"),
@@ -65,7 +67,7 @@ pub const APPLETS: [(&str, &str); 15] = [
 
 /// As on COSMIC.
 pub fn usual_wings() -> [Vec<String>; 3] {
-    [&["Workspaces", "Apps"][..], &["Time"], &["Input", "Access", "Tray", "Tiling", "Sound", "Bluetooth", "Network", "Battery", "Bell", "Power"]].map(|w| w.iter().map(|s| s.to_string()).collect())
+    [&["Workspaces", "Apps"][..], &["Time"], &["Input", "Access", "Tray", "Downloads", "Devices", "Tiling", "Sound", "Bluetooth", "Network", "Battery", "Bell", "Power"]].map(|w| w.iter().map(|s| s.to_string()).collect())
 }
 
 /// What is known, each once.
@@ -190,6 +192,7 @@ impl PanelCfg {
     pub fn load() -> Self {
         let mut c = Self::default();
         let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) else { return c };
+        let mut knows: Vec<String> = Vec::new();
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("hidden_tiles", v)) => c.hidden_tiles = v.trim().parse().unwrap_or(0),
@@ -208,12 +211,25 @@ impl PanelCfg {
                 Some(("wrap", v)) => c.wrap = v.trim() == "1",
                 Some(("pinned", v)) => c.pinned = v.trim().parse().unwrap_or(0).min(19),
                 Some(("wings", v)) => c.wings = read_wings(v),
+                Some(("wings_know", v)) => knows = v.split(',').map(|n| n.trim().to_string()).collect(),
                 Some(("active_hint", v)) => c.active_hint = v.trim() != "0",
                 Some(("tiling", v)) => c.tiling = v.trim() == "1",
                 Some(("tray", v)) => {
                     c.tray_shown.insert(v.trim().to_lowercase());
                 }
                 _ => {}
+            }
+        }
+        // What is new since the panel was arranged by hand: beside what it is beside usually.
+        if c.wings != usual_wings() {
+            let know = |n: &str| if knows.is_empty() { !matches!(n, "Downloads" | "Devices") } else { knows.iter().any(|k| k == n) };
+            for (w, l) in usual_wings().iter().enumerate() {
+                for (i, n) in l.iter().enumerate().filter(|(_, n)| !know(n)) {
+                    if c.find(n).is_none() {
+                        let (to, at) = i.checked_sub(1).and_then(|b| c.find(&l[b])).map_or((w, 0), |(w, i)| (w, i + 1));
+                        c.insert(n, to, at);
+                    }
+                }
             }
         }
         c
@@ -225,6 +241,7 @@ impl PanelCfg {
         s += &format!("gap={}\nhint={}\npointer_along={}\nwrap={}\npinned={}\n", self.gap, self.hint, self.pointer_along as u8, self.wrap as u8, self.pinned);
         s += &format!("shot_mode={}\nshot_place={}\n", self.shot_mode, self.shot_place);
         if self.wings != usual_wings() {
+            s += &format!("wings_know={}\n", APPLETS.map(|a| a.0).join(","));
             s += &format!("wings={}\n", self.wings.iter().map(|w| w.join(",")).collect::<Vec<_>>().join(";"));
         }
         for (name, b) in [("dock", self.dock), ("bar", self.bar)] {

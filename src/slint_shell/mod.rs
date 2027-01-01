@@ -249,7 +249,8 @@ enum Slot {
     App(Vec<isize>),
 }
 
-type Row = (i32, String, bool, bool, i32);
+/// The last: how far (in thousandths, -1 not at all, 2000 nobody knows), which kind, which badge.
+type Row = (i32, String, bool, bool, i32, (i32, i32, u64));
 
 struct PanelSlot {
     ui: Panel,
@@ -292,6 +293,8 @@ struct State {
     /// None while Explorer's taskbar owns the notification area.
     tray_shared: Option<tray::Shared>,
     tray_checked: Instant,
+    /// Explorer's taskbar is there too.
+    tray_beside: bool,
     tray_rows: Vec<tray::TrayIcon>,
     last_tray: Vec<((isize, u32), u64, String)>,
     desks: vdesk::Desks,
@@ -559,8 +562,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     watch_event(crate::theme::QUIT_EVENT, &QUIT);
 
     // The tray host must exist before startup apps run, or they decide there is
-    // no taskbar. Next to Explorer (test mode) its tray stays in charge.
-    let tray_shared = start_tray_if_free();
+    // no taskbar.
+    let tray_shared = start_tray();
+
+    crate::shell::downloads::start();
+    crate::shell::devices::start();
 
     let state = Rc::new(RefCell::new(State {
         own_pid: std::process::id(),
@@ -577,6 +583,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         seen_fg: 0,
         tray_icons: HashMap::new(),
         tray_shared,
+        tray_beside: win::explorer_running(),
         tray_checked: Instant::now(),
         tray_rows: Vec::new(),
         last_tray: Vec::new(),
@@ -748,6 +755,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             x.balloons(balloons, &s);
             x.tick(&s);
             applets::tick(&s, &mut x);
+            show_loading(&s, &mut x);
         });
     }
 
@@ -1128,7 +1136,7 @@ fn wire_panel(
             }
         });
     }
-    for (i, kind) in [applets::Kind::Tiling, applets::Kind::Bluetooth, applets::Kind::Battery, applets::Kind::Access].into_iter().enumerate() {
+    for (i, kind) in [applets::Kind::Tiling, applets::Kind::Bluetooth, applets::Kind::Battery, applets::Kind::Access, applets::Kind::Downloads, applets::Kind::Devices].into_iter().enumerate() {
         let (st, f, x) = (state.clone(), fly.clone(), extra.clone());
         let show = move || {
             f.borrow_mut().close_all();
@@ -1139,7 +1147,9 @@ fn wire_panel(
             0 => ui.on_tiling_left(show),
             1 => ui.on_bluetooth_left(show),
             2 => ui.on_battery_left(show),
-            _ => ui.on_access_left(show),
+            3 => ui.on_access_left(show),
+            4 => ui.on_downloads_left(show),
+            _ => ui.on_devices_left(show),
         }
     }
     {
@@ -1322,6 +1332,27 @@ fn wire_panel(
     }
     {
         let st = state.clone();
+        let st2 = st.clone();
+        let weak = ui.as_weak();
+        ui.on_tray_hover(move |id, x, w, on| {
+            let (Ok(s), Some(ui)) = (st2.try_borrow(), weak.upgrade()) else { return };
+            let Some(ic) = (id >= 0).then(|| s.tray_rows.get(id as usize)).flatten() else { return };
+            // (Programs put their menu where their icon is.)
+            let r = on_panel(&ui, x, w);
+            tray::set_icon_rect(ic.hwnd, ic.uid, r);
+            tray::click(ic, if on { tray::Click::Hover } else { tray::Click::Leave }, ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2));
+        });
+        let (st2, weak) = (state.clone(), ui.as_weak());
+        ui.on_tray_place(move |id, x, w| {
+            // (Said while the icons are being laid out: looked up right after.)
+            let (st, weak) = (st2.clone(), weak.clone());
+            Timer::single_shot(Duration::from_millis(1), move || {
+                let (Ok(s), Some(ui)) = (st.try_borrow(), weak.upgrade()) else { return };
+                if let Some(ic) = (id >= 0).then(|| s.tray_rows.get(id as usize)).flatten() {
+                    tray::set_icon_rect(ic.hwnd, ic.uid, on_panel(&ui, x, w));
+                }
+            });
+        });
         ui.on_tray_click(move |id, kind| {
             let s = st.borrow();
             if id < 0 {
@@ -1335,9 +1366,6 @@ fn wire_panel(
             }
             let Some(ic) = s.tray_rows.get(id as usize) else { return };
             let (x, y) = cursor();
-            // Programs ask where their icon is (Shell_NotifyIconGetRect) before
-            // showing a menu: answer with a box around the pointer.
-            tray::set_icon_rect(ic.hwnd, ic.uid, [x - 12, y - 12, x + 12, y + 12]);
             let kind = match kind {
                 1 => tray::Click::Right,
                 2 => tray::Click::Double,
@@ -1881,7 +1909,7 @@ pub(crate) fn launch(l: &Launch) {
 /// next to Explorer (or should a message get lost) it is a look now and then.
 fn tasks_due(s: &mut State) -> bool {
     let fg = win::foreground();
-    let due = s.tray_shared.is_none()
+    let due = s.tray_beside
         | win::WINDOWS_DIRTY.swap(false, Ordering::Relaxed)
         | (fg != s.seen_fg)
         | !s.pins_loaded
@@ -1921,6 +1949,10 @@ fn refresh_tasks(s: &mut State) {
     // COSMIC's dock has the windows of every workspace.
     let elsewhere = if cosmic::on() { win::windows_elsewhere() } else { Vec::new() };
     // Buttons keep their places: new windows go to the end.
+    crate::shell::taskbar::forget(win::is_window);
+    if !s.tray_beside {
+        windows.iter().filter(|w| !s.task_order.contains(&w.hwnd)).for_each(|w| crate::shell::taskbar::button_made(w.hwnd));
+    }
     s.task_order.retain(|h| windows.iter().chain(&elsewhere).any(|w| w.hwnd == *h));
     for w in windows.iter().chain(&elsewhere) {
         if !s.task_order.contains(&w.hwnd) {
@@ -1951,7 +1983,7 @@ fn refresh_tasks(s: &mut State) {
     s.win_icons.retain(|h, _| alive.contains(h));
     s.shots.retain(|h, _| win::is_window(*h)); // (also those on other desktops)
     let redrawn = std::mem::take(&mut *win::REDRAWN.lock().unwrap_or_else(|p| p.into_inner()));
-    let recheck = s.tray_shared.is_none() && s.icons_at.elapsed() >= Duration::from_secs(10);
+    let recheck = s.tray_beside && s.icons_at.elapsed() >= Duration::from_secs(10);
     if recheck {
         s.icons_at = Instant::now();
     }
@@ -2020,9 +2052,9 @@ fn refresh_tasks(s: &mut State) {
             .map(|slot| match slot {
                 Slot::Pin { index, windows } => {
                     let title = windows.first().map(|&h| title_of(h)).unwrap_or_else(|| s.pins[*index].name.clone());
-                    (slot_id(slot), title, windows.contains(&last_fg), !windows.is_empty(), windows.len() as i32)
+                    (slot_id(slot), title, windows.contains(&last_fg), !windows.is_empty(), windows.len() as i32, said_by(s, windows))
                 }
-                Slot::App(w) => (slot_id(slot), title_of(w[0]), w.contains(&last_fg), true, w.len() as i32),
+                Slot::App(w) => (slot_id(slot), title_of(w[0]), w.contains(&last_fg), true, w.len() as i32, said_by(s, w)),
             })
             .collect();
         let shape_changed = slots.len() != panel.slots.len() || slots.iter().zip(&panel.slots).any(|(a, b)| slot_id(a) != slot_id(b));
@@ -2045,7 +2077,7 @@ fn refresh_tasks(s: &mut State) {
             })
             .collect();
         let Some(panel) = s.panels.get(pi) else { continue };
-        let item = |i: usize, (id, title, active, running, count): &Row| {
+        let item = |i: usize, (id, title, active, running, count, said): &Row| {
             let (icon, letter) = match &slots[i] {
                 Slot::Pin { index, windows } => {
                     let from_window = windows.first().and_then(|h| s.win_icons.get(h)).and_then(|(_, img)| img.clone());
@@ -2054,6 +2086,11 @@ fn refresh_tasks(s: &mut State) {
                 Slot::App(w) => (s.win_icons.get(&w[0]).and_then(|(_, img)| img.clone()), title.clone()),
             };
             let icon = big[i].clone().or(icon);
+            let windows = match &slots[i] {
+                Slot::Pin { windows, .. } => windows,
+                Slot::App(w) => w,
+            };
+            let badge = (said.2 != 0).then(|| crate::shell::taskbar::of(windows).badge).flatten().and_then(|(w, h, px)| image_from_rgba(w, h, &px));
             TaskItem {
                 id: *id,
                 title: title.clone().into(),
@@ -2063,6 +2100,10 @@ fn refresh_tasks(s: &mut State) {
                 active: *active,
                 running: *running,
                 count: *count,
+                progress: if said.0 < 0 { -1.0 } else { said.0 as f32 / 1000.0 },
+                progress_kind: said.1,
+                has_badge: badge.is_some(),
+                badge: badge.unwrap_or_default(),
             }
         };
         if shape_changed {
@@ -2078,6 +2119,81 @@ fn refresh_tasks(s: &mut State) {
         let p = &mut s.panels[pi];
         p.slots = slots;
         p.last_rows = rows;
+    }
+}
+
+/// What the windows of an icon told the taskbar. A browser that says nothing
+/// (Explorer isn't there to ask it): what is known of its downloads.
+fn said_by(s: &State, windows: &[isize]) -> (i32, i32, u64) {
+    use crate::shell::{downloads, taskbar};
+    let said = taskbar::of(windows);
+    let (part, kind) = match said.kind {
+        taskbar::Kind::None => {
+            let exe = windows.first().and_then(|h| s.win_exe.get(h)).and_then(|e| std::path::Path::new(e).file_name()?.to_str());
+            let own: Vec<downloads::Download> = exe.map_or_else(Vec::new, |e| downloads::list().into_iter().filter(|d| d.state != downloads::State::Done && d.browser.eq_ignore_ascii_case(e)).collect());
+            let paused = own.iter().all(|d| d.state == downloads::State::Waiting);
+            (if own.is_empty() { -1 } else { downloads::overall(&own).map_or(2000, |p| (p * 1000.0) as i32) }, 2 * paused as i32)
+        }
+        taskbar::Kind::Endless => (2000, 0),
+        k => ((said.part * 1000.0) as i32, match k {
+            taskbar::Kind::Error => 1,
+            taskbar::Kind::Paused => 2,
+            _ => 0,
+        }),
+    };
+    (part, kind, if said.badge.is_some() { said.badge_gen } else { 0 })
+}
+
+/// Downloads and devices on the panel, and what there is to say about them.
+fn show_loading(s: &State, x: &mut extras::Extras) {
+    use crate::shell::{devices, downloads};
+    for d in downloads::news() {
+        x.announce_file(crate::i18n::tr("Download finished"), &d.name, &d.target);
+    }
+    for (title, text) in devices::news() {
+        x.announce(&title, &text);
+    }
+    let l = downloads::list();
+    let running: Vec<downloads::Download> = l.iter().filter(|d| d.state != downloads::State::Done).cloned().collect();
+    let part = if running.is_empty() { -1.0 } else { downloads::overall(&running).unwrap_or(2.0) };
+    if !running.is_empty() {
+        win::WINDOWS_DIRTY.store(true, Ordering::Relaxed); // the dock shows it as well
+    }
+    let d = devices::now();
+    x.usb_drives = d.usb.iter().map(|u| u.drive.clone()).collect();
+    let text = match running.len() {
+        0 => crate::i18n::tr("Downloads").to_string(),
+        1 => format!("{}{}", running[0].name, running[0].part().map(|p| format!(" \u{2013} {:.0}%", p * 100.0)).unwrap_or_default()),
+        n => crate::i18n::trf("{} downloads", &[&n]),
+    };
+    if let Some(p) = s.panels.first() {
+        // (For programs that ask where the taskbar is.)
+        let (at, size) = (p.ui.window().position(), p.ui.window().size());
+        let edge = if at.y <= p.monitor.rect[1] { 1 } else { 3 };
+        *tray::PLACE.lock().unwrap_or_else(|p| p.into_inner()) = ([at.x, at.y, at.x + size.width as i32, at.y + size.height as i32], edge);
+    }
+    let names: Vec<String> = d.usb.iter().map(|u| u.name()).chain(d.phones.iter().map(|p| p.name.clone())).collect();
+    for p in &s.panels {
+        // (Set only when it changed: every set draws.)
+        if (p.ui.get_loading() - part).abs() > 0.004 {
+            p.ui.set_loading(part);
+        }
+        if p.ui.get_downloads() == l.is_empty() {
+            p.ui.set_downloads(!l.is_empty());
+        }
+        if p.ui.get_devices() == names.is_empty() {
+            p.ui.set_devices(!names.is_empty());
+        }
+        if p.ui.get_downloads_text() != text.as_str() {
+            p.ui.set_downloads_text(text.as_str().into());
+        }
+        let n = names.join("\n");
+        if p.ui.get_devices_text() != n.as_str() {
+            p.ui.set_devices_text(n.into());
+        }
+        if p.ui.get_usb() == d.usb.is_empty() {
+            p.ui.set_usb(!d.usb.is_empty());
+        }
     }
 }
 
@@ -2175,22 +2291,33 @@ fn in_path(exe: &str) -> Option<PathBuf> {
 
 // ---------------------------------------------------------------- tray
 
-fn start_tray_if_free() -> Option<tray::Shared> {
-    if win::find_class("Shell_TrayWnd").is_some() {
-        return None;
+/// Our notification area; beside Explorer's too (see `tray`).
+fn start_tray() -> Option<tray::Shared> {
+    if !win::explorer_running() {
+        win::hide_minimized_windows();
     }
-    win::hide_minimized_windows();
     Some(tray::start(Box::new(|| TRAY_DIRTY.store(true, Ordering::Relaxed))))
 }
 
-/// Explorer was running when we started and has since been closed: take over
-/// the notification area (programs re-add their icons on TaskbarCreated).
+/// Explorer was closed, or came back.
 fn adopt_tray(s: &mut State) {
-    if s.tray_shared.is_some() || s.tray_checked.elapsed() < Duration::from_secs(2) {
+    if s.tray_checked.elapsed() < Duration::from_secs(2) {
         return;
     }
     s.tray_checked = Instant::now();
-    s.tray_shared = start_tray_if_free();
+    let beside = win::explorer_running();
+    if s.tray_beside && !beside {
+        win::hide_minimized_windows();
+        tray::take_over();
+    }
+    s.tray_beside = beside;
+}
+
+/// A piece of the panel, in pixels of the screen.
+fn on_panel(ui: &Panel, x: f32, w: f32) -> [i32; 4] {
+    let (k, at) = (ui.window().scale_factor(), ui.window().position());
+    let px = |v: f32| (v * k).round() as i32;
+    [at.x + px(x), at.y, at.x + px(x + w), at.y + ui.window().size().height as i32]
 }
 
 /// The program an icon of the notification area belongs to: its file name.
@@ -2277,11 +2404,11 @@ fn refresh_tray(s: &mut State) {
                 img
             }
         };
-        items.push(TrayItem { id: n as i32, tip: ic.tip.clone().into(), icon: img });
+        items.push(TrayItem { id: n as i32, tip: ic.tip.clone().into(), own_tip: ic.own_tip && ic.version >= 4, icon: img });
     }
     for (n, h) in s.shelved.iter().enumerate() {
         let icon = s.win_icons.get(h).and_then(|(_, img)| img.clone()).unwrap_or_default();
-        items.push(TrayItem { id: -(n as i32) - 1, tip: win::window_title(*h).into(), icon });
+        items.push(TrayItem { own_tip: false, id: -(n as i32) - 1, tip: win::window_title(*h).into(), icon });
     }
 
     // Same icons in the same order: update in place (no relayout).

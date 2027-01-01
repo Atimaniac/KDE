@@ -134,6 +134,7 @@ struct Press {
 type JobResult = Result<String, String>;
 
 struct Files {
+    button: RefCell<crate::taskbutton::TaskButton>,
     ui: FileManager,
     cfg: Config,
     saved_cfg: Config,
@@ -1658,6 +1659,7 @@ impl Files {
                 let part = done as f32 / total.max(1) as f32;
                 let speed = self.speed.map(|s| format!(" \u{2013} {}/s", fsops::fmt_size(s))).unwrap_or_default();
                 ui.set_progress(part);
+                self.button.borrow_mut().show(Some(part));
                 let text = if fsops::progress::in_bytes() {
                     format!("{name} \u{2013} {} / {} ({:.0}%){speed}", fsops::fmt_size(done), fsops::fmt_size(total), part * 100.0)
                 } else {
@@ -1666,7 +1668,10 @@ impl Files {
                 };
                 ui.set_progress_text(text.into());
             }
-            None => ui.set_progress(-1.0),
+            None => {
+                ui.set_progress(-1.0);
+                self.button.borrow_mut().show(None);
+            }
         }
         let (msg, bad) = self.toast.as_ref().map(|(m, _, bad)| (m.as_str(), *bad)).unwrap_or_default();
         ui.set_message(msg.into());
@@ -1819,6 +1824,7 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         jobs: 0,
         toast: None,
         dnd_ready: false,
+        button: Default::default(),
         reload_later: None,
         typed: String::new(),
         typed_at: None,

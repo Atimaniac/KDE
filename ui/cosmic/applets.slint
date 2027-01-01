@@ -3,6 +3,7 @@
 // column of the same few kinds of rows, 360 pixels wide; which rows there are
 // is decided in src/slint_shell/applets.rs.
 
+import { Progress } from "shell.slint";
 import { NotifCard } from "../quick.slint";
 import { Theme } from "../theme.slint";
 import { Sign } from "icons.slint";
@@ -11,7 +12,8 @@ export struct AppletRow {
     id: int,
     // 0 line, 1 switch, 2 button, 3 slider, 4 two texts, 5 what is playing,
     // 6 suspend / restart / shut down, 7 password, 8 notification,
-    // 9 a large icon over a text, 10 calendar, 11 a button at the right, 12 a small text, 13 cancel and do it, 14 a choice
+    // 9 a large icon over a text, 10 calendar, 11 a button at the right, 12 a small text, 13 cancel and do it, 14 a choice,
+    // 15 something with a bar (`value` in thousandths, -1 none, 2000 nobody knows) and a button (the sign is the action)
     kind: int,
     text: string,
     sub: string,
@@ -217,6 +219,29 @@ export component CosmicApplet inherits Window {
                         accessible-label: r.text;
                         item-area := TouchArea { clicked => { root.clicked(r.id); } }
                         Line { r: r; }
+                    }
+                    if r.kind == 15: Rectangle {
+                        background: bar-area.pressed ? Theme.pressed : bar-area.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: r.text;
+                        bar-area := TouchArea { clicked => { root.clicked(r.id); } }
+                        HorizontalLayout {
+                            padding-left: 24px;
+                            padding-right: 20px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 12px;
+                            VerticalLayout { alignment: center; Sign { name: r.sign; size: 24px; ink: Theme.text; } }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 4px;
+                                Text { text: r.text; color: Theme.text; overflow: elide; }
+                                if r.value >= 0: Progress { part: r.value / 1000; kind: r.on ? 2 : 0; }
+                                if r.sub != "": Text { text: r.sub; color: Theme.text; font-size: 12px; overflow: elide; }
+                            }
+                            if r.actions.length > 0: VerticalLayout { alignment: center; Round { sign: r.actions[0]; clicked => { root.part(r.id, 0); } } }
+                        }
                     }
                     if r.kind == 3: HorizontalLayout {
                         padding-left: 24px;

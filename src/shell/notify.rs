@@ -27,6 +27,8 @@ pub struct Toast {
     pub details: super::toast_activate::Details,
     /// It came from a program's icon in the notification area, which is told what became of it.
     pub balloon: Option<super::tray::Balloon>,
+    /// Of Delfin itself: a file to show.
+    pub file: Option<std::path::PathBuf>,
 }
 
 enum Cmd {

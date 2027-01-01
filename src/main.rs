@@ -41,6 +41,8 @@ mod shellops;
 #[cfg(windows)]
 mod screenshot;
 #[cfg(windows)]
+mod taskbutton;
+#[cfg(windows)]
 mod shoot;
 #[cfg(windows)]
 mod search;

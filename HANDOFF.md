@@ -61,6 +61,17 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
 - Parowanie: `bt::look`, `bt::pair` (WinRT, `DeviceInformationCustomPairing`). **Nie uruchamiane na prawdziwym sprzęcie.**
   `DELFIN_SAMPLE=pin` pokazuje pytanie o numer.
 - Przeciąganie apletów: `PanelCfg::place_at` (z testem); miejsca apletów zgłasza sam pasek (`applet-placed`).
+- Pobieranie: `shell/downloads.rs` (niedokończone pliki w Pobranych, rozmiar i nazwa z bazy `History` przeglądarki,
+  otwieranej tylko do odczytu). Firefox nie podaje rozmiaru: pasek bez końca.
+- Postęp na doku: `shell/taskbar.rs`. Nasze okno ma właściwość `TaskbandHWND`, więc `ITaskbarList3` programów trafia do
+  nas; przekazujemy do Explorera. Nie przekazujemy przycisków pod miniaturą. Program, który zapamiętał pasek Explorera
+  przed startem Delfina, pokaże postęp dopiero po swoim restarcie. Własne kopiowanie: `src/taskbutton.rs`.
+- Zasobnik obok Explorera: `shell/tray.rs`. Nasze `Shell_TrayWnd` (właściwość `DelfinTray`) leży nad jego oknem i
+  podaje mu każdą wiadomość, także `SHAppBarMessage`. Zamknięcie Explorera: `take_over` (**niesprawdzone**: zabicie explorer.exe w Wine
+  psuje cały ekran). Gdy uchwytu ikony nie da się
+  odczytać (Wine), widać ikonę programu.
+- USB i telefony: `shell/devices.rs`, `device.rs` (WPD). `DELFIN_SAMPLE=1` pokazuje przykładowe pobierania i urządzenia.
+  **Telefon, bateria, kopiowanie zdjęć i wysuwanie nie były próbowane na prawdziwym sprzęcie.**
 - Różnice od oryginału: paski tytułowe rysuje Windows, rozmycia brak tam, gdzie nie daje go Windows, inne urządzenia
   Bluetooth niż dźwiękowe łączą się same, przy explorer.exe jest jeden obszar.
 
