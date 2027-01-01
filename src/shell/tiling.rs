@@ -413,6 +413,7 @@ impl Tiler {
             self.sent.remove(w);
             self.floating.remove(w);
         }
+        let had_tabs = self.stack_of(at).is_some();
         let i = self.stack_of(at).unwrap_or_else(|| {
             self.stacks.push(Stack { windows: vec![at], active: 0 });
             self.sent.remove(&at);
@@ -425,7 +426,6 @@ impl Tiler {
         if !self.in_tree(h) {
             // Where the stack is, which may just have got its tabs.
             let r = sys::visible(old);
-            let had_tabs = self.stacks[i].windows.len() > joining.len() + 1;
             let moves = if had_tabs { self.stacks[i].windows.iter().map(|w| (*w, r)).collect() } else { self.with_tabs(h, r) };
             self.send(moves);
         }
