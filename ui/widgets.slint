@@ -12,8 +12,8 @@ export component Button inherits Rectangle {
     property <color> fill: root.danger ? #da4453 : Theme.accent;
     height: 30px;
     width: Math.max(84px, label.preferred-width + 28px);
-    border-radius: 3px;
-    border-width: 1px;
+    border-radius: Theme.round;
+    border-width: Theme.cosmic ? 0px : 1px;
     border-color: root.primary || root.danger ? root.fill : Theme.line;
     background: !root.enabled ? transparent
         : root.primary || root.danger ? (ta.pressed ? root.fill.darker(0.15) : ta.has-hover ? root.fill.brighter(0.12) : root.fill)
@@ -44,7 +44,7 @@ export component TextField inherits Rectangle {
     callback accepted(string);
     callback edited(string);
     height: 32px;
-    border-radius: 3px;
+    border-radius: Theme.round-field;
     border-width: 1px;
     border-color: input.has-focus ? Theme.accent : Theme.line;
     background: Theme.field;

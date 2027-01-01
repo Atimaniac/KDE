@@ -168,6 +168,14 @@ pub fn restore(h: isize) {
     }
 }
 
+/// Fill the screen, or go back.
+pub fn toggle_maximized(h: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsZoomed, ShowWindowAsync};
+    unsafe {
+        ShowWindowAsync(h as HWND, if IsZoomed(h as HWND) != 0 { 9 } else { 3 });
+    }
+}
+
 pub fn close(h: isize) {
     unsafe {
         PostMessageW(h as HWND, 0x0010 /* WM_CLOSE */, 0, 0);
@@ -711,6 +719,10 @@ pub enum Hotkey {
     NextLayout,
     /// Win++ (the magnifier) and Win+Ctrl+O (the keyboard on the screen).
     Run(&'static str),
+    /// What COSMIC does with the key (only with its look).
+    Cosmic(crate::slint_shell::CosmicKey),
+    /// Win+Q: closes the window in COSMIC, else the launcher.
+    LauncherOrClose,
     /// Keyboard media keys: next, previous, play / pause, stop.
     Media(MediaKey),
     /// Keyboard volume keys (also volume knobs and sliders): +1 up, -1 down, 0 mute.
@@ -877,7 +889,7 @@ const WIN_KEYS: &[(i32, u32, u32, Hotkey)] = &[
     (48, SHIFT, b'M' as u32, Hotkey::RestoreAll),
     (49, 0, 0x24 /* Home */, Hotkey::MinimizeOthers),
     (50, 0, b'S' as u32, Hotkey::Launcher),
-    (51, 0, b'Q' as u32, Hotkey::Launcher),
+    (51, 0, b'Q' as u32, Hotkey::LauncherOrClose),
     (52, SHIFT, 0x25, Hotkey::ToMonitor(super::snap::Dir::Left)),
     (53, SHIFT, 0x27, Hotkey::ToMonitor(super::snap::Dir::Right)),
     (54, 0, 0x20 /* Space */, Hotkey::NextLayout),
@@ -886,12 +898,47 @@ const WIN_KEYS: &[(i32, u32, u32, Hotkey)] = &[
     (57, CTRL, b'O' as u32, Hotkey::Run("osk.exe")),
 ];
 
+/// The COSMIC look is on.
+pub static COSMIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The shortcuts of COSMIC that aren't Windows' too (those are given another
+/// meaning in `slint_shell::keys`). Win+L stays with Windows: it always locks.
+const COSMIC_KEYS: &[(i32, u32, u32, Hotkey)] = {
+    use crate::shell::tiling::Dir;
+    use crate::slint_shell::CosmicKey as K;
+    use Hotkey::Cosmic as C;
+    &[
+        (70, 0, b'H' as u32, C(K::Focus(Dir::Left))),
+        (71, 0, b'J' as u32, C(K::Focus(Dir::Down))),
+        (72, 0, b'K' as u32, C(K::Focus(Dir::Up))),
+        (73, SHIFT, b'H' as u32, C(K::Move(Dir::Left))),
+        (74, SHIFT, b'J' as u32, C(K::Move(Dir::Down))),
+        (75, SHIFT, b'K' as u32, C(K::Move(Dir::Up))),
+        (76, SHIFT, b'L' as u32, C(K::Move(Dir::Right))),
+        (77, SHIFT, 0x26 /* Up */, C(K::Move(Dir::Up))),
+        (78, SHIFT, 0x28 /* Down */, C(K::Move(Dir::Down))),
+        (79, 0, b'Y' as u32, C(K::Tiling)),
+        (80, 0, b'G' as u32, C(K::Float)),
+        (81, 0, b'O' as u32, C(K::Turn)),
+        (82, 0, b'W' as u32, Hotkey::Overview),
+        (83, 0, b'T' as u32, C(K::Terminal)),
+        (84, 0, b'B' as u32, C(K::Browser)),
+        (85, 0, b'F' as u32, Hotkey::FileManager),
+        (86, 0, 0xBF /* / */, Hotkey::Launcher),
+        (87, SHIFT, b'1' as u32, C(K::TakeTo(0))),
+        (88, SHIFT, b'2' as u32, C(K::TakeTo(1))),
+        (89, SHIFT, b'3' as u32, C(K::TakeTo(2))),
+        (90, SHIFT, b'4' as u32, C(K::TakeTo(3))),
+    ]
+};
+
 /// Take or give back the keys above. Says once which ones another program has.
 unsafe fn win_keys(taken: &mut Vec<i32>, said: &mut bool) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
     let active = !explorer_running();
     let mut missing = Vec::new();
-    for &(id, m, vk, _) in WIN_KEYS {
+    let cosmic = COSMIC.load(std::sync::atomic::Ordering::Relaxed);
+    for (&(id, m, vk, _), active) in WIN_KEYS.iter().map(|k| (k, active)).chain(COSMIC_KEYS.iter().map(|k| (k, active && cosmic))) {
         let have = taken.contains(&id);
         if active && !have {
             if RegisterHotKey(null_mut(), id, 0x8 | 0x4000 | m, vk) != 0 {
@@ -1002,7 +1049,7 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
                     34 => Hotkey::Media(MediaKey::Prev),
                     35 => Hotkey::Media(MediaKey::Stop),
                     36 => Hotkey::Media(MediaKey::PlayPause),
-                    n => match WIN_KEYS.iter().find(|k| k.0 as usize == n) {
+                    n => match WIN_KEYS.iter().chain(COSMIC_KEYS).find(|k| k.0 as usize == n) {
                         Some(k) => k.3,
                         None => continue,
                     },

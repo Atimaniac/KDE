@@ -147,6 +147,15 @@ pub fn weekday_short(d: u32) -> &'static str {
 
 const PL: &[(&str, &str)] = &[
     // ---- file manager
+    ("COSMIC look", "Wygląd COSMIC"),
+    ("The colours of the COSMIC desktop, its panel along the top, dock, launcher, app library and shortcuts", "Kolory pulpitu COSMIC, jego górny panel, dok, launcher, biblioteka aplikacji i skróty"),
+    ("Tile windows automatically", "Układaj okna automatycznie"),
+    ("Windows share the screen side by side (Win+Y)", "Okna dzielą się ekranem obok siebie (Win+Y)"),
+    ("Launcher", "Launcher"),
+    ("Workspaces", "Obszary robocze"),
+    ("Library Home", "Strona główna"),
+    ("Type to search apps…", "Zacznij pisać, aby wyszukać aplikację…"),
+    ("Run as a command", "Uruchom jako polecenie"),
     ("Dock-like taskbar", "Pasek zadań jak dok"),
     ("Large icons that fill the panel, without window titles", "Duże ikony wypełniające pasek, bez tytułów okien"),
     ("Round window buttons", "Okrągłe przyciski okien"),

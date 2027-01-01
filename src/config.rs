@@ -51,6 +51,9 @@ pub struct Config {
     /// The text editor: wrap long lines, and the size of its letters.
     pub edit_wrap: bool,
     pub edit_size: f32,
+    /// The look of the COSMIC desktop: its colours everywhere, and in the shell its
+    /// panel, dock, launcher and shortcuts.
+    pub cosmic: bool,
 }
 
 impl Default for Config {
@@ -81,6 +84,7 @@ impl Default for Config {
             eco_games: true,
             edit_wrap: true,
             edit_size: 14.0,
+            cosmic: false,
         }
     }
 }
@@ -140,6 +144,7 @@ impl Config {
                 "win_fx_speed" => c.win_fx_speed = v.parse().unwrap_or(1),
                 "frost" => c.frost = v == "1",
                 "chrome" => c.chrome = v == "1",
+                "cosmic" => c.cosmic = v == "1",
                 "soft_icons" => c.soft_icons = v == "1",
                 "own_viewers" => c.own_viewers = v == "1",
                 "eco_games" => c.eco_games = v == "1",
@@ -211,6 +216,7 @@ impl Config {
         s += &format!("tm_update_ms={}\n", self.tm_update_ms);
         s += &format!("frost={}\nfrost_strength={}\n", b(self.frost), self.frost_strength);
         s += &format!("chrome={}\nsoft_icons={}\n", b(self.chrome), b(self.soft_icons));
+        s += &format!("cosmic={}\n", b(self.cosmic));
         s += &format!("eco_games={}\n", b(self.eco_games));
         s += &format!("own_viewers={}\nedit_wrap={}\nedit_size={}\n", b(self.own_viewers), b(self.edit_wrap), self.edit_size);
         for p in &self.places {

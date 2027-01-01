@@ -24,6 +24,20 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   `delfin.exe --settings-do <argumenty w hex>` (tylko znane polecenia).
 - Testy na osobnym, ukrytym pulpicie Windows; powłoka testowa zawsze z `--apart`.
 
+## Wygląd COSMIC (gałąź `cosmic`)
+
+- Przełącznik: `cosmic` w `config.ini` (Ustawienia › Personalizacja), kafelkowanie: `tiling` w `panel.ini`.
+- `ui/cosmic/shell.slint` (pasek, dok, launcher, biblioteka), `src/slint_shell/cosmic.rs`,
+  `src/shell/tiling.rs` (układ i animacja okien, z testami), `src/shell/hint.rs` (ramka aktywnego okna).
+  Pasek to zwykły `Panel` z `cosmic: true`; dok przekazuje kliknięcia do jego wywołań.
+- Ikony: `tools/cosmic-icons.py`. Wymiary i kolory pochodzą ze źródeł COSMIC z grudnia 2026.
+- Sprawdzone pod Wine 9 (obraz, mysz, kafelkowanie, skróty wysyłane jako WM_HOTKEY). **Nie na Windows**:
+  przezroczyste rogi doku i okienek (kanał alfa przez DWM), prawdziwe skróty z klawiaturą, kilka monitorów,
+  skala inna niż 100%, ramka na Windows 11, płynność przesuwania ciężkich programów.
+- Do zrobienia: stosy okien (Win+S), widok obszarów roboczych jak w COSMIC (teraz jest przegląd okien Delfina),
+  aplety dokładnie jak w oryginale (teraz okienka Delfina w kolorach COSMIC), własne katalogi w bibliotece,
+  automatyczne ukrywanie paska i doku.
+
 ## Nie sprawdzone w działaniu
 
 Powłoka bez Explorera po przeniesieniu na Slint: zasobnik, przejęcie klawisza Windows,

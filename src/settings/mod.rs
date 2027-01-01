@@ -1767,6 +1767,10 @@ impl Settings {
             s.change_look(|c| c.dark = dark);
             sys::set_windows_light(!dark);
         });
+        b.switch(ico::APPS, tr("COSMIC look"), tr("The colours of the COSMIC desktop, its panel along the top, dock, launcher, app library and shortcuts"), look.cosmic, |s, on| s.change_look(|c| c.cosmic = on));
+        if look.cosmic {
+            b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
+        }
         b.switch(ico::GLASS, tr("Frosted glass"), tr("The blurred wallpaper shows through every Delfin window, in light and dark mode"), look.frost, |s, on| s.change_look(|c| c.frost = on));
         if look.frost {
             b.slider(ico::SLIDERS, tr("Opacity"), tr("How much colour covers the glass"), look.frost_strength as i32, (0, 100), "%", |s, v, done| {

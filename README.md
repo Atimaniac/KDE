@@ -126,6 +126,32 @@ virtual desktops and the Windows key. Without Explorer the panel takes them over
   keyboard, `Ctrl+Shift+Esc` task manager.
 - Folders opened anywhere in Windows open in Delfin.
 
+### The COSMIC look
+
+Settings › Personalization › *COSMIC look* makes the shell look and work like the COSMIC desktop of Pop!_OS:
+
+- a **panel along the top** (workspaces, applications, clock, notification area, tiling, sound, network,
+  notifications, power) and a **dock** with a dot under running programs
+- the **launcher** (`Win`, `Win+/`): open windows, then apps as you type; `Ctrl+1…0` starts one of them
+- the **app library** (`Win+A`): all apps in a grid, with groups along the bottom
+- **tiling** (`Win+Y` or the button on the panel): a new window takes half of the one in front, 8 pixels apart,
+  moving for 200 ms. Drag a window onto another to put it beside it, or onto its middle to swap them; drag an
+  edge to share the room differently
+- a line in the accent colour around the window in front
+- COSMIC's colours in every Delfin window, light and dark
+
+| | |
+|---|---|
+| `Win+arrows`, `Win+H/J/K` | Go to the window on that side |
+| `Win+Shift+arrows`, `Win+Shift+H/J/K/L` | Move the window |
+| `Win+1…4`, with `Shift` | Go to a workspace, take the window along |
+| `Win+O`, `Win+G` | Turn the split, take a window out of the tiling |
+| `Win+M`, `Win+Q` | Maximize, close |
+| `Win+W`, `Win+T`, `Win+B`, `Win+F` | All windows, terminal, browser, files |
+
+Windows draws the windows itself, so their title bars stay as they are, and `Win+L` always locks. What comes from
+COSMIC, and under which licence: [ui/cosmic/LICENSE.md](ui/cosmic/LICENSE.md). Delfin is not made or endorsed by System76.
+
 ### Try it without installing
 
 ```

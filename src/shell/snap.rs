@@ -261,7 +261,8 @@ pub fn move_size(event: u32, h: HWND) {
     unsafe {
         if event == 0x000A {
             // EVENT_SYSTEM_MOVESIZESTART
-            if !snappable(h) {
+            // (A tiled window goes back into the tiling: see below.)
+            if !snappable(h) || super::tiling::is_tiled(h as isize) {
                 return;
             }
             let mut r: RECT = std::mem::zeroed();
@@ -275,6 +276,9 @@ pub fn move_size(event: u32, h: HWND) {
             });
         } else {
             // EVENT_SYSTEM_MOVESIZEEND
+            if super::tiling::is_tiled(h as isize) {
+                return super::tiling::dropped(h as isize);
+            }
             TIMER.with(|t| {
                 if t.get() != 0 {
                     KillTimer(null_mut(), t.get());

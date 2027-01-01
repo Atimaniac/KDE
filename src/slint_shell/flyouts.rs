@@ -42,6 +42,8 @@ pub enum Cmd {
     SelfArg(&'static str),
     /// A command line run without a console window.
     Hidden(String),
+    /// Lock, log out, restart, shut down (see `extras::power`).
+    Power(usize),
 }
 
 /// One window above the panel.
@@ -125,12 +127,19 @@ pub struct Anchor {
     pub scale: f32,
     /// The pointer (screen pixels).
     pub x: i32,
+    /// COSMIC: it belongs to the dock, not to the panel along the top.
+    pub dock: bool,
 }
 
 impl Anchor {
     pub fn of(s: &State, panel: usize) -> Option<Anchor> {
         let p = s.panels.get(panel)?;
-        Some(Anchor { monitor: p.monitor.rect, scale: p.ui.window().scale_factor(), x: super::cursor().0 })
+        Some(Anchor { monitor: p.monitor.rect, scale: p.ui.window().scale_factor(), x: super::cursor().0, dock: false })
+    }
+
+    /// The same, for what belongs to the tasks (in the dock with COSMIC).
+    pub fn of_tasks(s: &State, panel: usize) -> Option<Anchor> {
+        Self::of(s, panel).map(|a| Anchor { dock: true, ..a })
     }
 
     /// The top-left corner of a window of this size (logical pixels) that
@@ -138,7 +147,18 @@ impl Anchor {
     pub fn place(&self, w: f32, h: f32, x_centre: Option<i32>) -> slint::PhysicalPosition {
         let (pw, ph) = ((w * self.scale).round() as i32, (h * self.scale).round() as i32);
         let panel = (super::panel_h() * self.scale).round() as i32;
-        let [left, _, right, bottom] = self.monitor;
+        let [left, top, right, bottom] = self.monitor;
+        if super::cosmic::on() {
+            // COSMIC's pop-ups are centred on what was clicked, 4 pixels away.
+            use super::cosmic::{BAR_H, DOCK_GAP, DOCK_H};
+            let px = |v: f32| (v * self.scale).round() as i32;
+            let x = match x_centre {
+                Some(c) => (c - pw / 2).clamp(left + px(4.0), (right - pw - px(4.0)).max(left)),
+                None => (right - pw - px(4.0)).max(left),
+            };
+            let y = if self.dock { bottom - px(DOCK_H + DOCK_GAP + 4.0) - ph } else { top + px(BAR_H + 4.0) };
+            return slint::PhysicalPosition::new(x, y);
+        }
         let x = match x_centre {
             Some(c) => (c - pw / 2).clamp(left, (right - pw).max(left)),
             None => (right - pw).max(left), // the right corner (under it is the clock)
@@ -483,7 +503,7 @@ impl Flyouts {
         self.fill_calendar();
         let window = self.cal.window();
         window.set_size(slint::LogicalSize::new(CAL_W, CAL_H));
-        window.set_position(at.place(CAL_W, CAL_H, None));
+        window.set_position(at.place(CAL_W, CAL_H, super::cosmic::on().then(|| (at.monitor[0] + at.monitor[2]) / 2)));
         let _ = self.cal.show();
         self.cal_fly.shown();
         self.cal.invoke_focus_keys();
@@ -647,5 +667,6 @@ fn run(s: &mut State, cmd: Cmd) {
             }
         }
         Cmd::Hidden(cmd) => win::run_hidden(&cmd),
+        Cmd::Power(i) => super::extras::power(i),
     }
 }

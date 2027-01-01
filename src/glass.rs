@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 #[derive(Clone, Default)]
 struct Look {
     dark: bool,
+    cosmic: bool,
     frost: bool,
     strength: f32,
     picture: Option<Image>,
@@ -107,6 +108,7 @@ where
         if theme.get_dark() != look.dark {
             theme.invoke_use(look.dark);
         }
+        theme.set_cosmic(look.cosmic);
         theme.set_strength(look.strength);
         // Without a picture yet the plain colour stays: nothing flashes.
         let glass = (look.frost || self.always) && look.picture.is_some();
@@ -192,8 +194,9 @@ fn tick(now: bool) {
             if h.config_time != time || h.config_time.is_none() {
                 h.config_time = time;
                 let c = Config::load();
-                changed |= h.look.dark != c.dark || h.look.frost != c.frost || h.look.strength != c.frost_strength as f32 / 100.0;
+                changed |= h.look.cosmic != c.cosmic || h.look.dark != c.dark || h.look.frost != c.frost || h.look.strength != c.frost_strength as f32 / 100.0;
                 h.look.dark = c.dark;
+                h.look.cosmic = c.cosmic;
                 h.look.frost = c.frost;
                 h.look.strength = c.frost_strength as f32 / 100.0;
             }

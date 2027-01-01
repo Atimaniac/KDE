@@ -17,6 +17,7 @@ component Glyph inherits Path {
 }
 
 component Edge inherits Rectangle {
+    border-radius: Theme.popup-radius;
     border-width: 1px;
     border-color: Theme.line;
 }
@@ -58,7 +59,8 @@ export component QuickSettings inherits Window {
     title: "Delfin Quick Settings (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.window;
+    background: Theme.cosmic ? transparent : Theme.window;
+    default-font-family: Theme.font;
     default-font-size: 10pt;
 
     in property <[QuickTile]> tiles;
@@ -106,7 +108,7 @@ export component QuickSettings inherits Window {
         keys.focus();
     }
 
-    Backdrop { }
+    Backdrop { popup: true; }
     Edge { }
     keys := FocusScope {
         key-pressed(e) => {
@@ -438,7 +440,8 @@ export component NotificationCentre inherits Window {
     title: "Delfin Notifications (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.window;
+    background: Theme.cosmic ? transparent : Theme.window;
+    default-font-family: Theme.font;
     default-font-size: 10pt;
 
     in property <string> heading;
@@ -458,7 +461,7 @@ export component NotificationCentre inherits Window {
         keys.focus();
     }
 
-    Backdrop { }
+    Backdrop { popup: true; }
     Edge { }
     keys := FocusScope {
         key-pressed(e) => {
@@ -542,14 +545,15 @@ export component ToastPopup inherits Window {
     title: "Delfin Toast (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.window;
+    background: Theme.cosmic ? transparent : Theme.window;
+    default-font-family: Theme.font;
     default-font-size: 10pt;
     in property <NotifCard> card;
     out property <length> wanted-height: shown.preferred-height;
     callback opened();
     callback dismissed();
     callback action(int);
-    Backdrop { }
+    Backdrop { popup: true; }
     shown := Card {
         width: 100%;
         height: 100%;
@@ -566,11 +570,12 @@ export component VolumeDisplay inherits Window {
     title: "Delfin Volume (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.window;
+    background: Theme.cosmic ? transparent : Theme.window;
+    default-font-family: Theme.font;
     default-font-size: 10pt;
     in property <int> volume;
     in property <bool> muted;
-    Backdrop { }
+    Backdrop { popup: true; }
     Edge { }
     HorizontalLayout {
         padding-left: 18px;
@@ -612,12 +617,13 @@ export component Tooltip inherits Window {
     title: "Delfin Tooltip (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.window;
+    background: Theme.cosmic ? transparent : Theme.window;
+    default-font-family: Theme.font;
     default-font-size: 9.5pt;
     in property <string> text;
     out property <length> wanted-width: label.preferred-width + 20px;
     out property <length> wanted-height: label.preferred-height + 12px;
-    Backdrop { }
+    Backdrop { popup: true; }
     Edge { }
     label := Text {
         text: root.text;
@@ -645,13 +651,14 @@ export component Preview inherits Window {
     title: "Delfin Preview (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.window;
+    background: Theme.cosmic ? transparent : Theme.window;
+    default-font-family: Theme.font;
     default-font-size: 9.5pt;
     in property <[PreviewWindow]> windows;
     callback picked(int, int);              // the window, its tab or -1
     callback closed(int);
     callback over(int, int);                // the pointer rests on: the window, its tab or -1
-    Backdrop { }
+    Backdrop { popup: true; }
     Edge { }
     for w[i] in root.windows: Rectangle {
         x: 8px + i * 240px;

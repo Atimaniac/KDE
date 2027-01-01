@@ -3,6 +3,9 @@
 
 import { ListView } from "std-widgets.slint";
 import { Backdrop, Theme } from "theme.slint";
+import { TaskItem, TrayItem, CosmicBar } from "cosmic/shell.slint";
+export { TaskItem, TrayItem }
+export { CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup } from "cosmic/shell.slint";
 
 // Windows that are not part of the panel (their own files).
 export { RenameDialog } from "dialogs.slint";
@@ -22,23 +25,6 @@ export { QuickSettings, QuickTile, NotificationCentre, NotifCard, ToastPopup, Vo
 export { TaskManager, PerfTile, StartupRow, TmText } from "taskmgr.slint";
 export { Theme }
 export { Chrome } from "widgets.slint";
-
-export struct TaskItem {
-    id: int,            // window handle, or -(pin index + 1) for a pin without windows
-    title: string,
-    icon: image,
-    has-icon: bool,
-    letter: string,     // shown when there is no icon
-    active: bool,       // the window in front
-    running: bool,      // has at least one window
-    count: int,         // windows grouped under a pin
-}
-
-export struct TrayItem {
-    id: int,
-    tip: string,
-    icon: image,
-}
 
 component PanelButton inherits Rectangle {
     in property <bool> highlighted;
@@ -139,7 +125,17 @@ export component Panel inherits Window {
     always-on-top: true;
     background: Theme.bg;
     default-font-size: 10pt;
+    default-font-family: Theme.font;
 
+    in property <bool> cosmic;          // along the top, as in COSMIC (the tasks are in the dock)
+    in property <bool> tiling;
+    in property <string> workspaces-text;
+    in property <string> apps-text;
+    in property <string> clock-long;    // date and time
+    callback workspaces();
+    callback apps();
+    callback tiling-left();
+    callback power();
     in property <bool> slim;            // a dock: large icons, no titles
     in property <int> pulse;            // changed by the Rust side to be told again where the task buttons are
     in property <bool> centre;          // tasks in the middle
@@ -196,7 +192,7 @@ export component Panel inherits Window {
     callback panel-right();          // right click on the panel itself
 
     Backdrop { }
-    Rectangle {
+    if !root.cosmic: Rectangle {
         y: 0;
         height: 1px;
         background: Theme.line;
@@ -211,7 +207,44 @@ export component Panel inherits Window {
         }
     }
 
-    HorizontalLayout {
+    if root.cosmic: CosmicBar {
+        workspaces-text: root.workspaces-text;
+        apps-text: root.apps-text;
+        clock: root.clock-long;
+        tray: root.tray;
+        tray-more: root.tray-more;
+        tray-open: root.tray-open;
+        status: root.status;
+        net-kind: root.net-kind;
+        net-signal: root.net-signal;
+        net-name: root.net-name;
+        volume: root.volume;
+        muted: root.muted;
+        kbd: root.kbd;
+        kbd-name: root.kbd-name;
+        unread: root.unread;
+        dnd: root.dnd;
+        tiling: root.tiling;
+        hover(id, text, x, on) => { root.hover(id, text, x, on); }
+        workspaces => { root.workspaces(); }
+        apps => { root.apps(); }
+        clock-left => { root.clock-left(); }
+        tray-click(id, kind) => { root.tray-click(id, kind); }
+        tray-toggle => { root.tray-toggle(); }
+        tray-choose => { root.tray-choose(); }
+        kbd-left => { root.kbd-left(); }
+        tiling-left => { root.tiling-left(); }
+        volume-left => { root.volume-left(); }
+        volume-middle => { root.volume-middle(); }
+        volume-right => { root.volume-right(); }
+        volume-wheel(d) => { root.volume-wheel(d); }
+        net-left => { root.net-left(); }
+        bell-left => { root.bell-left(); }
+        bell-right => { root.bell-right(); }
+        power => { root.power(); }
+    }
+
+    if !root.cosmic: HorizontalLayout {
         padding: 0px;
         padding-left: 2px;
         padding-right: 4px;
@@ -881,7 +914,8 @@ export component PanelMenu inherits Window {
     title: "Delfin Menu (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.popup;
+    default-font-family: Theme.font;
     default-font-size: 10pt;
 
     in property <string> heading;
@@ -893,8 +927,9 @@ export component PanelMenu inherits Window {
         keys.focus();
     }
 
-    Backdrop { }
+    Backdrop { popup: true; }
     Rectangle {
+        border-radius: Theme.popup-radius;
         border-width: 1px;
         border-color: Theme.line;
     }
@@ -962,7 +997,8 @@ export component Calendar inherits Window {
     title: "Delfin Calendar (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.popup;
+    default-font-family: Theme.font;
     default-font-size: 10pt;
 
     in property <string> weekday;       // "Monday"
@@ -982,8 +1018,9 @@ export component Calendar inherits Window {
         keys.focus();
     }
 
-    Backdrop { }
+    Backdrop { popup: true; }
     Rectangle {
+        border-radius: Theme.popup-radius;
         border-width: 1px;
         border-color: Theme.line;
     }
@@ -1162,7 +1199,8 @@ export component Mixer inherits Window {
     title: "Delfin Mixer (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.popup;
+    default-font-family: Theme.font;
     default-font-size: 10pt;
 
     in property <string> heading;
@@ -1184,8 +1222,9 @@ export component Mixer inherits Window {
         keys.focus();
     }
 
-    Backdrop { }
+    Backdrop { popup: true; }
     Rectangle {
+        border-radius: Theme.popup-radius;
         border-width: 1px;
         border-color: Theme.line;
     }
@@ -1310,7 +1349,8 @@ export component Switcher inherits Window {
     title: "Delfin Switcher (Slint)";
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.popup;
+    default-font-family: Theme.font;
     default-font-size: 10pt;
 
     in property <[SwitchItem]> items;
@@ -1318,8 +1358,9 @@ export component Switcher inherits Window {
     in property <int> cols: 1;
     callback picked(int);
 
-    Backdrop { }
+    Backdrop { popup: true; }
     Rectangle {
+        border-radius: Theme.popup-radius;
         border-width: 1px;
         border-color: Theme.line;
     }

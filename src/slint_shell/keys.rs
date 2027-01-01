@@ -81,13 +81,45 @@ impl Ctx {
     }
 }
 
+/// All windows, until one is chosen (the panel's button for it).
+pub fn overview() {
+    handle(Hotkey::Overview);
+}
+
+/// With the COSMIC look some of Windows' keys do what they do there.
+fn as_cosmic(key: Hotkey) -> Hotkey {
+    use super::cosmic::Key;
+    use crate::shell::tiling::Dir;
+    let dir = |d| match d {
+        snap::Dir::Left => Dir::Left,
+        snap::Dir::Right => Dir::Right,
+        snap::Dir::Up => Dir::Up,
+        snap::Dir::Down => Dir::Down,
+    };
+    match key {
+        Hotkey::Snap(d) => Hotkey::Cosmic(Key::Focus(dir(d))),
+        Hotkey::ToMonitor(d) => Hotkey::Cosmic(Key::Move(dir(d))),
+        Hotkey::Pin(i) if i < super::vdesk::COUNT => Hotkey::Cosmic(Key::Desk(i)),
+        Hotkey::QuickSettings => Hotkey::Cosmic(Key::Library),
+        Hotkey::MinimizeAll => Hotkey::Cosmic(Key::Maximize),
+        Hotkey::LauncherOrClose => Hotkey::Cosmic(Key::Close),
+        k => k,
+    }
+}
+
 fn handle(key: Hotkey) {
+    let key = if super::cosmic::on() { as_cosmic(key) } else { key };
     CTX.with(|c| {
         let Ok(mut c) = c.try_borrow_mut() else { return };
         let Some(c) = c.as_mut() else { return };
         match key {
             Hotkey::FileManager => win::spawn_self(None),
-            Hotkey::Launcher => {
+            Hotkey::Cosmic(super::cosmic::Key::Library) => {
+                c.extra.borrow_mut().close_all();
+                super::toggle_library(&c.state, &c.menus, &c.fly, 0);
+            }
+            Hotkey::Cosmic(k) => super::cosmic::key(&mut c.state.borrow_mut(), k),
+            Hotkey::Launcher | Hotkey::LauncherOrClose => {
                 c.extra.borrow_mut().close_all();
                 super::toggle_launcher(&c.state, &c.menus, &c.fly, 0);
             }

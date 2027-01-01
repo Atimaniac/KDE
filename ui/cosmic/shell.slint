@@ -1,0 +1,695 @@
+// The COSMIC look of the shell: the panel along the top, the dock, the
+// launcher and the app library. Sizes are those of the original (see
+// LICENSE.md): a panel of size XS, a dock of size M, "Round" corners and
+// "Standard" density. Like there, pop-ups open and close without an effect.
+// (The Rust side is src/slint_shell/cosmic.rs.)
+
+import { Theme } from "../theme.slint";
+import "../../assets/fonts/OpenSans-Regular.ttf";
+import "../../assets/fonts/OpenSans-Semibold.ttf";
+import { ShutdownIcon, VolumeHighIcon, VolumeMediumIcon, VolumeLowIcon, VolumeMutedIcon, WiredIcon, OfflineIcon, WifiFullIcon, WifiGoodIcon, WifiOkIcon, WifiWeakIcon, BellIcon, BellNewIcon, BellOffIcon, TilingOnIcon, TilingOffIcon, SearchIcon, ClearIcon, HomeIcon, OfficeIcon, SystemIcon, UtilitiesIcon, GraphicsIcon, GamesIcon, MultimediaIcon } from "icons.slint";
+
+export struct TaskItem {
+    id: int,            // window handle, or -(pin index + 1) for a pin without windows
+    title: string,
+    icon: image,
+    has-icon: bool,
+    letter: string,     // shown when there is no icon
+    active: bool,       // the window in front
+    running: bool,      // has at least one window
+    count: int,         // windows grouped under a pin
+}
+
+export struct TrayItem {
+    id: int,
+    tip: string,
+    icon: image,
+}
+
+// What a button of the panel or the dock looks like: round, see-through
+// until the pointer is on it ("AppletIcon").
+component Applet inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    out property <bool> hovered: ta.has-hover;
+    callback left();
+    callback middle();
+    callback right();
+    callback double();
+    callback wheel(int);
+    callback hover(bool);
+    border-radius: Math.min(self.width, self.height) / 2;
+    background: ta.pressed ? Theme.pressed : (ta.has-hover || root.selected) ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.left(); }
+    ta := TouchArea {
+        clicked => { root.left(); }
+        double-clicked => { root.double(); }
+        changed has-hover => { root.hover(self.has-hover); }
+        scroll-event(e) => {
+            if e.delta-y > 0 {
+                root.wheel(1);
+            } else if e.delta-y < 0 {
+                root.wheel(-1);
+            }
+            accept
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                root.middle();
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                root.right();
+            }
+        }
+    }
+    @children
+}
+
+component TextApplet inherits Applet {
+    in property <string> text;
+    label: root.text;
+    width: words.preferred-width + 24px;
+    words := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 14px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component IconApplet inherits Applet {
+    width: 40px;    // 16 + 2 x 12
+}
+
+// The contents of the panel along the top.
+export component CosmicBar inherits Rectangle {
+    in property <string> workspaces-text;
+    in property <string> apps-text;
+    in property <string> clock;
+    in property <[TrayItem]> tray;
+    in property <bool> tray-more;
+    in property <bool> tray-open;
+    in property <bool> status;
+    in property <int> net-kind;
+    in property <int> net-signal;
+    in property <string> net-name;
+    in property <int> volume: -1;
+    in property <bool> muted;
+    in property <string> kbd;
+    in property <string> kbd-name;
+    in property <int> unread;
+    in property <bool> dnd;
+    in property <bool> tiling;
+    callback hover(int, string, length, bool);
+    callback workspaces();
+    callback apps();
+    callback clock-left();
+    callback tray-click(int, int);
+    callback tray-toggle();
+    callback tray-choose();
+    callback kbd-left();
+    callback tiling-left();
+    callback volume-left();
+    callback volume-middle();
+    callback volume-right();
+    callback volume-wheel(int);
+    callback net-left();
+    callback bell-left();
+    callback bell-right();
+    callback power();
+
+    HorizontalLayout {
+        x: 0;
+        width: self.preferred-width;
+        TextApplet { text: root.workspaces-text; left => { root.workspaces(); } }
+        TextApplet { text: root.apps-text; left => { root.apps(); } }
+    }
+
+    TextApplet {
+        x: (root.width - self.width) / 2;
+        height: root.height;
+        text: root.clock;
+        left => { root.clock-left(); }
+    }
+
+    HorizontalLayout {
+        x: root.width - self.width;
+        width: self.preferred-width;
+        if root.kbd != "": TextApplet {
+            text: root.kbd;
+            left => { root.kbd-left(); }
+            hover(on) => { root.hover(0, root.kbd-name, self.absolute-position.x + self.width / 2, on); }
+        }
+        if root.tray-more || root.tray-open: Applet {
+            width: 24px;
+            left => { root.tray-toggle(); }
+            right => { root.tray-choose(); }
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: Theme.text;
+                stroke-width: 1.6px;
+                commands: root.tray-open ? "M8 5 L16 12 L8 19" : "M16 5 L8 12 L16 19";
+            }
+        }
+        for i in root.tray: Applet {
+            width: 32px;
+            label: i.tip;
+            hover(on) => { root.hover(0, i.tip, self.absolute-position.x + self.width / 2, on); }
+            left => { root.tray-click(i.id, 0); }
+            right => { root.tray-click(i.id, 1); }
+            double => { root.tray-click(i.id, 2); }
+            middle => { root.tray-click(i.id, 3); }
+            Image { width: 16px; height: 16px; source: i.icon; image-rendering: smooth; }
+        }
+        if root.status: IconApplet {
+            left => { root.tiling-left(); }
+            if root.tiling: TilingOnIcon { ink: Theme.text; }
+            if !root.tiling: TilingOffIcon { ink: Theme.text; }
+        }
+        if root.status && root.volume >= 0: IconApplet {
+            label: root.volume + "%";
+            left => { root.volume-left(); }
+            middle => { root.volume-middle(); }
+            right => { root.volume-right(); }
+            wheel(d) => { root.volume-wheel(d); }
+            if root.muted || root.volume == 0: VolumeMutedIcon { ink: Theme.text; }
+            if !root.muted && root.volume > 0 && root.volume < 33: VolumeLowIcon { ink: Theme.text; }
+            if !root.muted && root.volume >= 33 && root.volume < 66: VolumeMediumIcon { ink: Theme.text; }
+            if !root.muted && root.volume >= 66: VolumeHighIcon { ink: Theme.text; }
+        }
+        if root.status: IconApplet {
+            label: root.net-name;
+            hover(on) => { root.hover(0, root.net-name, self.absolute-position.x + self.width / 2, on); }
+            left => { root.net-left(); }
+            if root.net-kind == 0: OfflineIcon { ink: Theme.text; }
+            if root.net-kind == 1: WiredIcon { ink: Theme.text; }
+            if root.net-kind == 2 && root.net-signal >= 75: WifiFullIcon { ink: Theme.text; }
+            if root.net-kind == 2 && root.net-signal >= 50 && root.net-signal < 75: WifiGoodIcon { ink: Theme.text; }
+            if root.net-kind == 2 && root.net-signal >= 25 && root.net-signal < 50: WifiOkIcon { ink: Theme.text; }
+            if root.net-kind == 2 && root.net-signal < 25: WifiWeakIcon { ink: Theme.text; }
+        }
+        if root.status: IconApplet {
+            left => { root.bell-left(); }
+            right => { root.bell-right(); }
+            if root.dnd: BellOffIcon { ink: Theme.text; }
+            if !root.dnd && root.unread > 0: BellNewIcon { ink: Theme.text; }
+            if !root.dnd && root.unread == 0: BellIcon { ink: Theme.text; }
+        }
+        if root.status: IconApplet {
+            left => { root.power(); }
+            ShutdownIcon { ink: Theme.text; }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ dock
+
+// An icon of the dock: 40 pixels, with a dot (one window) or a bar (more)
+// under it.
+component DockIcon inherits Applet {
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <string> letter;
+    in property <int> windows;
+    width: 64px;    // 40 + 2 x 12
+    height: 56px;
+    if root.has-icon: Image {
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        source: root.icon;
+        image-rendering: smooth;
+    }
+    if !root.has-icon: Rectangle {
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        border-radius: 8px;
+        background: Theme.faint;
+        Text { text: root.letter; color: Theme.text; font-size: 20px; }
+    }
+    if root.windows > 0: Rectangle {
+        y: 49px;
+        width: root.windows > 1 ? 12px : 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.selected ? Theme.accent : Theme.text;
+    }
+}
+
+export component CosmicDock inherits Window {
+    in property <string> dock-title: "Delfin Dock (Slint)";
+    title: root.dock-title;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Open Sans";
+    in property <[TaskItem]> tasks;
+    in property <int> pulse;
+    in property <string> launcher-text;
+    in property <string> workspaces-text;
+    in property <string> apps-text;
+    out property <length> wanted-width: row.preferred-width;
+    callback launcher();
+    callback workspaces();
+    callback apps();
+    callback hover(int, string, length, bool);
+    callback task-left(int);
+    callback task-middle(int);
+    callback task-right(int);
+    callback task-placed(int, length, length);
+    callback panel-right();
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                root.panel-right();
+            }
+        }
+    }
+    row := HorizontalLayout {
+        x: 0;
+        width: self.preferred-width;
+        padding: 4px;
+        DockIcon {
+            icon: @image-url("launcher.png");
+            label: root.launcher-text;
+            left => { root.launcher(); }
+            hover(on) => { root.hover(0, root.launcher-text, self.absolute-position.x + self.width / 2, on); }
+        }
+        DockIcon {
+            icon: @image-url("workspaces.png");
+            label: root.workspaces-text;
+            left => { root.workspaces(); }
+            hover(on) => { root.hover(0, root.workspaces-text, self.absolute-position.x + self.width / 2, on); }
+        }
+        DockIcon {
+            icon: @image-url("app.png");
+            label: root.apps-text;
+            left => { root.apps(); }
+            hover(on) => { root.hover(0, root.apps-text, self.absolute-position.x + self.width / 2, on); }
+        }
+        for t[i] in root.tasks: HorizontalLayout {
+            // Between the pinned apps and the other windows.
+            if t.id >= 0 && i > 0 && root.tasks[i - 1].id < 0: Rectangle {
+                width: 9px;
+                Rectangle { width: 1px; height: parent.height - 16px; background: Theme.line; }
+            }
+            one := DockIcon {
+                property <int> task: t.id;
+                property <int> beat: root.pulse;
+                init => { root.task-placed(t.id, self.absolute-position.x, self.width); }
+                changed task => { root.task-placed(t.id, self.absolute-position.x, self.width); }
+                changed beat => { root.task-placed(t.id, self.absolute-position.x, self.width); }
+                changed absolute-position => { root.task-placed(t.id, self.absolute-position.x, self.width); }
+                icon: t.icon;
+                has-icon: t.has-icon;
+                letter: t.letter;
+                label: t.title;
+                selected: t.active;
+                windows: t.running ? t.count : 0;
+                left => { root.task-left(t.id); }
+                middle => { root.task-middle(t.id); }
+                right => { root.task-right(t.id); }
+                hover(on) => { root.hover(t.id, "", self.absolute-position.x + self.width / 2, on); }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ search field
+
+component Search inherits Rectangle {
+    in property <string> hint;
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+    callback accepted();
+    public function take-focus() {
+        input.focus();
+    }
+    height: 32px;
+    border-radius: 16px;
+    border-width: 2px;
+    border-color: Theme.accent;
+    background: Theme.field;
+    SearchIcon { x: 12px; ink: Theme.text; }
+    if input.text == "": Text {
+        x: 36px;
+        width: parent.width - 48px;
+        text: root.hint;
+        color: Theme.dim;
+        font-size: 14px;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        x: 36px;
+        width: parent.width - 68px;
+        height: parent.height;
+        single-line: true;
+        font-size: 14px;
+        color: Theme.text;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.bright;
+        vertical-alignment: center;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+    }
+    if input.text != "": TouchArea {
+        x: parent.width - 30px;
+        width: 24px;
+        clicked => {
+            input.text = "";
+            root.edited("");
+            input.focus();
+        }
+        ClearIcon { ink: Theme.text; }
+    }
+}
+
+// ------------------------------------------------------------------ launcher
+
+export struct FoundItem {
+    name: string,
+    desc: string,
+    icon: image,
+    has-icon: bool,
+    letter: string,
+    window: bool,       // an open window: switches to it
+}
+
+export component CosmicLauncher inherits Window {
+    title: "Delfin COSMIC Launcher (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+    width: 664px;       // 600 + 2 x 32
+
+    in property <[FoundItem]> items;
+    in property <string> hint;
+    in-out property <int> selected;
+    in-out property <string> query;
+    // The list is never higher than 504 pixels.
+    out property <length> wanted-height: 24px + 32px + (root.items.length == 0 ? 0px : 16px + Math.min(504px, root.items.length * 57px - 1px)) + 24px;
+    callback edited(string);
+    callback run(int);
+    callback close-requested();
+
+    public function focus-search() {
+        search.take-focus();
+    }
+    function go(i: int) {
+        root.selected = Math.clamp(i, 0, Math.max(0, root.items.length - 1));
+        list.content-y = Math.clamp(list.content-y, list.height - (root.selected + 1) * 57px + 1px, -root.selected * 57px);
+    }
+
+    Rectangle {
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+    }
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            if e.text == Key.DownArrow || (e.text == Key.Tab && !e.modifiers.shift) || (e.modifiers.control && e.text == "j") {
+                root.go(root.selected + 1);
+                return accept;
+            }
+            if e.text == Key.UpArrow || e.text == Key.Backtab || (e.modifiers.control && e.text == "k") {
+                root.go(root.selected - 1);
+                return accept;
+            }
+            // Ctrl + 1 … 0
+            if e.modifiers.control && e.text.is-float() {
+                root.run(Math.mod(e.text.to-float() + 9, 10));
+                return accept;
+            }
+            reject
+        }
+        search := Search {
+            x: 32px;
+            y: 24px;
+            width: 600px;
+            hint: root.hint;
+            text <=> root.query;
+            edited(t) => {
+                root.selected = 0;
+                list.content-y = 0;
+                root.edited(t);
+            }
+            accepted => { root.run(root.selected); }
+        }
+        list := Flickable {
+            x: 32px;
+            y: 72px;
+            width: 600px;
+            height: Math.min(504px, Math.max(0px, root.items.length * 57px - 1px));
+            content-height: root.items.length * 57px - 1px;
+            interactive: false;
+            for it[i] in root.items: Rectangle {
+                y: i * 57px;
+                width: 600px;
+                height: 56px;
+                Rectangle {
+                    border-radius: 8px;
+                    background: area.pressed ? Theme.pressed : area.has-hover || i == root.selected ? Theme.hover : transparent;
+                }
+                if i + 1 < root.items.length: Rectangle { y: 56px; height: 1px; background: Theme.line; }
+                area := TouchArea { clicked => { root.run(i); } }
+                if it.has-icon: Image { x: 24px; width: 32px; height: 32px; source: it.icon; image-rendering: smooth; }
+                if !it.has-icon: Rectangle {
+                    x: 24px;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 8px;
+                    background: Theme.faint;
+                    Text { text: it.letter; color: Theme.text; font-size: 16px; }
+                }
+                VerticalLayout {
+                    x: 64px;
+                    width: 420px;
+                    alignment: center;
+                    Text { text: it.name; color: Theme.text; font-size: 14px; overflow: elide; }
+                    if it.desc != "": Text { text: it.desc; color: Theme.text; font-size: 10px; overflow: elide; }
+                }
+                if i < 10: Text {
+                    x: 476px;
+                    width: 100px;
+                    text: "Ctrl + " + Math.mod(i + 1, 10);
+                    color: Theme.text;
+                    font-size: 14px;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ app library
+
+component GroupIcon inherits Rectangle {
+    in property <int> kind;
+    width: 32px;
+    height: 32px;
+    if root.kind == 0: HomeIcon { width: 32px; height: 32px; ink: Theme.text; }
+    if root.kind == 1: OfficeIcon { width: 32px; height: 32px; ink: Theme.text; }
+    if root.kind == 2: SystemIcon { width: 32px; height: 32px; ink: Theme.text; }
+    if root.kind == 3: UtilitiesIcon { width: 32px; height: 32px; ink: Theme.text; }
+    if root.kind == 4: GraphicsIcon { width: 32px; height: 32px; ink: Theme.text; }
+    if root.kind == 5: GamesIcon { width: 32px; height: 32px; ink: Theme.text; }
+    if root.kind == 6: MultimediaIcon { width: 32px; height: 32px; ink: Theme.text; }
+}
+
+export struct LibraryGroup { name: string, icon: int }
+
+export component CosmicLibrary inherits Window {
+    title: "Delfin COSMIC Library (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+    preferred-width: 1200px;
+    preferred-height: 690px;
+
+    in property <[FoundItem]> apps;
+    in property <[LibraryGroup]> groups;
+    in property <int> group;
+    in property <string> group-name;
+    in property <string> hint;
+    in-out property <int> selected: -1;
+    in-out property <string> query;
+    callback edited(string);
+    callback run(int);
+    callback menu(int);
+    callback group-picked(int);
+    callback close-requested();
+
+    property <length> cell-w: (root.width - 128px - 48px) / 7;
+    property <length> cell-h: 152px;    // 120 + 2 x 16
+
+    public function focus-search() {
+        search.take-focus();
+    }
+    function go(i: int) {
+        root.selected = Math.clamp(i, 0, Math.max(0, root.apps.length - 1));
+        grid.content-y = Math.clamp(grid.content-y, grid.height - (floor(root.selected / 7) + 1) * (root.cell-h + 8px), -floor(root.selected / 7) * (root.cell-h + 8px));
+    }
+
+    Rectangle {
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+    }
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                root.go(root.selected < 0 ? 0 : root.selected + 7);
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.go(root.selected - 7);
+                return accept;
+            }
+            if root.selected >= 0 && e.text == Key.RightArrow {
+                root.go(root.selected + 1);
+                return accept;
+            }
+            if root.selected >= 0 && e.text == Key.LeftArrow {
+                root.go(root.selected - 1);
+                return accept;
+            }
+            if e.text == Key.Return && root.apps.length > 0 {
+                root.run(Math.max(0, root.selected));
+                return accept;
+            }
+            reject
+        }
+        search := Search {
+            x: (root.width - self.width) / 2;
+            y: 32px;
+            width: 400px;
+            visible: root.group == 0;
+            hint: root.hint;
+            text <=> root.query;
+            edited(t) => {
+                root.selected = -1;
+                grid.content-y = 0;
+                root.edited(t);
+            }
+        }
+        if root.group != 0: Text {
+            y: 32px;
+            height: 32px;
+            text: root.group-name;
+            color: Theme.text;
+            font-size: 24px;
+            vertical-alignment: center;
+        }
+        grid := Flickable {
+            x: 64px;
+            y: 100px;
+            width: root.width - 128px;
+            height: root.height - 246px - 1px;  // 444 at the full height
+            content-height: Math.max(self.height, Math.ceil(root.apps.length / 7) * (root.cell-h + 8px));
+            for a[i] in root.apps: Rectangle {
+                x: Math.mod(i, 7) * (root.cell-w + 8px);
+                y: floor(i / 7) * (root.cell-h + 8px);
+                width: root.cell-w;
+                height: root.cell-h;
+                border-radius: 16px;
+                background: one.pressed ? Theme.pressed : one.has-hover || i == root.selected ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: a.name;
+                one := TouchArea {
+                    clicked => { root.run(i); }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                            root.menu(i);
+                        }
+                    }
+                }
+                if a.has-icon: Image { y: 16px; width: 72px; height: 72px; source: a.icon; image-rendering: smooth; }
+                if !a.has-icon: Rectangle {
+                    y: 16px;
+                    width: 72px;
+                    height: 72px;
+                    border-radius: 16px;
+                    background: Theme.faint;
+                    Text { text: a.letter; color: Theme.text; font-size: 32px; }
+                }
+                Text {
+                    x: 8px;
+                    y: 96px;
+                    width: parent.width - 16px;
+                    height: 40px;
+                    text: a.name;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+        Rectangle {
+            x: 64px;
+            y: root.height - 146px;
+            width: root.width - 128px;
+            height: 1px;
+            background: Theme.line;
+        }
+        HorizontalLayout {
+            x: (root.width - self.width) / 2;
+            y: root.height - 129px;
+            width: self.preferred-width;
+            height: 77px;       // 32 + 21 + 8 + 16
+            spacing: 8px;
+            for g[i] in root.groups: Rectangle {
+                width: 128px;
+                border-radius: 16px;
+                background: pick.pressed || i == root.group ? Theme.pressed : pick.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: g.name;
+                pick := TouchArea {
+                    clicked => {
+                        root.selected = -1;
+                        grid.content-y = 0;
+                        root.group-picked(i);
+                    }
+                }
+                GroupIcon { y: 8px; kind: g.icon; }
+                Text {
+                    y: 48px;
+                    width: parent.width - 8px;
+                    text: g.name;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

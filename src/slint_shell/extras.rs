@@ -829,9 +829,13 @@ impl Extras {
                     // draw it once, out of sight.
                     let _ = self.toast.window().take_snapshot();
                     let h = self.toast.get_wanted_height();
-                    let mut pos = at.place(TOAST_W, h, None);
-                    let gap = (12.0 * at.scale) as i32;
-                    (pos.x, pos.y) = (pos.x - gap, pos.y - gap);
+                    // COSMIC shows them in the middle of the top edge.
+                    let cosmic = super::cosmic::on();
+                    let mut pos = at.place(TOAST_W, h, cosmic.then(|| (at.monitor[0] + at.monitor[2]) / 2));
+                    if !cosmic {
+                        let gap = (12.0 * at.scale) as i32;
+                        (pos.x, pos.y) = (pos.x - gap, pos.y - gap);
+                    }
                     self.toast_ghost.at(self.toast.window(), TOAST_W, h, pos);
                     self.toast_now = Some((t, Instant::now()));
                 }
@@ -844,7 +848,7 @@ impl Extras {
 
     /// A volume key was pressed.
     pub fn show_volume(&mut self, s: &State) {
-        let (Some(v), Some(at)) = (&s.volume, Anchor::of(s, 0)) else { return };
+        let (Some(v), Some(at)) = (&s.volume, Anchor::of_tasks(s, 0)) else { return };
         self.osd.set_volume((v.level() * 100.0).round() as i32);
         self.osd.set_muted(v.muted());
         let (w, h) = OSD_SIZE;
@@ -865,6 +869,7 @@ impl Extras {
         };
         let Some(mut at) = Anchor::of(s, panel) else { return };
         at.x = at.monitor[0] + (x * at.scale) as i32;
+        at.dock = text.is_empty();
         let over = match super::slot_of(s, panel, id).filter(|_| text.is_empty()) {
             Some(Slot::Window(h)) => Over::Windows(vec![h]),
             Some(Slot::Pin { index, .. }) if windows_of(s, panel, id).is_empty() => Over::Text(s.pins.get(index).map(|p| p.name.clone()).unwrap_or_default()),
@@ -930,7 +935,9 @@ impl Extras {
                 self.tip.set_text(t.into());
                 let (w, h) = (self.tip.get_wanted_width(), self.tip.get_wanted_height());
                 let mut pos = at.place(w, h, Some(at.x));
-                pos.y -= (6.0 * at.scale) as i32;
+                if !super::cosmic::on() {
+                    pos.y -= (6.0 * at.scale) as i32;
+                }
                 self.tip_ghost.at(self.tip.window(), w, h, pos);
             }
             Over::Windows(list) => self.show_preview(s, &list, at),
