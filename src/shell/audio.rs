@@ -311,3 +311,58 @@ pub fn set_session(pid: u32, system: bool, volume: Option<f32>, mute: Option<boo
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plays silence, and turns this test itself down. (Without a sound card there is nothing to try.)
+    #[test]
+    fn one_program_by_itself() {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn waveOutOpen(h: *mut isize, device: u32, format: *const u8, callback: usize, instance: usize, flags: u32) -> u32;
+            fn waveOutWrite(h: isize, header: *mut Header, size: u32) -> u32;
+            fn waveOutPrepareHeader(h: isize, header: *mut Header, size: u32) -> u32;
+        }
+        #[repr(C)]
+        struct Header {
+            data: *mut u8,
+            length: u32,
+            recorded: u32,
+            user: usize,
+            flags: u32,
+            loops: u32,
+            next: usize,
+            reserved: usize,
+        }
+        // PCM, 2 channels, 44100 a second, 16 bits.
+        let mut format = Vec::new();
+        for (v, n) in [(1u32, 2), (2, 2), (44100, 4), (176_400, 4), (4, 2), (16, 2), (0, 2)] {
+            format.extend_from_slice(&v.to_le_bytes()[..n]);
+        }
+        let mut silence = vec![0u8; 176_400 * 2];
+        unsafe {
+            let mut h = 0;
+            if waveOutOpen(&mut h, u32::MAX, format.as_ptr(), 0, 0, 0) != 0 {
+                return;
+            }
+            let mut head = Header { data: silence.as_mut_ptr(), length: silence.len() as u32, recorded: 0, user: 0, flags: 0, loops: 0, next: 0, reserved: 0 };
+            let size = std::mem::size_of::<Header>() as u32;
+            waveOutPrepareHeader(h, &mut head, size);
+            waveOutWrite(h, &mut head, size);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let me = std::process::id();
+            let now = || sessions().into_iter().find(|s| s.pid == me);
+            if now().is_none() && crate::shell::win::wine() {
+                return; // (GetSessionEnumerator isn't there.)
+            }
+            assert!(now().is_some(), "{:?}", sessions());
+            set_session(me, false, Some(0.25), Some(true));
+            let s = now().unwrap();
+            assert!((s.volume - 0.25).abs() < 0.01 && s.muted, "{s:?}");
+            set_session(me, false, Some(1.0), Some(false));
+            let s = now().unwrap();
+            assert!(s.volume > 0.99 && !s.muted, "{s:?}");
+        }
+    }
+}

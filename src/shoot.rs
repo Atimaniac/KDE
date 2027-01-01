@@ -213,7 +213,7 @@ fn start() -> Result<Rc<RefCell<Shoot>>, slint::PlatformError> {
                 ui.set_shot(image(&own));
             }
         }
-        let (pw, ph, px) = crate::frost::whole(&crate::frost::source(), w as u32, h as u32);
+        let (pw, ph, px) = crate::wall::draw(m.rect);
         ui.set_paper(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&px, pw as u32, ph as u32)));
         macro_rules! on {
             ($name:ident, |$s:ident $(, $arg:ident)*| $body:expr) => {{

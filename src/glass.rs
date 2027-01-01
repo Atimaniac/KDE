@@ -11,6 +11,7 @@
 
 use crate::config::Config;
 use crate::frost;
+use crate::palette::Palette;
 use crate::ui::Theme;
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
@@ -21,13 +22,18 @@ use std::time::{Duration, Instant, SystemTime};
 /// What every window is told.
 #[derive(Clone, Default)]
 struct Look {
-    dark: bool,
-    accent: u32,
+    colours: Palette,
     corners: u8,
+    font: slint::SharedString,
+    mono: slint::SharedString,
     frost: bool,
     strength: f32,
     picture: Option<Image>,
+    /// Of the monitors with a wallpaper of their own.
+    others: Vec<(String, Image)>,
 }
+
+type Made = (frost::Source, SharedPixelBuffer<Rgb8Pixel>, Vec<(String, frost::Source, SharedPixelBuffer<Rgb8Pixel>)>);
 
 /// A window that was dressed.
 trait Dressed {
@@ -45,7 +51,9 @@ struct Hub {
     look: Look,
     config_time: Option<SystemTime>,
     source: Option<frost::Source>,
-    pending: Option<Receiver<(frost::Source, SharedPixelBuffer<Rgb8Pixel>)>>,
+    pending: Option<Receiver<Made>>,
+    /// What the pictures of `look.others` were made from.
+    others: Vec<(String, frost::Source)>,
     /// When the settings and the wallpaper were last looked at.
     settings_at: Option<Instant>,
     wallpaper_at: Option<Instant>,
@@ -96,6 +104,8 @@ struct Window<T: ComponentHandle + 'static> {
     ui: slint::Weak<T>,
     placed: Cell<[f32; 4]>,
     always: bool,
+    /// The pictures, when monitors have different ones, and the monitor whose picture is shown.
+    pictures: RefCell<(Option<Image>, Vec<(String, Image)>, String)>,
 }
 
 impl<T> Dressed for Window<T>
@@ -106,10 +116,22 @@ where
     fn apply(&self, look: &Look) -> bool {
         let Some(ui) = self.ui.upgrade() else { return false };
         let theme = ui.global::<Theme>();
-        if theme.get_dark() != look.dark {
-            theme.invoke_use(look.dark);
+        let c = &look.colours;
+        if theme.get_dark() != c.dark {
+            theme.invoke_use(c.dark);
         }
-        theme.set_cosmic_accent(slint::Color::from_argb_encoded(0xff00_0000 | look.accent));
+        let ink = |c: u32| slint::Color::from_argb_encoded(0xff00_0000 | c);
+        theme.set_cosmic_accent(ink(c.accent));
+        theme.set_on_accent(ink(c.bright));
+        theme.set_base(ink(c.bg));
+        theme.set_card(ink(c.card));
+        theme.set_chosen(ink(c.chosen));
+        theme.set_edge(ink(c.line));
+        theme.set_ink(ink(c.text));
+        theme.set_pale(ink(c.dim));
+        theme.set_mist(ink(c.mist));
+        theme.set_font(look.font.clone());
+        theme.set_mono(look.mono.clone());
         theme.set_corners(look.corners as i32);
         theme.set_strength(look.strength);
         // Without a picture yet the plain colour stays: nothing flashes.
@@ -117,6 +139,8 @@ where
         if let (true, Some(p)) = (glass, &look.picture) {
             theme.set_picture(p.clone());
         }
+        *self.pictures.borrow_mut() = if look.others.is_empty() { Default::default() } else { (look.picture.clone(), look.others.clone(), String::new()) };
+        self.placed.set([f32::NAN; 4]);
         if theme.get_glass() != glass {
             theme.set_glass(glass);
             self.place();
@@ -138,6 +162,17 @@ where
         let at = [k(m.left - pos.x), k(m.top - pos.y), k(m.right - m.left), k(m.bottom - m.top)];
         if self.placed.replace(at) == at {
             return;
+        }
+        let mut p = self.pictures.borrow_mut();
+        if !p.1.is_empty() {
+            let here = crate::wall::device_of(&m);
+            if here != p.2 {
+                let picture = p.1.iter().find(|o| o.0 == here).map(|o| &o.1).or(p.0.as_ref());
+                if let Some(i) = picture {
+                    theme.set_picture(i.clone());
+                }
+                p.2 = here;
+            }
         }
         theme.set_screen_x(at[0]);
         theme.set_screen_y(at[1]);
@@ -166,7 +201,7 @@ where
     T: ComponentHandle + 'static,
     for<'a> Theme<'a>: slint::Global<'a, T>,
 {
-    let w = Rc::new(Window { ui: ui.as_weak(), placed: Cell::new([0.0; 4]), always });
+    let w = Rc::new(Window { ui: ui.as_weak(), placed: Cell::new([0.0; 4]), always, pictures: Default::default() });
     HUB.with(|h| h.borrow_mut().windows.push(w.clone()));
     tick(true);
     let look = HUB.with(|h| h.borrow().look.clone());
@@ -196,17 +231,21 @@ fn tick(now: bool) {
             if h.config_time != time || h.config_time.is_none() {
                 h.config_time = time;
                 let c = Config::load();
-                changed |= h.look.accent != c.accent_colour() || h.look.corners != c.corners || h.look.dark != c.dark || h.look.frost != c.frost || h.look.strength != c.frost_strength as f32 / 100.0;
-                h.look.dark = c.dark;
-                h.look.accent = c.accent_colour();
+                let (colours, strength) = (c.palette(), c.frost_strength as f32 / 100.0);
+                changed |= h.look.colours != colours || h.look.corners != c.corners || h.look.font != c.font_name() || h.look.mono != c.mono_name() || h.look.frost != c.frost || h.look.strength != strength;
+                h.look.colours = colours;
                 h.look.corners = c.corners;
+                h.look.font = c.font_name().into();
+                h.look.mono = c.mono_name().into();
                 h.look.frost = c.frost;
-                h.look.strength = c.frost_strength as f32 / 100.0;
+                h.look.strength = strength;
             }
         }
         match h.pending.as_ref().map(|rx| rx.try_recv()) {
-            Some(Ok((src, buf))) => {
+            Some(Ok((src, buf, others))) => {
                 h.source = Some(src);
+                h.look.others = others.iter().map(|o| (o.0.clone(), Image::from_rgb8(o.2.clone()))).collect();
+                h.others = others.into_iter().map(|o| (o.0, o.1)).collect();
                 h.look.picture = Some(Image::from_rgb8(buf));
                 h.pending = None;
                 changed = true;
@@ -219,13 +258,18 @@ fn tick(now: bool) {
         if wanted && h.pending.is_none() && (now || changed || h.wallpaper_at.is_none_or(|t| t.elapsed() >= SLOW * 29 / 10)) {
             h.wallpaper_at = Some(Instant::now());
             let src = frost::source();
-            if h.source.as_ref() != Some(&src) {
+            let others = frost::others();
+            if h.source.as_ref() != Some(&src) || h.others != others {
                 let (tx, rx) = channel();
                 h.pending = Some(rx);
                 std::thread::spawn(move || {
-                    let pic = frost::make(&src);
-                    let buf = SharedPixelBuffer::clone_from_slice(pic.as_raw(), pic.width(), pic.height());
-                    let _ = tx.send((src, buf));
+                    let picture = |s: &frost::Source| {
+                        let p = frost::make(s);
+                        SharedPixelBuffer::clone_from_slice(p.as_raw(), p.width(), p.height())
+                    };
+                    let others = others.into_iter().map(|(d, s)| (d, s.clone(), picture(&s))).collect();
+                    let buf = picture(&src);
+                    let _ = tx.send((src, buf, others));
                 });
             }
         }

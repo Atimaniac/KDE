@@ -140,13 +140,13 @@ unsafe fn run(tx: Sender<DeskAction>, dark: bool) {
     let dc = GetDC(null_mut());
     let scale = GetDeviceCaps(dc, 90 /* LOGPIXELSY */) as f32 / 96.0;
     ReleaseDC(null_mut(), dc);
-    let font_name = wide("Segoe UI");
+    let cfg = crate::config::Config::load();
+    let font_name = wide(if cfg.font.is_empty() { "Segoe UI" } else { &cfg.font });
     let font = CreateFontW(
         -(12.0 * scale).round() as i32,
         0, 0, 0, 400, 0, 0, 0, 1 /* DEFAULT_CHARSET */, 0, 0, 5 /* CLEARTYPE_QUALITY */, 0,
         font_name.as_ptr(),
     );
-    let a = crate::theme::ACCENT;
     STATE.with(|s| {
         *s.borrow_mut() = Some(State {
             tx,
@@ -165,7 +165,7 @@ unsafe fn run(tx: Sender<DeskAction>, dark: bool) {
             tracking: false,
             font,
             scale,
-            accent: a[0] as u32 | (a[1] as u32) << 8 | (a[2] as u32) << 16,
+            accent: accent(),
         })
     });
     reload(true);
@@ -190,7 +190,8 @@ unsafe fn run(tx: Sender<DeskAction>, dark: bool) {
     }
     SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     super::win::set_shell_window(hwnd as isize);
-    load_wallpaper(hwnd, w, h);
+    cover_monitors(hwnd);
+    load_wallpapers(hwnd);
     // New, renamed or deleted files on the desktop (checked cheaply).
     SetTimer(hwnd, 1, 3000, None);
     let mut msg: MSG = std::mem::zeroed();
@@ -543,7 +544,7 @@ unsafe fn paint(hwnd: HWND) {
     let bmp = CreateCompatibleBitmap(hdc, pw, ph);
     let old_bmp = SelectObject(mem, bmp);
     SetViewportOrgEx(mem, -pr.left, -pr.top, null_mut());
-    draw_wallpaper(mem, &rc);
+    draw_wallpaper(hwnd, mem, &rc);
     STATE.with(|s| {
         let s = s.borrow();
         let Some(st) = s.as_ref() else { return };
@@ -1371,7 +1372,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let wallpaper = msg == WM_DISPLAYCHANGE || matches!(wp as u32, SPI_SETDESKWALLPAPER | 0);
             if wallpaper {
                 SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, w, h, SWP_NOACTIVATE);
-                load_wallpaper(hwnd, w, h);
+                cover_monitors(hwnd);
+                load_wallpapers(hwnd);
             }
             // Another work area (the panel came) or screen: other rows and columns.
             STATE.with(|s| {
@@ -1386,12 +1388,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_WALLPAPER => {
-            take_wallpaper(hwnd);
+            take_wallpapers();
             0
         }
         // The shell deleted or created something: look again soon.
         WM_USER => {
-            if reload(false) {
+            let colour = accent();
+            let other = STATE.with(|s| s.borrow_mut().as_mut().is_some_and(|st| std::mem::replace(&mut st.accent, colour) != colour));
+            if reload(false) || other {
                 InvalidateRect(hwnd, null(), 0);
             }
             0
@@ -1420,148 +1424,157 @@ pub fn refresh() {
 
 // ------------------------------------------------------------------ wallpaper
 
-/// The wallpaper fitted to the screen, ready to draw (BGRA, top-down).
-static WALLPAPER: std::sync::Mutex<Option<(i32, i32, Vec<u8>)>> = std::sync::Mutex::new(None);
+/// The wallpaper of each window fitted to its monitor, ready to draw (BGRA, top-down).
+type Ready = (isize, i32, i32, Vec<u8>);
+static WALLPAPER: std::sync::Mutex<Vec<Ready>> = std::sync::Mutex::new(Vec::new());
 const WM_WALLPAPER: u32 = WM_APP + 1;
 
+/// The windows that show a wallpaper, and where: the desktop, and one on each other monitor.
+static SHOWN: std::sync::Mutex<Vec<(isize, [i32; 4])>> = std::sync::Mutex::new(Vec::new());
+
+/// The one that shows the wallpaper at this place.
+pub fn at(x: i32, y: i32) -> Option<isize> {
+    SHOWN.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(_, r)| x >= r[0] && x < r[2] && y >= r[1] && y < r[3]).map(|w| w.0)
+}
+
+/// As a GDI bitmap: memory DC, bitmap, old bitmap, width, height.
+type Wall = (HDC, HBITMAP, HGDIOBJ, i32, i32);
+
 thread_local! {
-    /// The wallpaper as a GDI bitmap: (memory DC, bitmap, old bitmap, width, height).
-    static WALL: RefCell<Option<(HDC, HBITMAP, HGDIOBJ, i32, i32)>> = const { RefCell::new(None) };
+    static WALL: RefCell<std::collections::HashMap<isize, Wall>> = RefCell::new(std::collections::HashMap::new());
 }
 
-fn reg_str(name: &str) -> Option<String> {
-    winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(r"Control Panel\Desktop").ok()?.get_value::<String, _>(name).ok()
+/// A window on every monitor but the main one, for its wallpaper: the desktop
+/// with the icons is on the main one only. Called again when monitors change.
+unsafe fn cover_monitors(main: HWND) {
+    let inst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null());
+    let class = wide("DelfinDesktopBack");
+    let wc = WNDCLASSW { lpfnWndProc: Some(back_proc), hInstance: inst, hCursor: LoadCursorW(null_mut(), IDC_ARROW), lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
+    RegisterClassW(&wc); // (fails when it is there already)
+    let all = crate::wall::monitors();
+    let before = SHOWN.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let mut now = Vec::new();
+    for m in all.iter().filter(|m| !m.primary) {
+        let [x, y, r, b] = m.rect;
+        let kept = before.iter().find(|w| w.0 != main as isize && w.1 == m.rect).map(|w| w.0 as HWND);
+        let h = kept.unwrap_or_else(|| {
+            CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.as_ptr(), null(), WS_POPUP | WS_VISIBLE, x, y, r - x, b - y, null_mut(), null_mut(), inst, null())
+        });
+        if !h.is_null() {
+            SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            now.push((h as isize, m.rect));
+        }
+    }
+    if let Some(m) = all.iter().find(|m| m.primary) {
+        now.push((main as isize, m.rect));
+    }
+    *SHOWN.lock().unwrap_or_else(|p| p.into_inner()) = now.clone();
+    for w in before.iter().filter(|w| w.0 != main as isize && !now.contains(w)) {
+        drop_wall(WALL.with(|k| k.borrow_mut().remove(&w.0)));
+        DestroyWindow(w.0 as HWND);
+    }
 }
 
-/// The desktop colour behind a picture that doesn't cover the screen.
-fn background_rgb() -> [u8; 3] {
-    let v = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
-        .open_subkey(r"Control Panel\Colors")
-        .ok()
-        .and_then(|k| k.get_value::<String, _>("Background").ok())
-        .unwrap_or_default();
-    let n: Vec<u8> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-    if n.len() == 3 { [n[0], n[1], n[2]] } else { [0, 0, 0] }
+unsafe extern "system" fn back_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let dc = BeginPaint(h, &mut ps);
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(h, &mut rc);
+            draw_wallpaper(h, dc, &rc);
+            EndPaint(h, &ps);
+            0
+        }
+        WM_WINDOWPOSCHANGING => {
+            let p = &mut *(lp as *mut WINDOWPOS);
+            p.hwndInsertAfter = lowest(h).unwrap_or(HWND_BOTTOM);
+            p.flags &= !SWP_NOZORDER;
+            0
+        }
+        WM_RBUTTONUP => {
+            let main = FindWindowW(wide("DelfinDesktop").as_ptr(), wide(TITLE).as_ptr());
+            if !main.is_null() {
+                menu(main, None);
+            }
+            0
+        }
+        WM_CLOSE => 0,
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
 }
 
-/// Decode the wallpaper and fit it to the screen the way Windows would
-/// (fill, fit, stretch, tile, centre, span), on another thread.
-fn load_wallpaper(hwnd: HWND, w: i32, h: i32) {
-    let hwnd = hwnd as isize;
+/// Decode the wallpapers and fit them to their monitors, on another thread.
+fn load_wallpapers(main: HWND) {
+    let main = main as isize;
+    let list = SHOWN.lock().unwrap_or_else(|p| p.into_inner()).clone();
     std::thread::spawn(move || {
-        let (w, h) = (w.max(1) as u32, h.max(1) as u32);
-        let mut path = [0u16; 1024];
-        unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, path.as_mut_ptr() as *mut c_void, 0) };
-        let n = path.iter().position(|&c| c == 0).unwrap_or(path.len());
-        let path = String::from_utf16_lossy(&path[..n]);
-        let style = reg_str("WallpaperStyle").unwrap_or_else(|| "10".into());
-        let tile = reg_str("TileWallpaper").unwrap_or_else(|| "0".into()) == "1";
-        let bg = background_rgb();
-        let mut canvas = image::RgbaImage::from_pixel(w, h, image::Rgba([bg[0], bg[1], bg[2], 255]));
-        let pic = if path.is_empty() { None } else { image::open(&path).ok().map(|i| i.to_rgba8()) };
-        match pic {
-            Some(img) => {
-                let (iw, ih) = (img.width() as f32, img.height() as f32);
-                let place = |canvas: &mut image::RgbaImage, img: &image::RgbaImage, x: i64, y: i64| {
-                    image::imageops::overlay(canvas, img, x, y);
-                };
-                let scaled = |s: f32| {
-                    let (nw, nh) = (((iw * s).round() as u32).max(1), ((ih * s).round() as u32).max(1));
-                    image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle)
-                };
-                if tile {
-                    let mut y = 0;
-                    while y < h {
-                        let mut x = 0;
-                        while x < w {
-                            place(&mut canvas, &img, x as i64, y as i64);
-                            x += img.width();
-                        }
-                        y += img.height();
-                    }
-                } else {
-                    match style.as_str() {
-                        // Stretch
-                        "2" => canvas = image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle),
-                        // Fit
-                        "6" => {
-                            let s = (w as f32 / iw).min(h as f32 / ih);
-                            let im = scaled(s);
-                            place(&mut canvas, &im, (w as i64 - im.width() as i64) / 2, (h as i64 - im.height() as i64) / 2);
-                        }
-                        // Centre
-                        "0" => place(&mut canvas, &img, (w as i64 - img.width() as i64) / 2, (h as i64 - img.height() as i64) / 2),
-                        // Fill and span: cover the screen, cropped in the middle.
-                        _ => {
-                            let s = (w as f32 / iw).max(h as f32 / ih);
-                            let im = scaled(s);
-                            place(&mut canvas, &im, (w as i64 - im.width() as i64) / 2, (h as i64 - im.height() as i64) / 2);
-                        }
-                    }
-                }
+        for (h, r) in list {
+            let (w, hh, mut px) = crate::wall::draw(r);
+            // RGBA → BGRA for GDI.
+            for p in px.as_chunks_mut::<4>().0 {
+                p.swap(0, 2);
             }
-            None if path.is_empty() => {
-                // No wallpaper: a gradient.
-                for y in 0..h {
-                    let t = y as f32 / h as f32;
-                    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
-                    let px = image::Rgba([mix(0x1d, 0x0e), mix(0x2b, 0x4d), mix(0x3a, 0x6e), 255]);
-                    for x in 0..w {
-                        canvas.put_pixel(x, y, px);
-                    }
-                }
-            }
-            None => {}
+            let mut ready = WALLPAPER.lock().unwrap_or_else(|p| p.into_inner());
+            ready.retain(|x| x.0 != h);
+            ready.push((h, w as i32, hh as i32, px));
+            drop(ready);
+            unsafe { PostMessageW(main as HWND, WM_WALLPAPER, 0, 0) };
         }
-        // RGBA → BGRA for GDI.
-        let mut px = canvas.into_raw();
-        for p in px.as_chunks_mut::<4>().0 {
-            p.swap(0, 2);
-        }
-        *WALLPAPER.lock().unwrap_or_else(|p| p.into_inner()) = Some((w as i32, h as i32, px));
-        unsafe { PostMessageW(hwnd as HWND, WM_WALLPAPER, 0, 0) };
     });
 }
 
-/// Turn the decoded picture into a bitmap the window draws from.
-unsafe fn take_wallpaper(hwnd: HWND) {
-    let Some((w, h, px)) = WALLPAPER.lock().unwrap_or_else(|p| p.into_inner()).take() else { return };
-    let screen = GetDC(hwnd);
-    let mut bi: BITMAPINFO = std::mem::zeroed();
-    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h; // top-down
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    // A device bitmap: the copy lives with the display driver, not in the
-    // process, and drawing it is a plain BitBlt.
-    let bmp = CreateCompatibleBitmap(screen, w, h);
-    SetDIBits(screen, bmp, 0, h as u32, px.as_ptr() as *const c_void, &bi, DIB_RGB_COLORS);
-    drop(px);
-    let dc = CreateCompatibleDC(screen);
-    let old = SelectObject(dc, bmp);
-    ReleaseDC(hwnd, screen);
-    WALL.with(|wall| {
-        if let Some((odc, obmp, oold, _, _)) = wall.borrow_mut().replace((dc, bmp, old, w, h)) {
-            SelectObject(odc, oold);
-            DeleteObject(obmp);
-            DeleteDC(odc);
+unsafe fn drop_wall(w: Option<Wall>) {
+    if let Some((dc, bmp, old, _, _)) = w {
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+    }
+}
+
+/// Turn the decoded pictures into bitmaps the windows draw from.
+unsafe fn take_wallpapers() {
+    let ready = std::mem::take(&mut *WALLPAPER.lock().unwrap_or_else(|p| p.into_inner()));
+    for (h, w, hh, px) in ready {
+        let hwnd = h as HWND;
+        if IsWindow(hwnd) == 0 {
+            continue;
         }
-    });
-    InvalidateRect(hwnd, null(), 0);
+        let screen = GetDC(hwnd);
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -hh; // top-down
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        // A device bitmap: the copy lives with the display driver, not in the
+        // process, and drawing it is a plain BitBlt.
+        let bmp = CreateCompatibleBitmap(screen, w, hh);
+        SetDIBits(screen, bmp, 0, hh as u32, px.as_ptr() as *const c_void, &bi, DIB_RGB_COLORS);
+        let dc = CreateCompatibleDC(screen);
+        let old = SelectObject(dc, bmp);
+        ReleaseDC(hwnd, screen);
+        drop_wall(WALL.with(|k| k.borrow_mut().insert(h, (dc, bmp, old, w, hh))));
+        InvalidateRect(hwnd, null(), 0);
+    }
 }
 
 /// Draw the wallpaper (or black until it is ready).
-unsafe fn draw_wallpaper(dc: HDC, rc: &RECT) {
-    let drawn = WALL.with(|wall| {
-        if let Some((wdc, _, _, w, h)) = *wall.borrow() {
+unsafe fn draw_wallpaper(hwnd: HWND, dc: HDC, rc: &RECT) {
+    let wall = WALL.with(|k| k.borrow().get(&(hwnd as isize)).copied());
+    match wall {
+        Some((wdc, _, _, w, h)) => {
             BitBlt(dc, 0, 0, w.min(rc.right), h.min(rc.bottom), wdc, 0, 0, SRCCOPY);
-            true
-        } else {
-            false
         }
-    });
-    if !drawn {
-        FillRect(dc, rc, GetStockObject(BLACK_BRUSH) as HBRUSH);
+        None => {
+            FillRect(dc, rc, GetStockObject(BLACK_BRUSH) as HBRUSH);
+        }
     }
+}
+
+/// The accent colour as GDI has it.
+fn accent() -> u32 {
+    let c = crate::config::Config::load().accent_colour();
+    (c & 255) << 16 | c & 0xff00 | c >> 16
 }

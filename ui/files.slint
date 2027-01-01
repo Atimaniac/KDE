@@ -3,7 +3,7 @@
 // The Rust side (src/files) decides what is where in a folder view: it gets the
 // view's size, the wheel and the mouse, and gives back the items on screen.
 
-import { Slider } from "std-widgets.slint";
+import { Slide } from "settings.slint";
 import { Backdrop, Theme } from "theme.slint";
 import { Button, TextField, TitleBar } from "widgets.slint";
 import { Info } from "props.slint";
@@ -1005,12 +1005,18 @@ export component FileManager inherits Window {
                     font-size: 9pt;
                     vertical-alignment: center;
                 }
-                Slider {
-                    width: 110px;
-                    minimum: 24;
-                    maximum: 160;
-                    value <=> root.zoom;
-                    changed(v) => { root.zoom-changed(v); }
+                VerticalLayout {
+                    alignment: center;
+                    Slide {
+                        width: 110px;
+                        low: 24;
+                        high: 160;
+                        value: root.zoom;
+                        moved(v) => {
+                            root.zoom = v;
+                            root.zoom-changed(v);
+                        }
+                    }
                 }
             }
         }

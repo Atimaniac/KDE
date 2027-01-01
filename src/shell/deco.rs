@@ -21,6 +21,7 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
+use crate::palette::{mix, Palette};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -33,7 +34,9 @@ pub struct Look {
     pub header: bool,
     /// The corners (logical pixels); 0: as Windows has them.
     pub radius: f32,
-    pub dark: bool,
+    pub colours: Palette,
+    /// Another font is another number (see `set_font`).
+    pub font: u32,
     /// How see-through the windows are, in percent; 0: not at all.
     pub glass: u8,
 }
@@ -169,11 +172,6 @@ fn cover(x: i32, y: i32, w: i32, h: i32, inset: f32, r: f32) -> f32 {
     (0.5 - d).clamp(0.0, 1.0)
 }
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let c = |s: u32| ((a >> s & 255) as f32 * (1.0 - t) + (b >> s & 255) as f32 * t).round() as u32;
-    c(16) << 16 | c(8) << 8 | c(0)
-}
-
 /// Premultiplied, as layered windows want it.
 fn see(c: u32, a: f32) -> u32 {
     let k = |s: u32| ((c >> s & 255) as f32 * a).round() as u32;
@@ -181,8 +179,8 @@ fn see(c: u32, a: f32) -> u32 {
 }
 
 /// (title bar, its edge, text, text of a window that isn't in front, under the pointer, pressed)
-fn colours(dark: bool) -> [u32; 6] {
-    if dark { [0x1b1b1b, 0x444444, 0xe7e7e7, 0x9e9e9e, 0x3a3a3a, 0x4a4a4a] } else { [0xd7d7d7, 0xb0b0b0, 0x121212, 0x484848, 0xbfbfbf, 0xadadad] }
+fn colours(c: &Palette) -> [u32; 6] {
+    [c.bg, c.line, c.text, c.dim, mix(c.bg, c.text, if c.dark { 0.15 } else { 0.12 }), mix(c.bg, c.text, if c.dark { 0.23 } else { 0.21 })]
 }
 
 /// A pixel of a round corner. `c`: how much of it the window covers; `line`:
@@ -253,21 +251,34 @@ impl Drop for Pic {
     }
 }
 
-/// COSMIC's heading: Open Sans, half bold, 14 pixels. (Made once for each size.)
-unsafe fn font(px: i32) -> HFONT {
+/// The font of the headings; a number for `Look`.
+static FONT: Mutex<(u32, String)> = Mutex::new((0, String::new()));
+
+pub fn set_font(name: &str) -> u32 {
+    let mut f = FONT.lock().unwrap_or_else(|p| p.into_inner());
+    if f.1 != name {
+        *f = (f.0 + 1, name.to_string());
+    }
+    f.0
+}
+
+/// COSMIC's heading: Open Sans (or what was chosen), half bold, 14 pixels. (Made once for each size.)
+unsafe fn font(px: i32, which: u32) -> HFONT {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let f: &[u8] = include_bytes!("../../assets/fonts/OpenSans-Semibold.ttf");
         let mut n = 0u32;
         AddFontMemResourceEx(f.as_ptr() as *const c_void, f.len() as u32, null(), &mut n as *mut u32); // (written to)
     });
-    thread_local!(static FONTS: RefCell<HashMap<i32, isize>> = RefCell::new(HashMap::new()));
-    if let Some(f) = FONTS.with(|f| f.borrow().get(&px).copied()) {
+    thread_local!(static FONTS: RefCell<HashMap<(i32, u32), isize>> = RefCell::new(HashMap::new()));
+    if let Some(f) = FONTS.with(|f| f.borrow().get(&(px, which)).copied()) {
         return f as HFONT;
     }
-    let name = win::wide("Open Sans Semibold");
-    let f = CreateFontW(-px, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, name.as_ptr());
-    FONTS.with(|k| k.borrow_mut().insert(px, f as isize));
+    let chosen = FONT.lock().unwrap_or_else(|p| p.into_inner()).1.clone();
+    let usual = chosen.is_empty() || chosen == crate::config::FONT;
+    let name = win::wide(if usual { "Open Sans Semibold" } else { &chosen });
+    let f = CreateFontW(-px, 0, 0, 0, if usual { 0 } else { 600 }, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, name.as_ptr());
+    FONTS.with(|k| k.borrow_mut().insert((px, which), f as isize));
     f
 }
 
@@ -350,6 +361,8 @@ unsafe fn papers(h: HWND, r: [i32; 4], n: i32) -> [Option<Vec<u32>>; 4] {
     if desk.is_null() || IsWindowVisible(desk) == 0 {
         return out;
     }
+    // (Each monitor but the main one has a window of its own for its wallpaper.)
+    let desk = super::desktop::at((r[0] + r[2]) / 2, (r[1] + r[3]) / 2).map_or(desk, |h| h as HWND);
     let squares = [(r[0], r[1]), (r[2] - n, r[1]), (r[0], r[3] - n), (r[2] - n, r[3] - n)];
     let mut free = [true; 4];
     let mut w = GetWindow(h, GW_HWNDNEXT);
@@ -496,7 +509,7 @@ unsafe fn draw(on: HWND, kept: &mut Option<Kept>, was: Option<&Drawn>, d: &Drawn
     }
     let Some(k) = kept else { return };
     let (w, h) = d.size;
-    let edge = colours(d.look.dark)[1];
+    let edge = colours(&d.look.colours)[1];
     for (i, (paper, before)) in d.papers.iter().zip(&k.corners).enumerate() {
         let px = k.pic.px();
         square(w, h, i, n).zip(before).for_each(|(at, v)| {
@@ -513,7 +526,7 @@ unsafe fn draw(on: HWND, kept: &mut Option<Kept>, was: Option<&Drawn>, d: &Drawn
 unsafe fn body(d: &Drawn, scale: f32, n: i32) -> Option<Kept> {
     let (w, h) = d.size;
     let mut pic = Pic::new(w, h)?;
-    let [bar, edge, text, dim, hover, pressed] = colours(d.look.dark);
+    let [bar, edge, text, dim, hover, pressed] = colours(&d.look.colours);
     let ink = if d.active { text } else { dim };
     if d.bar > 0 {
         pic.px().fill(bar);
@@ -522,7 +535,7 @@ unsafe fn body(d: &Drawn, scale: f32, n: i32) -> Option<Kept> {
         let side = b.first().map_or(0, |b| w - b.1) + (8.0 * scale) as i32;
         let (from, to) = if w - 2 * side > (80.0 * scale) as i32 { (side, w - side) } else { ((12.0 * scale) as i32, w - side) };
         if to > from {
-            let f = font((14.0 * scale).round() as i32);
+            let f = font((14.0 * scale).round() as i32, d.look.font);
             let old = SelectObject(pic.dc, f);
             SetBkMode(pic.dc, TRANSPARENT as _);
             SetTextColor(pic.dc, (ink & 255) << 16 | ink & 0xff00 | ink >> 16);
@@ -739,7 +752,7 @@ unsafe fn glass(d: &mut Deco, h: HWND, look: &Look, at: Option<At>) {
     let Some(at) = at else { return };
     if d.pane == 0 {
         d.pane = piece("DelfinPane", WS_EX_TRANSPARENT);
-        frosted(d.pane as HWND, look.dark);
+        frosted(d.pane as HWND, look.colours.bg);
     }
     let r = at.r;
     let pane = d.pane as HWND;
@@ -777,13 +790,13 @@ static BLURS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 
 /// Windows blurs what is behind this window of ours. Where it can't, the
 /// window shows the blurred wallpaper.
-unsafe fn frosted(pane: HWND, dark: bool) {
+unsafe fn frosted(pane: HWND, bg: u32) {
     let corners = if hint::corner() > 0.0 { 2u32 } else { 1 };
     DwmSetWindowAttribute(pane, 33, &corners as *const u32 as *const c_void, 4);
     let lib = GetModuleHandleW(win::wide("user32.dll").as_ptr());
     let Some(f) = GetProcAddress(lib, c"SetWindowCompositionAttribute".as_ptr() as *const u8) else { return };
     let f: unsafe extern "system" fn(HWND, *mut Composition) -> i32 = std::mem::transmute(f);
-    let mut a = Accent { state: 4 /* acrylic */, flags: 0, colour: if dark { 0x801b1b1b } else { 0x80d7d7d7 }, animation: 0 };
+    let mut a = Accent { state: 4 /* acrylic */, flags: 0, colour: 0x8000_0000 | (bg & 255) << 16 | bg & 0xff00 | bg >> 16, animation: 0 };
     let mut c = Composition { what: 19, data: &mut a as *mut Accent as *mut c_void, size: std::mem::size_of::<Accent>() };
     BLURS.store(f(pane, &mut c) != 0, Ordering::Relaxed);
 }
@@ -801,14 +814,26 @@ unsafe extern "system" fn pane_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         if BLURS.load(Ordering::Relaxed) {
             PatBlt(dc, 0, 0, w, hh, BLACKNESS); // (black is nothing to the compositor)
         } else {
-            thread_local!(static PAPER: RefCell<Option<(i32, i32, Vec<u32>)>> = const { RefCell::new(None) });
+            // (Looked at again every three seconds: another wallpaper.)
+            type Paper = (crate::frost::Source, std::time::Instant, i32, i32, Vec<u32>);
+            thread_local!(static PAPER: RefCell<HashMap<(i32, i32), Paper>> = RefCell::new(HashMap::new()));
             PAPER.with(|p| {
                 let mut p = p.borrow_mut();
-                let (pw, ph, px) = p.get_or_insert_with(|| {
-                    let i = crate::frost::make(&crate::frost::source());
-                    (i.width() as i32, i.height() as i32, i.pixels().map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect())
-                });
-                let m = crate::frost::monitor((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                let m = crate::frost::monitor(x, y);
+                let key = (m.left, m.top);
+                if p.get(&key).is_none_or(|k| k.1.elapsed().as_secs() >= 3) {
+                    let now = crate::frost::source_at(x, y);
+                    match p.get_mut(&key).filter(|k| k.0 == now) {
+                        Some(k) => k.1 = std::time::Instant::now(),
+                        None => {
+                            let i = crate::frost::make(&now);
+                            let px = i.pixels().map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
+                            p.insert(key, (now, std::time::Instant::now(), i.width() as i32, i.height() as i32, px));
+                        }
+                    }
+                }
+                let Some((_, _, pw, ph, px)) = p.get(&key) else { return };
                 let mut bi: BITMAPINFO = std::mem::zeroed();
                 bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
                 bi.bmiHeader.biWidth = *pw;

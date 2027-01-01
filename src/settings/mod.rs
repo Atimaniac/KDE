@@ -9,6 +9,7 @@
 
 pub(crate) mod ico;
 mod keys;
+mod look;
 mod more;
 mod rows;
 mod software;
@@ -65,6 +66,7 @@ pub enum Page {
     Printers,
     Network,
     Personalization,
+    Look,
     Apps,
     Installed,
     Software,
@@ -80,7 +82,7 @@ pub enum Page {
 const TOP: [Page; 9] =
     [Page::System, Page::Devices, Page::Network, Page::Personalization, Page::Apps, Page::Accounts, Page::Time, Page::Update, Page::Delfin];
 
-const ALL: [Page; 23] = [
+const ALL: [Page; 24] = [
     Page::System,
     Page::Display,
     Page::Sound,
@@ -94,6 +96,7 @@ const ALL: [Page; 23] = [
     Page::Printers,
     Page::Network,
     Page::Personalization,
+    Page::Look,
     Page::Apps,
     Page::Installed,
     Page::Software,
@@ -111,6 +114,7 @@ impl Page {
         match self {
             Page::Display | Page::Sound | Page::Power | Page::Storage | Page::About => Page::System,
             Page::Mouse | Page::Keyboard | Page::Shortcuts | Page::Printers => Page::Devices,
+            Page::Look => Page::Personalization,
             Page::Passwords | Page::Variables => Page::Accounts,
             Page::Installed | Page::Software | Page::Startup => Page::Apps,
             p => p,
@@ -134,6 +138,7 @@ impl Page {
             Page::Variables => tr("Environment variables"),
             Page::Network => tr("Network & internet"),
             Page::Personalization => tr("Personalization"),
+            Page::Look => tr("Customize theme"),
             Page::Apps => tr("Apps"),
             Page::Installed => tr("Installed apps"),
             Page::Software => tr("Software"),
@@ -160,7 +165,7 @@ impl Page {
             Page::Passwords => ico::LOCK,
             Page::Variables => ico::SLIDERS,
             Page::Network => ico::GLOBE,
-            Page::Personalization => ico::BRUSH,
+            Page::Personalization | Page::Look => ico::BRUSH,
             Page::Apps => ico::APPS,
             Page::Installed => ico::LIST,
             Page::Software => ico::UPDATE,
@@ -205,6 +210,7 @@ impl Page {
             Page::Variables => "variables",
             Page::Network => "network",
             Page::Personalization => "personalization",
+            Page::Look => "theme",
             Page::Apps => "apps",
             Page::Installed => "installed",
             Page::Software => "software",
@@ -302,6 +308,11 @@ const SEARCH: &[(&str, Page)] = &[
     ("Network adapters", Page::Network),
     ("Dark mode", Page::Personalization),
     ("Background", Page::Personalization),
+    ("Themes", Page::Personalization),
+    ("Slideshow", Page::Personalization),
+    ("Accent color", Page::Look),
+    ("Interface font", Page::Look),
+    ("Icons", Page::Look),
     ("Wallpaper", Page::Personalization),
     ("Transparency effects", Page::Personalization),
     ("Uninstall", Page::Installed),
@@ -509,6 +520,7 @@ pub struct Settings {
     wallpaper: Option<PathBuf>,
     wall_px: Slot<Pixels>,
     wall: Option<Image>,
+    look: look::Look,
     gallery: Slot<Vec<(PathBuf, Pixels)>>,
     gallery_v: Option<Vec<(PathBuf, Image)>>,
     apps: Slot<Vec<(sys::InstalledApp, Option<Pixels>)>>,
@@ -677,10 +689,10 @@ impl Settings {
                 self.adapters = spawn(sys::adapters);
                 self.adapters_at = Some(Instant::now());
             }
+            Page::Look => self.look_enter(),
             Page::Personalization => {
+                self.look_enter();
                 self.cached.fit = sys::wallpaper_fit();
-                self.cached.look = Config::load();
-                self.cached.panel = PanelCfg::load();
                 self.cached.win_anim = sys::windows_animations();
                 self.cached.transparency = sys::transparency();
                 self.wallpaper = sys::wallpaper();
@@ -741,6 +753,7 @@ impl Settings {
         if sys::set_wallpaper(&p) {
             self.wallpaper = Some(p);
             self.load_wallpaper();
+            std::thread::spawn(crate::wall::tell_explorer);
         }
     }
 
@@ -846,6 +859,7 @@ impl Settings {
         if let Some(list) = take(&self.gallery) {
             self.gallery_v = Some(list.into_iter().filter_map(|(p, (w, h, px))| Some((p, picture(w, h, &px)?))).collect());
         }
+        self.look_poll();
         self.more.poll();
         self.poll_keys();
         self.software_poll();
@@ -950,6 +964,7 @@ impl Settings {
             Page::Variables => self.variables_page(&mut b),
             Page::Network => self.network_page(&mut b),
             Page::Personalization => self.personalization_page(&mut b),
+            Page::Look => self.look_page(&mut b),
             Page::Apps => self.apps_page(&mut b),
             Page::Installed => self.installed_page(&mut b),
             Page::Software => self.software_page(&mut b),
@@ -1401,7 +1416,7 @@ impl Settings {
             };
             b.push(r, |s, e| match e {
                 Ev::Text(t) => s.rename = Some(t),
-                Ev::Button | Ev::Enter => s.save_name(),
+                Ev::Button | Ev::Enter(_) => s.save_name(),
                 Ev::Button2 => s.rename = None,
                 _ => {}
             });
@@ -1776,7 +1791,7 @@ impl Settings {
                     s.wifi_open = None;
                     s.wifi_password.clear();
                 }
-                Ev::Button | Ev::Enter if s.wifi_password.len() >= 8 => {
+                Ev::Button | Ev::Enter(_) if s.wifi_password.len() >= 8 => {
                     let password = std::mem::take(&mut s.wifi_password);
                     s.wifi_open = None;
                     s.qp().wifi.connect(net.clone(), Some(password));
@@ -1790,6 +1805,7 @@ impl Settings {
 
     fn personalization_page(&mut self, b: &mut Rows) {
         let name = self.wallpaper.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| tr("(none)").to_string());
+        self.theme_rows(b);
         b.section(tr("Background"));
         b.push(
             SetRow {
@@ -1806,6 +1822,7 @@ impl Settings {
             },
             |s, _| {
                 if let Some(p) = sys::pick_image(s.hwnd, tr("Choose a wallpaper"), tr("Pictures")) {
+                    s.stop_slides();
                     s.use_wallpaper(p);
                 }
             },
@@ -1820,10 +1837,13 @@ impl Settings {
             crate::ui::sync_rows(&self.m_gallery, pics);
             b.pictures(tr("Windows pictures"), ModelRc::from(self.m_gallery.clone()), |s, i| {
                 if let Some(p) = s.gallery_v.as_ref().and_then(|g| g.get(i)).map(|g| g.0.clone()) {
+                    s.stop_slides();
                     s.use_wallpaper(p);
                 }
             });
         }
+
+        self.wall_rows(b);
 
         let look = self.cached.look.clone();
         let panel = &self.cached.panel;
@@ -1833,9 +1853,6 @@ impl Settings {
             s.change_look(|c| c.dark = dark);
             sys::set_windows_light(!dark);
         });
-        use crate::config::ACCENTS;
-        b.choice(ico::BRUSH, tr("Accent color"), tr("Of buttons, selected things and the line around the active window"), ACCENTS.iter().map(|a| tr(a.0).to_string()).collect(), look.accent as usize, true, |s, i| s.change_look(|c| c.accent = i as u8));
-        b.choice(ico::SLIDERS, tr("Style"), tr("How round the corners are"), vec![tr("Round").into(), tr("Slightly round").into(), tr("Square").into()], look.corners as usize, true, |s, i| s.change_look(|c| c.corners = i as u8));
         b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
         self.float_rows(b);
         let panel = &self.cached.panel;
@@ -1892,7 +1909,6 @@ impl Settings {
             sys::set_transparency(on);
             s.cached.transparency = on;
         });
-        b.switch(ico::FOLDER, tr("Soft folder icons"), tr("Softly coloured folders with a sign on Documents, Pictures and the like"), look.soft_icons, |s, on| s.change_look(|c| c.soft_icons = on));
 
         b.section(tr("Effects"));
         b.switch(ico::MONITOR, tr("Windows animations"), tr("Windows minimizing and maximizing, controls inside windows"), self.cached.win_anim, |s, on| {
@@ -2313,6 +2329,7 @@ pub fn run(page: Option<String>) -> Result<(), slint::PlatformError> {
         wallpaper: sys::wallpaper(),
         wall_px: Slot::default(),
         wall: None,
+        look: look::Look::default(),
         gallery: Slot::default(),
         gallery_v: None,
         apps: Slot::default(),

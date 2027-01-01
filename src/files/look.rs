@@ -20,8 +20,9 @@ pub struct Icons {
     done: Receiver<(Key, Option<Pixels>)>,
     /// The user's well-known folders and their signs.
     known: Vec<(PathBuf, &'static str)>,
-    /// Softly coloured folders with a sign (a setting).
-    pub soft: bool,
+    /// Which ones (see `config::ICONS`), and the accent colour.
+    pub set: u8,
+    pub accent: u32,
 }
 
 fn color([r, g, b]: [u8; 3]) -> Color {
@@ -29,7 +30,7 @@ fn color([r, g, b]: [u8; 3]) -> Color {
 }
 
 impl Icons {
-    pub fn new(soft: bool) -> Icons {
+    pub fn new(set: u8, accent: u32) -> Icons {
         let (ask, wanted) = channel::<Key>();
         let (tx, done) = channel();
         std::thread::Builder::new()
@@ -57,7 +58,7 @@ impl Icons {
         .into_iter()
         .filter_map(|(d, sign)| Some((d?, sign)))
         .collect();
-        Icons { images: HashMap::new(), pending: HashSet::new(), ask, done, known, soft }
+        Icons { images: HashMap::new(), pending: HashSet::new(), ask, done, known, set, accent }
     }
 
     /// Take the icons that are ready. True if there were any.
@@ -73,17 +74,22 @@ impl Icons {
     }
 
     pub fn folder(&self, path: &Path) -> FileIconData {
-        let sign = if self.soft { self.known.iter().find(|(d, _)| d == path).map_or("", |(_, s)| s) } else { "" };
-        let ink = if self.soft { [0xa4, 0xb4, 0xe6] } else { kind_color(Kind::Folder) };
+        let sign = if matches!(self.set, 1 | 2) { self.known.iter().find(|(d, _)| d == path).map_or("", |(_, s)| s) } else { "" };
+        let ink = match self.set {
+            1 => [0xa4, 0xb4, 0xe6],
+            2 => [(self.accent >> 16) as u8, (self.accent >> 8) as u8, self.accent as u8],
+            _ => kind_color(Kind::Folder),
+        };
         FileIconData { kind: 0, ink: color(ink), sign: sign.into(), ..Default::default() }
     }
 
     /// The icon of a file or folder, shown `size` pixels wide.
     pub fn of(&mut self, path: &Path, is_dir: bool, ext: &str, size: f32) -> FileIconData {
-        if is_dir {
+        // (Windows' for everything, or only for what brings its own.)
+        if is_dir && self.set != 3 {
             return self.folder(path);
         }
-        if crate::fileicons::has_own_icon(ext) {
+        if self.set == 3 || crate::fileicons::has_own_icon(ext) {
             let tier = if size <= 24.0 {
                 0
             } else if size <= 40.0 {
@@ -103,6 +109,9 @@ impl Icons {
             }
         }
         // (Until Windows' icon is in, and for everything else.)
+        if is_dir {
+            return self.folder(path);
+        }
         let label: String = ext.to_uppercase().chars().take(4).collect();
         FileIconData { kind: 1, ink: color(kind_color(kind_of(ext, false))), label: label.into(), ..Default::default() }
     }

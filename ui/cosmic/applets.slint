@@ -13,6 +13,7 @@ export struct AppletRow {
     // 0 line, 1 switch, 2 button, 3 slider, 4 two texts, 5 what is playing,
     // 6 suspend / restart / shut down, 7 password, 8 notification,
     // 9 a large icon over a text, 10 calendar, 11 a button at the right, 12 a small text, 13 cancel and do it, 14 a choice,
+    // 16 the volume of a program: its name over a slider,
     // 15 something with a bar (`value` in thousandths, -1 none, 2000 nobody knows) and a button (the sign is the action)
     kind: int,
     text: string,
@@ -150,7 +151,7 @@ export component CosmicApplet inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     default-font-size: 14px;
     width: 360px;
     in property <[AppletRow]> rows;
@@ -256,6 +257,34 @@ export component CosmicApplet inherits Window {
                             Slider { value: r.value; moved(v) => { root.slid(r.id, v); } }
                         }
                         Text { width: 40px; text: r.right; color: Theme.text; font-size: 16px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    if r.kind == 16: HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 12px;
+                        if r.has-picture: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: Math.min(20px, Theme.r-xl);
+                                background: face.has-hover ? Theme.hover : transparent;
+                                accessible-role: button;
+                                accessible-label: r.text;
+                                face := TouchArea { clicked => { root.clicked(r.id); } }
+                                Image { width: 24px; height: 24px; source: r.picture; image-rendering: smooth; opacity: r.sign == "VolumeMuted" ? 0.4 : 1; }
+                            }
+                        }
+                        if !r.has-picture: VerticalLayout { alignment: center; Round { sign: r.sign; icon: 24px; clicked => { root.clicked(r.id); } } }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text { text: r.text; color: Theme.text; font-size: 12px; overflow: elide; }
+                            Slider { value: r.value; moved(v) => { root.slid(r.id, v); } }
+                        }
+                        Text { width: 40px; text: r.right; color: Theme.text; font-size: 14px; horizontal-alignment: right; vertical-alignment: center; }
                     }
                     if r.kind == 4: Line { r: r; }
                     if r.kind == 5: Rectangle {
@@ -483,7 +512,7 @@ export component CosmicToasts inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     default-font-size: 14px;
     width: 300px;
     in property <[NotifCard]> cards;
@@ -529,7 +558,7 @@ export component CosmicOsd inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     default-font-size: 14px;
     width: 392px;
     height: 52px;
@@ -567,7 +596,7 @@ export component CosmicMode inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     default-font-size: 14px;
     in property <string> first;
     in property <string> first-text;

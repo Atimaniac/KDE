@@ -58,12 +58,27 @@ fn reg(sub: &str, name: &str) -> Option<String> {
     winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(sub).ok()?.get_value(name).ok()
 }
 
+/// The wallpaper of the main monitor.
 pub fn source() -> Source {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
-    let mut buf = [0u16; 1024];
-    unsafe { SystemParametersInfoW(0x0073 /* SPI_GETDESKWALLPAPER */, buf.len() as u32, buf.as_mut_ptr() as *mut c_void, 0) };
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    let path = String::from_utf16_lossy(&buf[..n]);
+    let (w, h) = crate::shell::win::screen_px();
+    from(crate::wall::primary().map_or_else(|| crate::wall::common().unwrap_or_default(), |m| crate::wall::picture_of(&m.device)), w, h)
+}
+
+/// The wallpaper of the monitor at this place.
+pub fn source_at(x: i32, y: i32) -> Source {
+    let m = monitor(x, y);
+    from(crate::wall::picture_of(&crate::wall::device_of(&m)), m.right - m.left, m.bottom - m.top)
+}
+
+/// The monitors whose wallpaper isn't that of the main one. (None, as a rule, and then nothing is looked for.)
+pub fn others() -> Vec<(String, Source)> {
+    if !crate::wall::Walls::load().differ() {
+        return Vec::new();
+    }
+    crate::wall::monitors().into_iter().map(|m| (m.device.clone(), from(crate::wall::picture_of(&m.device), m.rect[2] - m.rect[0], m.rect[3] - m.rect[1]))).collect()
+}
+
+fn from(path: PathBuf, w: i32, h: i32) -> Source {
     let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
     let style = reg(r"Control Panel\Desktop", "WallpaperStyle").unwrap_or_else(|| "10".into());
     let mut color = [0u8; 3];
@@ -72,24 +87,7 @@ pub fn source() -> Source {
             color[k] = v.parse().unwrap_or(0);
         }
     }
-    let (w, h) = crate::shell::win::screen_px();
-    Source { path, changed, style, color, aspect: (W as f32 * h.max(1) as f32 / w.max(1) as f32).round() as u32 }
-}
-
-/// The wallpaper as it fills a screen of this size, sharp: width, height, RGBA.
-pub fn whole(s: &Source, w: u32, h: u32) -> (usize, usize, Vec<u8>) {
-    let img = (!s.path.is_empty())
-        .then(|| image::ImageReader::open(PathBuf::from(&s.path)).ok()?.with_guessed_format().ok()?.decode().ok())
-        .flatten();
-    let out = match img {
-        None => image::RgbImage::from_pixel(8, 8, image::Rgb(s.color)),
-        Some(img) => {
-            let how = image::imageops::FilterType::Triangle;
-            if s.style == "2" { img.resize_exact(w, h, how).to_rgb8() } else { img.resize_to_fill(w, h, how).to_rgb8() }
-        }
-    };
-    let px = out.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
-    (out.width() as usize, out.height() as usize, px)
+    Source { path: path.to_string_lossy().into_owned(), changed, style, color, aspect: (W as f32 * h.max(1) as f32 / w.max(1) as f32).round() as u32 }
 }
 
 /// The wallpaper as it fills the screen, 256 pixels wide, blurred.

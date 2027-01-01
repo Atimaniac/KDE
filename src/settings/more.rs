@@ -834,7 +834,7 @@ impl Settings {
             Ev::Text(t) => {
                 s.more.form.insert("clock", t);
             }
-            Ev::Button | Ev::Enter if parse_time(&s.more.field("clock")).is_some() => {
+            Ev::Button | Ev::Enter(_) if parse_time(&s.more.field("clock")).is_some() => {
                 let t = s.more.field("clock");
                 s.more.open = None;
                 s.job(Page::Time, move || match elevated(&["time", t.trim()]) {
@@ -1093,7 +1093,7 @@ impl Settings {
                     s.more.form.insert("value", t);
                     return;
                 }
-                Ev::Button | Ev::Enter if valid_var(&n) => {
+                Ev::Button | Ev::Enter(_) if valid_var(&n) => {
                     let v = s.more.field("value");
                     if system { elevated(&["var", &n, &v]) } else { write_var(false, &n, Some(&v)).map_err(|e| e.to_string()) }
                 }

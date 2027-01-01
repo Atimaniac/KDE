@@ -15,9 +15,10 @@ export struct SetPicture {
 }
 
 export struct SetRow {
-    kind: int,              // 0 heading, 1 card, 2 facts, 3 big heading with a picture, 4 text, 5 pictures, 6 text field
+    kind: int,              // 0 heading, 1 card, 2 facts, 3 big heading with a picture, 4 text, 5 pictures, 6 text field, 7 colour
     icon: string,           // path commands in a 24 x 24 box
-    tint: color,            // of the icon of a big heading
+    tint: color,            // of the icon of a big heading; the colour in use
+    swatches: [color],      // colours to choose from; `value` is the one in use, `on`: the picker is open
     image: image,           // instead of the icon
     has-image: bool,
     title: string,
@@ -38,6 +39,7 @@ export struct SetRow {
     lines: [Info],
     pictures: [SetPicture],
     password: bool,
+    names: [string],        // of pictures
 }
 
 export struct SideRow {
@@ -231,14 +233,99 @@ component Speaker inherits Rectangle {
     }
 }
 
+// A colour from a field (how pale and how dark) and a strip (which one).
+component ColourPicker inherits Rectangle {
+    in property <color> start;
+    callback chosen(int);
+    property <float> hue;
+    property <float> full;
+    property <float> light;
+    out property <color> now: hsv(root.hue, root.full, root.light);
+    property <int> code: root.now.red * 65536 + root.now.green * 256 + root.now.blue;
+    init => {
+        root.hue = root.start.to-hsv().hue;
+        root.full = root.start.to-hsv().saturation;
+        root.light = root.start.to-hsv().value;
+    }
+    changed start => {
+        // (Typed in, or one of the swatches; not what was just chosen here.)
+        if root.start.red != root.now.red || root.start.green != root.now.green || root.start.blue != root.now.blue {
+            root.hue = root.start.to-hsv().hue;
+            root.full = root.start.to-hsv().saturation;
+            root.light = root.start.to-hsv().value;
+        }
+    }
+    height: 176px;
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 138px;
+        border-radius: Theme.round-field;
+        clip: true;
+        background: hsv(root.hue, 1, 1);
+        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+        Rectangle { background: @linear-gradient(0deg, #000000 0%, #00000000 100%); }
+        Rectangle {
+            x: parent.width * root.full - 8px;
+            y: parent.height * (1 - root.light) - 8px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: root.light > 0.6 && root.full < 0.5 ? #000000 : #ffffff;
+            background: root.now;
+        }
+        field := TouchArea {
+            function take() {
+                root.full = Math.clamp(self.mouse-x / self.width, 0, 1);
+                root.light = 1 - Math.clamp(self.mouse-y / self.height, 0, 1);
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { self.take(); }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.chosen(root.code); }
+            }
+            moved => { self.take(); }
+        }
+    }
+    Rectangle {
+        x: 0;
+        y: 150px;
+        width: parent.width;
+        height: 16px;
+        border-radius: 8px;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.6%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.6%, #ff00ff 83.3%, #ff0000 100%);
+        Rectangle {
+            x: (parent.width - 20px) * (root.hue / 360);
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: hsv(root.hue, 1, 1);
+        }
+        strip := TouchArea {
+            function take() {
+                root.hue = 359.9 * Math.clamp((self.mouse-x - 10px) / (self.width - 20px), 0, 1);
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { self.take(); }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.chosen(root.code); }
+            }
+            moved => { self.take(); }
+        }
+    }
+}
+
 // Card, facts, heading: one row of a page.
 component RowView inherits Rectangle {
     in property <SetRow> r;
     in property <SetText> texts;
-    // What: 0 click, 1 switch, 2 list, 3 slider moves, 4 slider let go, 5 button, 6 second button, 7 mute, 8 text, 9 Enter, 10 a picture, 11 copy.
+    // What: 0 click, 1 switch, 2 list, 3 slider moves, 4 slider let go, 5 button, 6 second button, 7 mute, 8 text, 9 Enter, 10 a picture, 11 copy, 12 a colour (0xRRGGBB).
     callback event(int, int, string);
 
     property <int> columns: Math.max(1, floor((root.width - 36px + 8px) / 136px));
+    property <length> picture-step: root.r.names.length > 0 ? 100px : 80px;
     property <bool> clickable: root.r.kind == 1 && (root.r.control == 1 || root.r.control == 2 || root.r.control == 7);
 
     height: root.r.kind == 0 ? 42px
@@ -246,7 +333,8 @@ component RowView inherits Rectangle {
         : root.r.kind == 2 ? facts.preferred-height + 3px
         : root.r.kind == 3 ? 112px
         : root.r.kind == 4 ? words.preferred-height + 14px
-        : root.r.kind == 5 ? ceil(root.r.pictures.length / root.columns) * 80px + 56px
+        : root.r.kind == 5 ? ceil(root.r.pictures.length / root.columns) * root.picture-step + 56px
+        : root.r.kind == 7 ? 71px + (root.r.on ? 196px : 0px)
         : 59px;
 
     // ---- heading
@@ -473,6 +561,91 @@ component RowView inherits Rectangle {
         }
     }
 
+    // ---- colour
+    if root.r.kind == 7: Rectangle {
+        y: 0;
+        height: parent.height - 3px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.line;
+        Rectangle { border-radius: 6px; background: Theme.tile; opacity: 0.6; }
+        HorizontalLayout {
+            y: 0;
+            height: 68px;
+            padding-left: 18px;
+            padding-right: 16px;
+            spacing: 16px;
+            Rectangle { width: 24px; Glyph { commands: root.r.icon; } }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 60px;
+                preferred-width: 100px;
+                alignment: center;
+                spacing: 2px;
+                Text { text: root.r.title; color: Theme.text; font-size: 10.5pt; overflow: elide; }
+                if root.r.sub != "": Text { text: root.r.sub; color: Theme.dim; font-size: 9pt; overflow: elide; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                for c[i] in root.r.swatches: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        border-radius: Math.min(13px, Theme.r-xl);
+                        border-width: i == root.r.value || dot.has-hover ? 2px : 0px;
+                        border-color: Theme.text;
+                        accessible-role: button;
+                        Rectangle { width: 18px; height: 18px; border-radius: Math.min(9px, Theme.r-xl); background: c; }
+                        dot := TouchArea { mouse-cursor: pointer; clicked => { root.event(2, i, ""); } }
+                    }
+                }
+            }
+            if root.r.button != "": VerticalLayout {
+                alignment: center;
+                Button { text: root.r.button; clicked => { root.event(5, 0, ""); } }
+            }
+            // The colour in use; opens the picker.
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 64px;
+                    height: 30px;
+                    border-radius: Theme.round-field;
+                    border-width: root.r.on || well.has-hover ? 2px : 1px;
+                    border-color: root.r.on || well.has-hover ? Theme.accent : Theme.line;
+                    background: root.r.tint;
+                    accessible-role: button;
+                    accessible-label: root.r.title;
+                    well := TouchArea { mouse-cursor: pointer; clicked => { root.event(0, 0, ""); } }
+                }
+            }
+        }
+        if root.r.on: HorizontalLayout {
+            y: 72px;
+            height: 184px;
+            padding-left: 58px;
+            padding-right: 16px;
+            spacing: 16px;
+            ColourPicker {
+                horizontal-stretch: 1;
+                start: root.r.tint;
+                chosen(c) => { root.event(12, c, ""); }
+            }
+            VerticalLayout {
+                width: 120px;
+                alignment: start;
+                code := TextField {
+                    placeholder: "#63d0df";
+                    property <string> given: root.r.value-text;
+                    init => { self.text = self.given; }
+                    changed given => { self.text = self.given; }
+                    accepted(t) => { root.event(9, 0, t); }
+                }
+            }
+        }
+    }
+
     // ---- facts
     facts := VerticalLayout {
         visible: root.r.kind == 2;
@@ -527,8 +700,22 @@ component RowView inherits Rectangle {
         }
         for p[i] in root.r.pictures: Rectangle {
             x: 18px + mod(i, root.columns) * 136px;
-            y: 40px + floor(i / root.columns) * 80px;
+            y: 40px + floor(i / root.columns) * root.picture-step;
             width: 128px;
+            height: root.r.names.length > 0 ? 92px : 72px;
+            accessible-role: button;
+            accessible-label: i < root.r.names.length ? root.r.names[i] : "";
+            if i < root.r.names.length: Text {
+                y: 75px;
+                width: 128px;
+                text: root.r.names[i];
+                color: p.current ? Theme.accent : Theme.dim;
+                font-size: 8.5pt;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+            y: 0;
             height: 72px;
             border-radius: 4px;
             clip: true;
@@ -540,8 +727,10 @@ component RowView inherits Rectangle {
                 image-rendering: smooth;
             }
             Rectangle {
+                border-radius: 4px;
                 border-width: p.current || pic.has-hover ? 2px : 0px;
                 border-color: Theme.accent;
+            }
             }
             pic := TouchArea {
                 mouse-cursor: pointer;
@@ -634,7 +823,7 @@ export component SettingsWindow inherits Window {
                             }
                             if !root.has-avatar: Text {
                                 text: root.initial;
-                                color: #ffffff;
+                                color: Theme.bright;
                                 font-size: 18pt;
                             }
                         }

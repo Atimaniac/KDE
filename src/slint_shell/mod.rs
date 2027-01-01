@@ -487,7 +487,7 @@ fn apply_look(s: &mut State) {
     crate::shell::keymap::reload();
     crate::shell::primary::set(s.look.middle_paste && !s.eco);
     night_light(s);
-    s.frames = s.look.frames.then_some(crate::shell::frames::Look { dark: c.dark, corners: c.corners });
+    s.frames = s.look.frames.then_some(crate::shell::frames::Look { colours: c.palette(), corners: c.corners });
     s.tiler.set_always(s.look.float.clone());
     cosmic::set_layout(cosmic::Layout { bar: s.look.bar, dock: s.look.dock });
     show_hint(s);
@@ -497,7 +497,7 @@ fn apply_look(s: &mut State) {
     }
     // (COSMIC's windows are rounder than the things on them by 4, unless they are square.)
     let radius = if !s.look.round { 0.0 } else if c.corners == 2 { 2.0 } else { 12.0 };
-    s.deco = Some(crate::shell::deco::Look { header: s.look.headers, radius, dark: c.dark, glass: s.look.glass });
+    s.deco = Some(crate::shell::deco::Look { header: s.look.headers, radius, colours: c.palette(), font: crate::shell::deco::set_font(c.font_name()), glass: s.look.glass });
     crate::shell::hint::ROUND.store(radius.to_bits(), Ordering::Relaxed);
     crate::shell::anim::FLY.store(s.look.fly, Ordering::Relaxed);
     s.desks.set_dynamic(true);
@@ -751,6 +751,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             if s.seconds.is_multiple_of(20) {
                 night_light(&s);
+                crate::wall::tick();
             }
             crate::shell::anim::tidy();
             if s.seconds.is_multiple_of(3) {

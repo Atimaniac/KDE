@@ -233,7 +233,7 @@ export component Editor inherits Window {
                         height: page.content-height - 20px;
                         single-line: false;
                         wrap: root.wrap ? TextWrap.word-wrap : TextWrap.no-wrap;
-                        font-family: "Consolas";
+                        font-family: Theme.mono;
                         font-size: root.size;
                         color: Theme.text;
                         selection-background-color: Theme.accent.with-alpha(0.55);
@@ -289,7 +289,7 @@ export component Editor inherits Window {
                             height: parent.height;
                             text: t;
                             color: Theme.text;
-                            font-family: "Consolas";
+                            font-family: Theme.mono;
                             font-size: root.size;
                             vertical-alignment: center;
                             overflow: elide;

@@ -133,6 +133,18 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
   w X11 bywa wtedy inna niż w Windows. Kompilacja testowa wywraca wineserver przy skrótach z klawiszem Windows; wydanie nie.
 - Nie na Windows: wygląd narożników na cieniu DWM, akryl pod oknem, PrintWindow programów z GPU.
 
+## Motywy, tapety, głośność programów (runda 12)
+
+- Kolory: tylko `palette.rs` (`Config::palette`), stamtąd do `Theme` (`glass.rs`), pasków tytułowych (`deco.rs`) i DWM (`frames.rs`).
+  Własne kolory osobno dla trybu jasnego i ciemnego (`own_light`, `own_dark` w `config.ini`).
+- Motywy: `themes.rs` (`.delfin-theme` to zip z `theme.ini` i tapetą; `.ron` z COSMIC czyta `from_cosmic`, sprawdzone na prawdziwym
+  pliku). Tapety wbudowanych motywów maluje `paint.rs`; `DELFIN_PAINT=folder cargo test paint_all` zapisuje je do obejrzenia.
+- Tapety: `wall.rs` (`wallpapers.ini`). Wspólna jest ustawieniem Windows, własne monitorów tylko Delfina; gdy pulpit rysuje Explorer,
+  dostaje je przez `IDesktopWallpaper` (**niesprawdzone**, Wine tego nie ma). Na monitorach poza głównym `desktop.rs` ma okna
+  `DelfinDesktopBack`.
+- Dwa monitory pod Wine: `Xephyr :78 -screen 1280x800 -screen 1000x800 +xinerama` i `UseXRandR=N` w `HKCU\Software\Wine\X11 Driver`.
+- Polskie litery w nazwach plików pod Wine tylko z `LC_ALL=C.UTF-8`.
+
 ## Przegląd i pomiary (runda 10)
 
 - Pod Wine główny wątek każdego programu na winit zajmuje ok. 40-50% procesora w spoczynku (pusty przykład winit też): Wine zgłasza

@@ -18,7 +18,7 @@ const USUAL: u32 = 0xFFFF_FFFF;
 /// How they should look. None: as Windows does it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look {
-    pub dark: bool,
+    pub colours: crate::palette::Palette,
     /// 0 round, 1 slightly round, 2 square.
     pub corners: u8,
 }
@@ -43,8 +43,8 @@ const fn bgr(c: u32) -> u32 {
 
 /// The colours of `ui/theme.slint`. A tiled window touches nothing: its corners are COSMIC's all the same.
 fn colours(l: Look, active: bool) -> Told {
-    let (bar, line, text, dim) = if l.dark { (0x1b1b1b, 0x444444, 0xe7e7e7, 0x9e9e9e) } else { (0xd7d7d7, 0xb0b0b0, 0x121212, 0x484848) };
-    [l.dark as u32, [2, 3, 1][l.corners.min(2) as usize], bgr(line), bgr(bar), bgr(if active { text } else { dim })]
+    let c = l.colours;
+    [c.dark as u32, [2, 3, 1][l.corners.min(2) as usize], bgr(c.line), bgr(c.bg), bgr(if active { c.text } else { c.dim })]
 }
 
 fn tell(h: isize, old: Option<&Told>, new: &Told) {
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn in_cosmic_colours() {
         assert_eq!(bgr(0x63d0df), 0xdfd063);
-        let l = Look { dark: true, corners: 2 };
+        let l = Look { colours: Default::default(), corners: 2 };
         let (a, b) = (colours(l, true), colours(l, false));
         assert_eq!(a[..4], b[..4]);
         assert_ne!(a[4], b[4]);

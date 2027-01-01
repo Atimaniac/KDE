@@ -162,6 +162,9 @@ struct Files {
     dnd_ready: bool,
     /// Reload once more after a drop: big copies are still running.
     reload_later: Option<Instant>,
+    /// When the settings were last looked at, and how old they were.
+    look_at: Instant,
+    look_time: Option<std::time::SystemTime>,
     /// Letters typed to jump to a file, and when the last one came.
     typed: String,
     typed_at: Option<Instant>,
@@ -1355,6 +1358,19 @@ impl Files {
     /// True when something to show changed.
     fn tick(&mut self) -> bool {
         let mut changed = self.icons.poll();
+        // Other icons or another accent colour, chosen in Settings meanwhile.
+        if self.look_at.elapsed() >= Duration::from_secs(1) {
+            self.look_at = Instant::now();
+            let time = crate::frost::config_time();
+            if std::mem::replace(&mut self.look_time, time) != time {
+                let c = Config::load();
+                if (c.icons, c.accent_colour()) != (self.icons.set, self.icons.accent) {
+                    self.icons = Icons::new(c.icons, c.accent_colour());
+                    (self.cfg.icons, self.cfg.accent, self.cfg.own, self.cfg.dark) = (c.icons, c.accent, c.own, c.dark);
+                    changed = true;
+                }
+            }
+        }
         // A drive or a phone was plugged in or taken away.
         let mut plugged = false;
         while let Ok(devices) = self.plug_rx.try_recv() {
@@ -1806,7 +1822,7 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         ui: ui.clone_strong(),
         saved_cfg: cfg.clone(),
         last_cfg: cfg.clone(),
-        icons: Icons::new(cfg.soft_icons),
+        icons: Icons::new(cfg.icons, cfg.accent_colour()),
         cfg,
         tabs: vec![Tab { panes: vec![first], active: 0 }],
         cur: 0,
@@ -1826,6 +1842,8 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         dnd_ready: false,
         button: Default::default(),
         reload_later: None,
+        look_at: Instant::now(),
+        look_time: crate::frost::config_time(),
         typed: String::new(),
         typed_at: None,
         areas: [[0.0; 4]; 2],

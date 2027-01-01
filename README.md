@@ -94,7 +94,7 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
 - **What Explorer used to do**: app notifications (pop-ups and the list behind the bell, Do not disturb, `Win+N`),
   snapping by dragging to an edge or corner with a preview, `Win+I` Settings, the keyboard language indicator and safely
   removing USB drives. Sound devices are switched in Settings and in the pop-up of the speaker.
-- **Soft folder icons** (optional, Settings › Personalization): softly coloured folders.
+- **Folder icons**: Delfin's, softly coloured, in the accent colour, or Windows' own (Settings › Personalization › *Customize theme*).
 - **Frosted glass** (Settings › Personalization › Colors): the blurred wallpaper shows through every Delfin window,
   in light and dark mode, with adjustable opacity. Delfin draws it itself, so it works with Windows' transparency
   effects off.
@@ -172,6 +172,13 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
   button on the panel)
 - **title bars in COSMIC's colours** for every program whose title bar Windows draws (Windows 11)
 - programs that are **never tiled** (menu of a window; the list is in Settings › Personalization)
+- **themes** (Settings › Personalization): wallpaper, colours, corners, font and icons in one click. Eight come along, their
+  wallpapers drawn by Delfin in the size of your screen; your own look can be saved as one, with its wallpaper, in a file that
+  works on another PC. **Themes of COSMIC on Linux** (`.ron`, as on cosmic-themes.org) can be opened too
+- **customize theme**: any accent colour, background of windows and of cards, a tint for the text (kept readable), the font of
+  everything Delfin draws and that of the text editor
+- **wallpapers**: another one for each monitor, and a slideshow from a folder (every 5 minutes to every day, in order or mixed)
+- the volume of **each program by itself**, in the pop-up of the speaker
 - COSMIC's nine accent colours, round, slightly round or square corners, the gaps around tiled windows, how thick the
   line is, focus that follows the pointer and a pointer that follows the focus (Settings › Personalization)
 - COSMIC's colours in every Delfin window, light and dark

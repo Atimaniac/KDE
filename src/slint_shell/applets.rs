@@ -47,6 +47,7 @@ const SMALL: i32 = 12;
 const ANSWER: i32 = 13;
 const CHOICE: i32 = 14;
 const BAR: i32 = 15;
+const VOLUME: i32 = 16;
 
 // What a row does.
 const SETTINGS: i32 = 1;
@@ -81,6 +82,7 @@ const NIGHT: i32 = 37;
 const LOADS: i32 = 34;
 const NO_LOADS: i32 = 35;
 const PHOTO_JOB: i32 = 36;
+const APPS: i32 = 38;
 const MODE: i32 = 30;
 // From here on with a number.
 /// A VPN connection, a Bluetooth device.
@@ -95,6 +97,8 @@ const USB: i32 = 6000;
 const PHONE: i32 = 6100;
 const PHOTOS: i32 = 6200;
 const NET: i32 = 2000;
+/// A program that plays something.
+const VOICE: i32 = 7000;
 const GROUP: i32 = 3000;
 const GROUP_CLEAR: i32 = 4000;
 /// Notifications have numbers of their own, of any size.
@@ -134,6 +138,10 @@ struct Applet {
     /// The devices, networks and programs behind the rows' numbers.
     outs: Vec<audio::Device>,
     ins: Vec<audio::Device>,
+    /// Programs that play something, when they were asked for, and their icons.
+    voices: Vec<audio::Session>,
+    voices_at: Option<Instant>,
+    faces: std::collections::HashMap<std::path::PathBuf, Option<Image>>,
     nets: Vec<quick::Net>,
     vpns: Vec<vpn::Vpn>,
     bts: Vec<bt::Device>,
@@ -267,6 +275,9 @@ fn make(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) -> Result<Rc<Re
         rows,
         height: 0.0,
         slow: Arc::default(),
+        voices: Vec::new(),
+        voices_at: None,
+        faces: Default::default(),
         asked: None,
         input: None,
         open_list: 0,
@@ -554,6 +565,27 @@ impl Applet {
             r.push(AppletRow { sub: now.into(), ..row(ITEM, id, head) });
             if self.open_list == id {
                 r.extend(list.iter().enumerate().map(|(i, d)| AppletRow { indent: true, ..row(ITEM, DEVICE + first + i as i32, &d.name) }));
+            }
+        }
+        // Each program by itself. (Asked for once a second: Windows starts to count them each time.)
+        if self.voices_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(900)) {
+            self.voices_at = Some(Instant::now());
+            self.voices = audio::sessions();
+            #[cfg(debug_assertions)]
+            if sample() && self.voices.len() < 2 {
+                self.voices.extend(sample_voices());
+            }
+        }
+        if !self.voices.is_empty() {
+            r.push(line());
+            let open = self.open_list == APPS;
+            r.push(AppletRow { arrow: if open { 2 } else { 1 }, ..row(ITEM, APPS, tr("Programs")) });
+            if open {
+                for (i, v) in self.voices.clone().iter().enumerate() {
+                    let level = (v.volume * 100.0).round() as i32;
+                    let art = v.exe.as_ref().and_then(|p| self.faces.entry(p.clone()).or_insert_with(|| crate::fileicons::icon_pixels(p, 1).and_then(|(w, h, px)| super::image_from_rgba(w, h, &px))).clone());
+                    r.push(AppletRow { value: level, right: format!("{level}%").into(), sign: speaker_sign(level, v.muted).into(), has_picture: art.is_some(), picture: art.unwrap_or_default(), ..row(VOLUME, VOICE + i as i32, &v.name) });
+                }
             }
         }
         if let Some(t) = x.media.current().filter(|t| !t.title.is_empty()) {
@@ -972,7 +1004,7 @@ impl Applet {
                     v.set_muted(!v.muted());
                 }
             }
-            OUTS | INS | OTHERS | DEVICES | VPNS => {
+            OUTS | INS | APPS | OTHERS | DEVICES | VPNS => {
                 self.joining = None;
                 list(self, id);
             }
@@ -1024,6 +1056,12 @@ impl Applet {
             PHOTOS..=6299 => {
                 if let Some(p) = self.plugged.phones.get((id - PHOTOS) as usize) {
                     devices::bring_photos(p);
+                }
+            }
+            VOICE..=7999 => {
+                if let Some(v) = self.voices.get_mut((id - VOICE) as usize) {
+                    v.muted = !v.muted;
+                    audio::set_session(v.pid, v.system, None, Some(v.muted));
                 }
             }
             TOAST.. => {
@@ -1180,6 +1218,12 @@ impl Applet {
             OUT => set(&s.volume),
             IN => set(&self.input),
             BRIGHT => x.bright.set(v.max(1) as u32),
+            VOICE..=7999 => {
+                if let Some(s) = self.voices.get_mut((id - VOICE) as usize) {
+                    (s.volume, s.muted) = (v as f32 / 100.0, s.muted && v == 0);
+                    audio::set_session(s.pid, s.system, Some(s.volume), Some(s.muted));
+                }
+            }
             _ => {}
         }
     }
@@ -1251,6 +1295,11 @@ fn sample_nets() -> Vec<quick::Net> {
     [("Dom 5 GHz", "Dom 5 GHz", 88, true), ("Biuro", "Biuro", 60, false), ("Sąsiad", "", 40, false), ("Kawiarnia", "", 20, false)]
         .map(|(ssid, profile, signal, connected)| quick::Net { ssid: ssid.into(), profile: profile.into(), signal, secured: true, connected, auth: 7, cipher: 4 })
         .to_vec()
+}
+
+#[cfg(debug_assertions)]
+fn sample_voices() -> Vec<audio::Session> {
+    [("Firefox", 0.8, false), ("Spotify", 0.45, false), ("Discord", 1.0, true)].map(|(name, volume, muted)| audio::Session { pid: 0, name: name.into(), exe: None, volume, muted, system: false }).to_vec()
 }
 
 #[cfg(debug_assertions)]

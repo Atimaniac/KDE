@@ -18,9 +18,10 @@ pub enum Ev {
     Button2,
     Mute,
     Text(String),
-    Enter,
+    Enter(String),
     Picture(usize),
     Copy,
+    Colour(u32),
 }
 
 impl Ev {
@@ -36,9 +37,10 @@ impl Ev {
             6 => Ev::Button2,
             7 => Ev::Mute,
             8 => Ev::Text(text.to_string()),
-            9 => Ev::Enter,
+            9 => Ev::Enter(text.to_string()),
             10 => Ev::Picture(i),
             11 => Ev::Copy,
+            12 => Ev::Colour(value as u32 & 0xff_ffff),
             _ => return None,
         })
     }
@@ -52,6 +54,7 @@ pub type Act = Rc<dyn Fn(&mut Settings, Ev)>;
 pub struct Lists {
     words: RefCell<HashMap<Vec<String>, ModelRc<SharedString>>>,
     facts: RefCell<HashMap<Vec<(String, String)>, ModelRc<Info>>>,
+    colours: RefCell<HashMap<Vec<u32>, ModelRc<slint::Color>>>,
 }
 
 pub struct Rows<'a> {
@@ -90,6 +93,12 @@ impl<'a> Rows<'a> {
             .entry(lines)
             .or_insert_with_key(|l| crate::ui::list(l.iter().map(|(k, v)| Info { label: k.into(), value: v.into() }).collect()))
             .clone()
+    }
+
+    /// A list of colours to choose from.
+    pub fn colours(&self, all: Vec<slint::Color>) -> ModelRc<slint::Color> {
+        let key = all.iter().map(|c| c.as_argb_encoded()).collect();
+        self.lists.colours.borrow_mut().entry(key).or_insert_with(|| crate::ui::list(all)).clone()
     }
 
     pub fn section(&mut self, title: &str) {
@@ -186,6 +195,15 @@ impl<'a> Rows<'a> {
                 s.say(crate::i18n::tr("Copied."), false);
             }
         });
+    }
+
+    /// Pictures with a name under each of them.
+    pub fn named_pictures(&mut self, title: &str, pictures: ModelRc<SetPicture>, names: Vec<String>, act: impl Fn(&mut Settings, usize) + 'static) {
+        let names = self.lists.words.borrow_mut().entry(names).or_insert_with_key(|o| crate::ui::list(o.iter().map(SharedString::from).collect())).clone();
+        self.pictures(title, pictures, act);
+        if let Some(r) = self.rows.last_mut() {
+            r.names = names;
+        }
     }
 
     pub fn pictures(&mut self, title: &str, pictures: ModelRc<SetPicture>, act: impl Fn(&mut Settings, usize) + 'static) {

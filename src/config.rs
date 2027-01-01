@@ -1,6 +1,7 @@
 //! Settings saved to %APPDATA%\delfin\config.ini
 
 use crate::fsops::SortBy;
+use crate::palette::{Own, Palette};
 use std::fs;
 use std::path::PathBuf;
 
@@ -38,8 +39,8 @@ pub struct Config {
     pub frost_strength: u8,
     /// Delfin's own title bar and fading windows.
     pub chrome: bool,
-    /// Softly coloured folders with a sign on the well-known ones.
-    pub soft_icons: bool,
+    /// The icons of the file manager: see `ICONS`.
+    pub icons: u8,
     /// Pictures, texts and archives open in Delfin's own windows (from the file
     /// manager and the desktop).
     pub own_viewers: bool,
@@ -51,6 +52,11 @@ pub struct Config {
     /// COSMIC's accent colour (see `ACCENTS`) and corners: 0 round, 1 slightly, 2 square.
     pub accent: u8,
     pub corners: u8,
+    /// Colours instead of COSMIC's own: in the light mode, in the dark one.
+    pub own: [Own; 2],
+    /// The font of everything Delfin draws, and that of the text editor ("": the usual one).
+    pub font: String,
+    pub mono: String,
 }
 
 impl Default for Config {
@@ -74,13 +80,16 @@ impl Default for Config {
             frost: false,
             frost_strength: 45,
             chrome: false,
-            soft_icons: false,
+            icons: 0,
             own_viewers: true,
             eco_games: true,
             edit_wrap: true,
             edit_size: 14.0,
             accent: 0,
             corners: 0,
+            own: [Own::default(); 2],
+            font: String::new(),
+            mono: String::new(),
         }
     }
 }
@@ -140,7 +149,13 @@ impl Config {
                 "chrome" => c.chrome = v == "1",
                 "accent" => c.accent = v.parse().ok().filter(|a| (*a as usize) < ACCENTS.len()).unwrap_or(0),
                 "corners" => c.corners = v.parse().ok().filter(|a| *a < 3).unwrap_or(0),
-                "soft_icons" => c.soft_icons = v == "1",
+                // (Before 0.12: only these or the usual ones.)
+                "soft_icons" if v == "1" => c.icons = 1,
+                "icons" => c.icons = v.parse().ok().filter(|a| (*a as usize) < ICONS.len()).unwrap_or(0),
+                "own_light" => c.own[0] = Own::read(v),
+                "own_dark" => c.own[1] = Own::read(v),
+                "font" => c.font = v.to_string(),
+                "mono" => c.mono = v.to_string(),
                 "own_viewers" => c.own_viewers = v == "1",
                 "eco_games" => c.eco_games = v == "1",
                 "edit_wrap" => c.edit_wrap = v == "1",
@@ -209,8 +224,9 @@ impl Config {
         s += &format!("aero_strength={}\n", self.aero_strength);
         s += &format!("tm_update_ms={}\n", self.tm_update_ms);
         s += &format!("frost={}\nfrost_strength={}\n", b(self.frost), self.frost_strength);
-        s += &format!("chrome={}\nsoft_icons={}\n", b(self.chrome), b(self.soft_icons));
+        s += &format!("chrome={}\nicons={}\n", b(self.chrome), self.icons);
         s += &format!("accent={}\ncorners={}\n", self.accent, self.corners);
+        s += &format!("own_light={}\nown_dark={}\nfont={}\nmono={}\n", self.own[0].write(), self.own[1].write(), self.font, self.mono);
         s += &format!("eco_games={}\n", b(self.eco_games));
         s += &format!("own_viewers={}\nedit_wrap={}\nedit_size={}\n", b(self.own_viewers), b(self.edit_wrap), self.edit_size);
         for p in &self.places {
@@ -236,10 +252,30 @@ pub const ACCENTS: [(&str, u32, u32); 9] = [
     ("Warm grey", 0xcabab4, 0x554742),
 ];
 
+/// What the icons of the file manager can look like.
+pub const ICONS: [&str; 4] = ["Delfin's", "Soft colours", "In the accent colour", "Windows' own"];
+
+/// The fonts that come along: COSMIC's, and the one of the text editor.
+pub const FONT: &str = "Open Sans";
+pub const MONO: &str = "Consolas";
+
 impl Config {
+    /// All colours in use.
+    pub fn palette(&self) -> Palette {
+        let (_, dark, light) = ACCENTS[(self.accent as usize).min(ACCENTS.len() - 1)];
+        Palette::new(self.dark, if self.dark { dark } else { light }, self.own[self.dark as usize])
+    }
+
     /// The accent colour in use: 0xRRGGBB.
     pub fn accent_colour(&self) -> u32 {
-        let (_, dark, light) = ACCENTS[(self.accent as usize).min(ACCENTS.len() - 1)];
-        if self.dark { dark } else { light }
+        self.palette().accent
+    }
+
+    pub fn font_name(&self) -> &str {
+        if self.font.is_empty() { FONT } else { &self.font }
+    }
+
+    pub fn mono_name(&self) -> &str {
+        if self.mono.is_empty() { MONO } else { &self.mono }
     }
 }

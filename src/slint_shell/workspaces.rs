@@ -37,6 +37,8 @@ pub struct View {
     /// What was last shown, to notice changes.
     seen: Vec<(isize, String, bool)>,
     paper: Option<Image>,
+    /// What it was made from: another wallpaper needs another one.
+    paper_of: Option<crate::frost::Source>,
     paper_from: Option<std::sync::mpsc::Receiver<crate::shell::shots::Picture>>,
     dragged: Option<usize>,
 }
@@ -160,6 +162,7 @@ fn make(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<View>>, slint::Platform
         scale: 1.0,
         seen: Vec::new(),
         paper: None,
+        paper_of: None,
         paper_from: None,
         dragged: None,
     }));
@@ -263,11 +266,13 @@ impl View {
         let Some((m, scale)) = s.panels.first().map(|p| (p.monitor, p.ui.window().scale_factor())) else { return };
         self.monitor = Some(m);
         self.scale = scale;
-        if self.paper.is_none() && self.paper_from.is_none() {
+        let now = crate::frost::source_at((m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2);
+        if self.paper_of.as_ref() != Some(&now) {
+            self.paper_of = Some(now);
             let (tx, rx) = std::sync::mpsc::channel();
-            let size = ((m.rect[2] - m.rect[0]) as u32, (m.rect[3] - m.rect[1]) as u32);
+            let rect = m.rect;
             std::thread::spawn(move || {
-                let _ = tx.send(crate::frost::whole(&crate::frost::source(), size.0, size.1));
+                let _ = tx.send(crate::wall::draw(rect));
             });
             self.paper_from = Some(rx);
         }

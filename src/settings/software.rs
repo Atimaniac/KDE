@@ -123,7 +123,7 @@ impl Settings {
         let field = SetRow { kind: 6, title: tr("For example: vlc, firefox, 7zip").into(), value_text: self.soft.words.as_str().into(), enabled: true, ..Default::default() };
         b.push(field, |s, e| match e {
             Ev::Text(t) => s.soft.words = t,
-            Ev::Enter => s.look_for(),
+            Ev::Enter(_) => s.look_for(),
             _ => {}
         });
         b.button(ico::GLOBE, tr("Search"), tr("Installing a program means you accept its licence"), tr("Search"), !self.soft.words.trim().is_empty() && !self.soft.searches, true, |s| s.look_for());

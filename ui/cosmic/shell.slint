@@ -833,7 +833,7 @@ export component CosmicDock inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     in property <[TaskItem]> tasks;
     in property <int> pins;             // so many of them are pinned
     in property <[MiniItem]> minis;
@@ -1026,7 +1026,7 @@ export component CosmicTabs inherits Window {
     title: root.tabs-title;
     no-frame: true;
     background: transparent;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     default-font-size: 14px;
     in property <[TabItem]> tabs;
     in property <int> active;
@@ -1188,7 +1188,7 @@ export component CosmicWorkspaces inherits Window {
     no-frame: true;
     always-on-top: true;
     background: Theme.bg;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     default-font-size: 14px;
     in property <image> paper;
     in property <[DeskItem]> desks;
@@ -1506,7 +1506,7 @@ export component CosmicLauncher inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     default-font-size: 14px;
     width: 664px;       // 600 + 2 x 32
 
@@ -1713,7 +1713,7 @@ export component CosmicLibrary inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    default-font-family: "Open Sans";
+    default-font-family: Theme.font;
     default-font-size: 14px;
     preferred-width: 1200px;
     preferred-height: 690px;

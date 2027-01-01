@@ -59,6 +59,13 @@ mod dragdrop;
 #[cfg(windows)]
 mod nativemenu;
 #[cfg(windows)]
+mod paint;
+mod palette;
+#[cfg(windows)]
+mod themes;
+#[cfg(windows)]
+mod wall;
+#[cfg(windows)]
 mod slint_shell;
 #[cfg(windows)]
 mod ui;
