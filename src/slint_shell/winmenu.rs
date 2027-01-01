@@ -18,6 +18,8 @@ enum Act {
     Maximize,
     FullScreen,
     Float,
+    /// All windows of its program, also later.
+    NeverTile,
     Screenshot,
     Move,
     /// Windows' number of the edge.
@@ -69,6 +71,9 @@ fn entries(s: &State, h: isize) -> Vec<Entry<Act>> {
     if s.tiler.is_on(desk) && !sticky {
         e.push(check(tr("Float window"), "Win+G", !tiling::is_tiled(h), Act::Float));
     }
+    if let Some(p) = tiling::program(h).filter(|_| s.tiler.is_on(desk)) {
+        e.push(check(tr("Never tile this program"), "", s.look.float.contains(&p), Act::NeverTile));
+    }
     e.push(Entry::Line);
     e.push(item(tr("Take screenshot"), "", Act::Screenshot));
     e.push(Entry::Line);
@@ -109,6 +114,16 @@ fn act(s: &mut State, h: isize, a: Act) {
         Act::Maximize => win::toggle_maximized(h),
         Act::FullScreen => win::toggle_full_screen(h),
         Act::Float => s.tiler.float(h),
+        Act::NeverTile => {
+            let Some(p) = tiling::program(h) else { return };
+            let mut c = crate::shell::panelcfg::PanelCfg::load();
+            if !c.float.remove(&p) {
+                c.float.insert(p);
+            }
+            c.save();
+            s.look.float = c.float.clone();
+            s.tiler.set_always(c.float);
+        }
         Act::Screenshot => {
             if let Ok(exe) = std::env::current_exe() {
                 let _ = std::process::Command::new(exe).args(["--screenshot", "--window", &h.to_string()]).spawn();

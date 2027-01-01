@@ -35,6 +35,10 @@ pub enum Cmd {
 
 static INBOX: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());
 
+pub fn push(c: Cmd) {
+    INBOX.lock().unwrap_or_else(|p| p.into_inner()).push(c);
+}
+
 pub fn take_commands() -> Vec<Cmd> {
     std::mem::take(&mut *INBOX.lock().unwrap_or_else(|p| p.into_inner()))
 }

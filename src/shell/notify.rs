@@ -109,6 +109,7 @@ fn worker(state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
     if !allowed {
         return;
     }
+    super::takeover::HEARD.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut seen: HashSet<u32> = HashSet::new();
     let mut icons: HashMap<String, Option<Icon>> = HashMap::new();
     let mut details: HashMap<u32, super::toast_activate::Details> = HashMap::new();

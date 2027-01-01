@@ -200,6 +200,19 @@ unsafe fn run(tx: Sender<DeskAction>, dark: bool) {
     }
 }
 
+/// Where the desktop belongs: under everything, but above the empty desktop
+/// window of the program that runs the Store apps (see `takeover`).
+/// None: it is there.
+unsafe fn lowest(hwnd: HWND) -> Option<HWND> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindow, GW_HWNDPREV};
+    let theirs = GetShellWindow();
+    if theirs.is_null() || theirs == hwnd {
+        return Some(HWND_BOTTOM);
+    }
+    let above = GetWindow(theirs, GW_HWNDPREV);
+    (above != hwnd).then_some(if above.is_null() { null_mut() /* HWND_TOP */ } else { above })
+}
+
 /// Dark context menus to match the dark theme (uxtheme's unnamed exports).
 pub(crate) unsafe fn dark_menus(dark: bool) {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -1026,8 +1039,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         // Always at the very bottom, even when clicked.
         WM_WINDOWPOSCHANGING => {
             let wp = &mut *(lp as *mut WINDOWPOS);
-            wp.hwndInsertAfter = HWND_BOTTOM;
-            wp.flags &= !SWP_NOZORDER;
+            match lowest(hwnd) {
+                Some(after) => {
+                    wp.hwndInsertAfter = after;
+                    wp.flags &= !SWP_NOZORDER;
+                }
+                None => wp.flags |= SWP_NOZORDER,
+            }
             0
         }
         WM_MOUSEACTIVATE => MA_ACTIVATE as LRESULT,
@@ -1338,6 +1356,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_TIMER => {
+            if lowest(hwnd).is_some_and(|a| a != HWND_BOTTOM) {
+                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
             if reload(false) {
                 InvalidateRect(hwnd, null(), 0);
             }

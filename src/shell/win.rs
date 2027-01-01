@@ -683,7 +683,7 @@ pub fn shell_open(target: impl AsRef<std::ffi::OsStr>) {
             return;
         }
     }
-    if t.starts_with("ms-settings:") && !explorer_running() {
+    if t.starts_with("ms-settings:") && !explorer_running() && !super::takeover::store_apps() {
         if let Some((exe, args)) = classic_settings(&t) {
             let _ = Command::new(exe).args(args).spawn();
             return;
@@ -716,6 +716,11 @@ pub fn explorer_running() -> bool {
 /// The taskbar's window that isn't Delfin's (see `tray`; there can be both). 0: none.
 pub fn explorer_tray() -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetPropW};
+    // (For tests where Explorer can't be closed.)
+    #[cfg(debug_assertions)]
+    if std::env::var_os("DELFIN_ALONE").is_some() {
+        return 0;
+    }
     let (class, ours) = (wide("Shell_TrayWnd"), wide(super::tray::OURS));
     let mut h = null_mut();
     for _ in 0..16 {
@@ -723,11 +728,24 @@ pub fn explorer_tray() -> isize {
         if h.is_null() {
             break;
         }
-        if unsafe { GetPropW(h, ours.as_ptr()) }.is_null() {
+        if unsafe { GetPropW(h, ours.as_ptr()) }.is_null() && !of_store_apps(h as isize) {
             return h as isize;
         }
     }
     0
+}
+
+/// The program that stands in for Explorer with the Store apps (`takeover`)
+/// is no Explorer, should it have such a window too. (Asked often: once a window.)
+fn of_store_apps(h: isize) -> bool {
+    static LAST: std::sync::Mutex<(isize, u32, bool)> = std::sync::Mutex::new((0, 0, false));
+    let pid = pid_of(h);
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if (last.0, last.1) != (h, pid) {
+        let is = window_exe(h).and_then(|p| Some(p.file_name()?.eq_ignore_ascii_case("ShellAppRuntime.exe"))).unwrap_or(false);
+        *last = (h, pid, is);
+    }
+    last.2
 }
 
 /// Windows' Settings app can't start without Explorer. Pages Delfin's own
@@ -768,7 +786,7 @@ pub fn run_hidden(cmd: &str) {
 
 // ----------------------------------------------------------------- hotkeys
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hotkey {
     FileManager,
     Launcher,
@@ -813,6 +831,8 @@ pub enum Hotkey {
     NextLayout,
     /// Win++ (the magnifier) and Win+Ctrl+O (the keyboard on the screen).
     Run(&'static str),
+    /// The next workspace (or the one before), with the window in front.
+    Workspace(bool, bool),
     /// What COSMIC does with the key (only with its look).
     Cosmic(crate::slint_shell::CosmicKey),
     /// Win+Q: closes the window in COSMIC, else the launcher.
@@ -940,12 +960,23 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
                 } else if up {
                     WIN_DOWN.store(false, Ordering::Relaxed);
                     if WIN_ALONE.swap(false, Ordering::Relaxed) {
-                        hook_send(Hotkey::Launcher);
+                        let does = if COSMIC.load(Ordering::Relaxed) { super::keymap::alone() } else { Some(Hotkey::Launcher) };
+                        if let Some(h) = does {
+                            hook_send(h);
+                        }
                     }
                 }
             } else if down && k.vkCode != 0xE8 {
                 // (0xE8 is the key we send ourselves to keep Alt from opening menus.)
                 WIN_ALONE.store(false, Ordering::Relaxed);
+            }
+        }
+        // The user's own shortcuts.
+        if !open && (down || up) && COSMIC.load(Ordering::Relaxed) {
+            match super::keymap::take(k.vkCode, down, k.flags & 0x10 == 0) {
+                super::keymap::Fate::Usual => {}
+                super::keymap::Fate::Taken => return 1,
+                super::keymap::Fate::Theirs => return CallNextHookEx(null_mut(), code, wp, lp),
             }
         }
         // Letting go of Alt switches to the highlighted window, like Windows.

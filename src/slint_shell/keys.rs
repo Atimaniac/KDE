@@ -148,6 +148,7 @@ fn handle(key: Hotkey) {
                 c.extra.borrow_mut().show_mode(&c.state.borrow());
             }
             Hotkey::Launcher | Hotkey::LauncherOrClose | Hotkey::LauncherOrStack | Hotkey::LauncherOrResize => {
+                super::workspaces::close();
                 c.extra.borrow_mut().close_all();
                 super::toggle_launcher(&c.state, &c.menus, &c.fly, 0);
             }
@@ -197,9 +198,18 @@ fn handle(key: Hotkey) {
                     let _ = cmd.spawn();
                 }
             }
+            Hotkey::Workspace(next, take) => super::vdesk::push(match (next, take) {
+                (false, false) => super::vdesk::Cmd::Prev,
+                (true, false) => super::vdesk::Cmd::Next,
+                (false, true) => super::vdesk::Cmd::TakePrev,
+                (true, true) => super::vdesk::Cmd::TakeNext,
+            }),
             Hotkey::ToMonitor(d) => snap::to_monitor(d),
             Hotkey::NextLayout => kbd::next(),
-            Hotkey::Run(what) => super::launch(&Launch::Cmd(what.into())),
+            Hotkey::Run(what) => {
+                super::workspaces::close();
+                super::launch(&Launch::Cmd(what.into()));
+            }
             Hotkey::Switch(k) => {
                 c.fly.borrow_mut().close_all();
                 c.extra.borrow_mut().close_all();

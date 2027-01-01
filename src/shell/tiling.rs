@@ -309,6 +309,9 @@ pub struct Tiler {
     trees: HashMap<(usize, isize), Node>,
     /// Taken out with Win+G.
     floating: HashSet<isize>,
+    /// Programs whose windows are never tiled, and which windows are of those.
+    always: std::collections::BTreeSet<String>,
+    exempt: HashMap<isize, bool>,
     /// Where each window was before (to put it back).
     before: HashMap<isize, Rect>,
     /// Where each window was last sent.
@@ -321,7 +324,26 @@ pub struct Tiler {
 
 impl Tiler {
     pub fn new() -> Self {
-        Tiler { new_desks: false, desks: HashMap::new(), seen_desks: HashSet::new(), trees: HashMap::new(), floating: HashSet::new(), before: HashMap::new(), sent: HashMap::new(), stacks: Vec::new(), known: HashSet::new(), mover: None }
+        Tiler { new_desks: false, desks: HashMap::new(), seen_desks: HashSet::new(), trees: HashMap::new(), floating: HashSet::new(), always: Default::default(), exempt: HashMap::new(), before: HashMap::new(), sent: HashMap::new(), stacks: Vec::new(), known: HashSet::new(), mover: None }
+    }
+
+    /// Programs whose windows stay as they are.
+    pub fn set_always(&mut self, programs: std::collections::BTreeSet<String>) {
+        if self.always != programs {
+            self.always = programs;
+            self.exempt.clear();
+        }
+    }
+
+    fn find_exempt(&mut self, windows: &[Seen]) {
+        self.exempt.retain(|h, _| sys::alive(*h));
+        if self.always.is_empty() {
+            return;
+        }
+        for w in windows {
+            let always = &self.always;
+            self.exempt.entry(w.hwnd).or_insert_with(|| program(w.hwnd).is_some_and(|p| always.contains(&p)));
+        }
     }
 
     /// On every workspace, and on new ones.
@@ -637,7 +659,8 @@ impl Tiler {
         if !self.is_on(desk) {
             return;
         }
-        let fits = |w: &Seen| !w.minimized && !self.floating.contains(&w.hwnd) && !self.is_behind(w.hwnd) && sys::tileable(w.hwnd);
+        self.find_exempt(windows);
+        let fits = |w: &Seen| !w.minimized && !self.exempt.get(&w.hwnd).copied().unwrap_or(false) && !self.floating.contains(&w.hwnd) && !self.is_behind(w.hwnd) && sys::tileable(w.hwnd);
         let here: Vec<Seen> = windows.iter().copied().filter(fits).collect();
         // A maximised window fills the screen; the others keep their places under it.
         for h in dropped {
@@ -841,6 +864,11 @@ impl Tiler {
             }
         }
     }
+}
+
+/// The file name of a window's program, in lower case.
+pub fn program(h: isize) -> Option<String> {
+    Some(super::win::window_exe(h)?.file_name()?.to_string_lossy().to_lowercase())
 }
 
 /// The window without its invisible resize borders.

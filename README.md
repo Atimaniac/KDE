@@ -125,6 +125,12 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
   `Win+Shift+arrows` to another monitor, `Win+Space` keyboard language, `Win++` magnifier, `Win+Ctrl+O` on-screen
   keyboard, `Ctrl+Shift+Esc` task manager.
 - Folders opened anywhere in Windows open in Delfin.
+- **Store apps without Explorer** (Windows 11): Windows' own Settings, the Store, Xbox, Calculator… need a part of
+  Explorer. Windows 11 has it as a program of its own, `ShellAppRuntime.exe`; Delfin starts it. The Start menu, the search
+  and the notifications of Windows that come along stay hidden. Windows 10 doesn't have that program. Settings ›
+  Delfin › *Store apps without Explorer* switches it off.
+- **A guard**: when the shell crashes or hangs it is started again within a second; after four times in two minutes
+  Explorer takes over until the next sign-in.
 
 ### The COSMIC look
 
@@ -174,6 +180,8 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
   move and resize by its edges, other workspaces, or keep it on all of them
 - a **magnifier** (`Win+=`, `Win+-`, or `Win` and the wheel), inverted colours and shades of grey for the whole screen
 - a line in the accent colour around the window in front (can be switched off in the pop-up of the tiling button)
+- **title bars in COSMIC's colours** for every program whose title bar Windows draws (Windows 11)
+- programs that are **never tiled** (menu of a window; the list is in Settings › Personalization)
 - COSMIC's nine accent colours, round, slightly round or square corners, the gaps around tiled windows, how thick the
   line is, focus that follows the pointer and a pointer that follows the focus (Settings › Personalization)
 - COSMIC's colours in every Delfin window, light and dark
@@ -192,6 +200,11 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 | ``Alt+` `` | The next window of the same program |
 | `Win+=`, `Win+-`, `Win+.`, `Win+,` | Magnifier (emoji are on `Win+;`) |
 | `Win+S` | Stack this window, or take the stack apart |
+| `Ctrl+Alt+Win+E` | Emergency: Explorer until the next sign-in (when Delfin is the Windows shell) |
+
+Every one of them can have other keys, or none (Settings › Bluetooth & devices › *Keyboard shortcuts*). There are also
+shortcuts for commands of your own, what the Windows key does alone (launcher, workspaces, app library, nothing) and
+what Caps Lock is used for (Esc, Ctrl, Backspace, the Windows key, nothing).
 | `Win+M`, `Win+F11`, `Win+Q` | Maximize, full screen, close |
 | `Win+Esc`, `Win+Shift+Esc` | Lock, log out (asks first) |
 | `Win+W`, `Win+T`, `Win+B`, `Win+F` | All windows, terminal, browser, files |
@@ -206,7 +219,7 @@ taskkill /f /im explorer.exe
 target\release\delfin.exe --shell
 ```
 To get Explorer back: Settings › Delfin → *Back to Explorer*, or Ctrl+Alt+Del → Task Manager →
-*Run new task* → `explorer.exe`.
+*Run new task* → `delfin.exe --uninstall-shell` (`explorer.exe` alone only opens a folder while `ShellAppRuntime.exe` runs).
 
 ### Install
 

@@ -42,6 +42,12 @@ pub struct PanelCfg {
     /// Screenshots: a part, a window or a screen (0..2); to the clipboard, Pictures or Documents (0..2).
     pub shot_mode: u8,
     pub shot_place: u8,
+    /// COSMIC: title bars of other programs in its colours.
+    pub frames: bool,
+    /// Settings, the Store and apps of that kind also without Explorer (see `takeover`).
+    pub store_apps: bool,
+    /// COSMIC: programs (file names, lower case) whose windows are never tiled.
+    pub float: BTreeSet<String>,
 }
 
 /// What can be on COSMIC's panel, by its name in panel.ini, and what it is called.
@@ -172,6 +178,9 @@ impl Default for PanelCfg {
             dock_previews: false,
             active_hint: true,
             desk_slide: true,
+            frames: true,
+            store_apps: true,
+            float: BTreeSet::new(),
             gap: 8,
             hint: 3,
             pointer_along: false,
@@ -208,6 +217,11 @@ impl PanelCfg {
                 Some(("pointer_along", v)) => c.pointer_along = v.trim() == "1",
                 Some(("shot_mode", v)) => c.shot_mode = v.trim().parse().unwrap_or(0).min(2),
                 Some(("shot_place", v)) => c.shot_place = v.trim().parse().unwrap_or(1).min(2),
+                Some(("frames", v)) => c.frames = v.trim() != "0",
+                Some(("store_apps", v)) => c.store_apps = v.trim() != "0",
+                Some(("float", v)) => {
+                    c.float.insert(v.trim().to_lowercase());
+                }
                 Some(("wrap", v)) => c.wrap = v.trim() == "1",
                 Some(("pinned", v)) => c.pinned = v.trim().parse().unwrap_or(0).min(19),
                 Some(("wings", v)) => c.wings = read_wings(v),
@@ -248,6 +262,10 @@ impl PanelCfg {
             s += &format!("{name}={},{},{}\n", b.side, b.size, b.hide);
         }
         s += &format!("dock_previews={}\nactive_hint={}\ndesk_slide={}\n", self.dock_previews as u8, self.active_hint as u8, self.desk_slide as u8);
+        s += &format!("frames={}\nstore_apps={}\n", self.frames as u8, self.store_apps as u8);
+        for f in &self.float {
+            s += &format!("float={f}\n");
+        }
         for t in &self.tray_shown {
             s += &format!("tray={t}\n");
         }

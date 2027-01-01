@@ -325,6 +325,8 @@ struct State {
     big_icons: BigIcons,
     /// All icons of the notification area are shown, not only the chosen ones.
     tray_open: bool,
+    /// How the title bars of other programs should look.
+    frames: Option<crate::shell::frames::Look>,
     balloons: Vec<tray::Balloon>,
     /// COSMIC: the windows share the screen, and the window the next new one takes half of.
     tiler: crate::shell::tiling::Tiler,
@@ -496,6 +498,9 @@ fn apply_look(s: &mut State) {
         }
         save_shelved(&s.shelved);
     }
+    crate::shell::keymap::reload();
+    s.frames = (c.cosmic && s.look.frames).then_some(crate::shell::frames::Look { dark: c.dark, corners: c.corners });
+    s.tiler.set_always(s.look.float.clone());
     if win::COSMIC.swap(c.cosmic, Ordering::Relaxed) != c.cosmic {
         s.rebuild = !s.panels.is_empty();
     }
@@ -603,6 +608,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         shelved: Vec::new(),
         big_icons: BigIcons::new(),
         tray_open: false,
+        frames: None,
         balloons: Vec::new(),
         tiler: crate::shell::tiling::Tiler::new(),
         split_at: 0,
@@ -636,6 +642,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     if crate::shell::install::shell_installed() && !win::explorer_running() && win::first_shell_start_this_session() {
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(2));
+            crate::shell::takeover::mark_started(true);
             startup::run_startup_items();
         });
     }
@@ -734,7 +741,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 cosmic::show_numbers(&s);
             }
             run_desktop_commands(&mut s);
-            if !s.desktop_started && !win::explorer_running() {
+            if !s.desktop_started && !win::explorer_running() && crate::shell::takeover::ready() {
                 s.desktop_started = true;
                 start_desktop();
             }
@@ -921,6 +928,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     {
         let mut s = state.borrow_mut();
         crate::shell::zoom::stop();
+        crate::shell::frames::dress(&[], 0, None);
         s.desks.show_all();
         for h in std::mem::take(&mut s.shelved) {
             win::unhide(h);
@@ -1923,6 +1931,15 @@ fn tasks_due(s: &mut State) -> bool {
     due
 }
 
+/// Title bars in COSMIC's colours: of the windows, and the dialogs in front.
+fn dress_frames(s: &State, mut windows: Vec<isize>) {
+    let fg = win::foreground();
+    if fg != 0 && win::pid_of(fg) != s.own_pid && !windows.contains(&fg) {
+        windows.push(fg);
+    }
+    crate::shell::frames::dress(&windows, fg, s.frames);
+}
+
 fn refresh_tasks(s: &mut State) {
     // Pins (re-read when the file changes: the file manager pins too).
     let m = pins::modified();
@@ -1959,6 +1976,7 @@ fn refresh_tasks(s: &mut State) {
             s.task_order.push(w.hwnd);
         }
     }
+    dress_frames(s, windows.iter().chain(&elsewhere).map(|w| w.hwnd).collect());
     cosmic::tile(s, &windows);
     if vdesk::active() {
         let visible: Vec<isize> = windows.iter().map(|w| w.hwnd).collect();

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
 use winreg::RegKey;
 
-const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+pub(super) const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
 
 fn e(err: std::io::Error) -> String {
     err.to_string()
@@ -62,8 +62,8 @@ pub fn install_shell() -> Result<String, String> {
         "Delfin is now your Windows shell.\n\n\
          Sign out and sign back in to start it.\n\n\
          To go back: open the launcher → \"Back to Explorer\".\n\
-         Emergency: Ctrl+Alt+Del → Task Manager → Run new task → explorer.exe, \
-         then run:\n\"{}\" --uninstall-shell",
+         Emergency: Ctrl+Alt+Win+E brings Explorer back at once, until the next \
+         sign-in. For good (Ctrl+Alt+Del → Task Manager → Run new task):\n\"{}\" --uninstall-shell",
         exe.display()
     ))
 }

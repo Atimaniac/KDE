@@ -237,6 +237,9 @@ pub fn back_to_explorer() -> Result<(), String> {
     crate::platform::uninstall_shell()?;
     let had_shell = close_running_shell();
     if had_shell || !explorer_running() {
+        // (It stood in for Explorer, which wouldn't become the shell beside it.)
+        crate::shell::takeover::end_host();
+        crate::shell::takeover::mark_started(true);
         // Once the shell is gone, so that Explorer becomes it.
         run_hidden("ping -n 3 127.0.0.1 >nul & start \"\" explorer.exe");
     }
@@ -266,6 +269,9 @@ fn uninstall(remove_settings: bool) -> Result<(), String> {
     // If Delfin is the running shell, close it and bring Explorer back.
     let had_shell = close_running_shell();
     if had_shell || !explorer_running() {
+        // (It stood in for Explorer, which wouldn't become the shell beside it.)
+        crate::shell::takeover::end_host();
+        crate::shell::takeover::mark_started(true);
         run_hidden("ping -n 3 127.0.0.1 >nul & start \"\" explorer.exe");
     }
     // The files can only go once this program has exited.

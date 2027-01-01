@@ -72,6 +72,19 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   odczytać (Wine), widać ikonę programu.
 - USB i telefony: `shell/devices.rs`, `device.rs` (WPD). `DELFIN_SAMPLE=1` pokazuje przykładowe pobierania i urządzenia.
   **Telefon, bateria, kopiowanie zdjęć i wysuwanie nie były próbowane na prawdziwym sprzęcie.**
+- Przejęcie po Explorerze: `shell/takeover.rs`. `ShellAppRuntime.exe` musi dostać okno powłoki **przed** pulpitem
+  Delfina (inaczej kończy się kodem 2), więc pulpit czeka na `takeover::ready`, a potem leży tuż nad jego `Progman`
+  (`desktop::lowest`). Programy z kluczy Run uruchamia Delfin; znacznik `SessionInfo\<n>\RunStuffHasBeenRun` powstrzymuje
+  przed tym tamten program. Przed powrotem Explorera trzeba go zakończyć (`end_host`). Fakty: zgłoszenia projektów
+  rustyfiles, explorer.rs i WinRust; kod własny. Okna menu Start, wyszukiwania i powiadomień Windows są chowane (`hush`).
+- Strażnik: `shell/guard.rs` (`--shell` uruchamia `--shell --guarded`; w kompilacji bez wpisu w Winlogon: `DELFIN_GUARD=1`).
+- Skróty: `shell/keymap.rs` + `settings/keys.rs`, plik `shortcuts.ini`. Hak pyta `keymap::take` o różnice od domyślnych.
+- Paski tytułowe: `shell/frames.rs` (atrybuty DWM 20, 33–36; Windows 11).
+- `DELFIN_ALONE=1` (kompilacja testowa): udaje, że Explorera nie ma. W Wine X11 nie obniża okna pulpitu, panel trzeba
+  podnieść (`xdotool windowraise`); serwer Wine 9 pada przy niektórych skrótach z `RegisterHotKey`.
+  **Nie na Windows:** aplikacje ze Sklepu, chowanie okien Windows, kolory pasków. W Wine zamiast `ShellAppRuntime.exe`
+  był program zastępczy o tym samym zachowaniu.
+- Nie ma: autostartu aplikacji ze Sklepu (StartupTask), ekranu blokady i UAC (należą do Windows).
 - Różnice od oryginału: paski tytułowe rysuje Windows, rozmycia brak tam, gdzie nie daje go Windows, inne urządzenia
   Bluetooth niż dźwiękowe łączą się same, przy explorer.exe jest jeden obszar.
 

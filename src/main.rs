@@ -229,8 +229,13 @@ fn main() -> Result<(), slint::PlatformError> {
     // (`--shell-slint` is what it was called while the old one still existed.)
     #[cfg(windows)]
     if has("--shell") || has("--shell-slint") {
+        // As the shell of this PC a second process looks after it (see `shell::guard`).
+        if !has("--guarded") && !has("--apart") && (shell::install::shell_installed() || std::env::var_os("DELFIN_GUARD").is_some()) {
+            std::process::exit(shell::guard::run());
+        }
         if let Err(e) = slint_shell::run() {
             shell::shell_log(&format!("failed: {e}"));
+            std::process::exit(3);
         }
         return Ok(());
     }
@@ -242,7 +247,12 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     if has("--uninstall-shell") {
-        match platform::uninstall_shell() {
+        // (Explorer comes back right away.)
+        #[cfg(windows)]
+        let done = setup::back_to_explorer().map(|_| i18n::tr("Windows Explorer is the shell again.").to_string());
+        #[cfg(not(windows))]
+        let done = platform::uninstall_shell();
+        match done {
             Ok(m) => platform::message("Delfin", &m),
             Err(e) => platform::message("Delfin – error", &e),
         }

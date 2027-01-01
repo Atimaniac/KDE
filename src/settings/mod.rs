@@ -8,6 +8,7 @@
 //! values in `Settings`; the window (`ui/settings.slint`) shows any such list.
 
 pub(crate) mod ico;
+mod keys;
 mod more;
 mod rows;
 pub(crate) mod sys;
@@ -59,6 +60,7 @@ pub enum Page {
     Devices,
     Mouse,
     Keyboard,
+    Shortcuts,
     Printers,
     Network,
     Personalization,
@@ -76,7 +78,7 @@ pub enum Page {
 const TOP: [Page; 9] =
     [Page::System, Page::Devices, Page::Network, Page::Personalization, Page::Apps, Page::Accounts, Page::Time, Page::Update, Page::Delfin];
 
-const ALL: [Page; 21] = [
+const ALL: [Page; 22] = [
     Page::System,
     Page::Display,
     Page::Sound,
@@ -86,6 +88,7 @@ const ALL: [Page; 21] = [
     Page::Devices,
     Page::Mouse,
     Page::Keyboard,
+    Page::Shortcuts,
     Page::Printers,
     Page::Network,
     Page::Personalization,
@@ -104,7 +107,7 @@ impl Page {
     fn parent(self) -> Page {
         match self {
             Page::Display | Page::Sound | Page::Power | Page::Storage | Page::About => Page::System,
-            Page::Mouse | Page::Keyboard | Page::Printers => Page::Devices,
+            Page::Mouse | Page::Keyboard | Page::Shortcuts | Page::Printers => Page::Devices,
             Page::Passwords | Page::Variables => Page::Accounts,
             Page::Installed | Page::Startup => Page::Apps,
             p => p,
@@ -122,6 +125,7 @@ impl Page {
             Page::Devices => tr("Bluetooth & devices"),
             Page::Mouse => tr("Mouse"),
             Page::Keyboard => tr("Keyboard"),
+            Page::Shortcuts => tr("Keyboard shortcuts"),
             Page::Printers => tr("Printers"),
             Page::Passwords => tr("Saved passwords"),
             Page::Variables => tr("Environment variables"),
@@ -147,7 +151,7 @@ impl Page {
             Page::About => ico::INFO,
             Page::Devices => ico::BLUETOOTH,
             Page::Mouse => ico::MOUSE,
-            Page::Keyboard => ico::KEYBOARD,
+            Page::Keyboard | Page::Shortcuts => ico::KEYBOARD,
             Page::Printers => ico::PRINTER,
             Page::Passwords => ico::LOCK,
             Page::Variables => ico::SLIDERS,
@@ -190,6 +194,7 @@ impl Page {
             Page::Devices => "devices",
             Page::Mouse => "mouse",
             Page::Keyboard => "keyboard",
+            Page::Shortcuts => "shortcuts",
             Page::Printers => "printers",
             Page::Passwords => "passwords",
             Page::Variables => "variables",
@@ -269,6 +274,8 @@ const SEARCH: &[(&str, Page)] = &[
     ("Bluetooth", Page::Devices),
     ("Printers", Page::Printers),
     ("Keyboard layouts", Page::Keyboard),
+    ("Keyboard shortcuts", Page::Shortcuts),
+    ("Caps Lock", Page::Shortcuts),
     ("Mouse pointers", Page::Mouse),
     ("Double-click speed", Page::Mouse),
     ("Proxy", Page::Network),
@@ -474,6 +481,7 @@ pub struct Settings {
     /// The Wi-Fi network being joined, and its password so far.
     wifi_open: Option<String>,
     wifi_password: String,
+    keys: keys::Keys,
     display: Option<DisplayState>,
     plans: Vec<sys::Plan>,
     timeouts: [u32; 4],
@@ -603,6 +611,10 @@ impl Settings {
         self.page = page;
         self.more.enter(page);
         match page {
+            Page::Shortcuts => {
+                self.cached.look = Config::load();
+                self.keys = Default::default();
+            }
             Page::Display => {
                 let monitors = crate::display::monitors();
                 let sel = monitors.iter().position(|m| m.primary).unwrap_or(0);
@@ -683,6 +695,7 @@ impl Settings {
             Page::Delfin => {
                 self.cached.tm_replaced = crate::taskmgr::replaced();
                 self.cached.look = Config::load();
+                self.cached.panel = PanelCfg::load();
             }
             Page::Update => {
                 let fresh = self.wu.lock().unwrap_or_else(|p| p.into_inner()).checked.is_none();
@@ -817,6 +830,7 @@ impl Settings {
             self.gallery_v = Some(list.into_iter().filter_map(|(p, (w, h, px))| Some((p, picture(w, h, &px)?))).collect());
         }
         self.more.poll();
+        self.poll_keys();
         if let Some(v) = take(&self.temp) {
             self.temp_v = Some(v);
         }
@@ -912,6 +926,7 @@ impl Settings {
             Page::Devices => self.devices_page(&mut b),
             Page::Mouse => self.mouse_page(&mut b),
             Page::Keyboard => self.keyboard_page(&mut b),
+            Page::Shortcuts => self.shortcuts_page(&mut b),
             Page::Printers => self.printers_page(&mut b),
             Page::Passwords => self.passwords_page(&mut b),
             Page::Variables => self.variables_page(&mut b),
@@ -1581,6 +1596,7 @@ impl Settings {
         b.section(tr("Related settings"));
         b.link(ico::MOUSE, tr("Mouse"), tr("Buttons, pointer speed, scrolling"), |s| s.go(Page::Mouse));
         b.link(ico::KEYBOARD, tr("Keyboard"), tr("Layouts, keys held down"), |s| s.go(Page::Keyboard));
+        b.link(ico::KEYBOARD, tr("Keyboard shortcuts"), tr("Other keys, your own commands, the Windows key, Caps Lock"), |s| s.go(Page::Shortcuts));
         b.link(ico::PRINTER, tr("Printers"), tr("Default printer, waiting documents"), |s| s.go(Page::Printers));
         b.outside(ico::CHIP, tr("Device Manager"), tr("Hardware and drivers"), |_| spawn_self(&["--devmgr"]));
     }
@@ -1777,6 +1793,9 @@ impl Settings {
             b.choice(ico::BRUSH, tr("Accent color"), tr("Of buttons, selected things and the line around the active window"), ACCENTS.iter().map(|a| tr(a.0).to_string()).collect(), look.accent as usize, true, |s, i| s.change_look(|c| c.accent = i as u8));
             b.choice(ico::SLIDERS, tr("Style"), tr("How round the corners are"), vec![tr("Round").into(), tr("Slightly round").into(), tr("Square").into()], look.corners as usize, true, |s, i| s.change_look(|c| c.corners = i as u8));
             b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
+            self.float_rows(b);
+            let panel = &self.cached.panel;
+            b.switch(ico::BRUSH, tr("Title bars in COSMIC's colours"), tr("Of every program whose title bar Windows draws (Windows 11)"), panel.frames, |s, on| s.change_panel(|p| p.frames = on));
             use crate::shell::panelcfg::Bar;
             let texts = |v: &[&'static str]| -> Vec<String> { v.iter().map(|t| tr(t).to_string()).collect() };
             let bar = |b: &mut Rows, heads: [(&'static str, &'static str); 3], sides: &'static [(&'static str, u8)], now: Bar, set: fn(&mut PanelCfg) -> &mut Bar| {
@@ -2179,6 +2198,7 @@ impl Settings {
         b.switch(ico::MONITOR, tr("Minimize to tray"), tr("Minimized windows leave the taskbar and wait in the notification area"), self.cached.look.minimize_to_tray, |s, on| {
             s.change_look(|c| c.minimize_to_tray = on);
         });
+        b.switch(ico::APPS, tr("Store apps without Explorer"), tr("Windows Settings, the Store, Xbox and the like open although Explorer doesn't run (Windows 11; from the next sign-in)"), self.cached.panel.store_apps, |s, on| s.change_panel(|p| p.store_apps = on));
         let label = if self.is_armed("explorer") { tr("Click again to switch") } else { tr("Back to Explorer") };
         b.button(ico::RESTART, tr("Back to Explorer"), tr("Windows Explorer becomes the shell again"), label, true, false, |s| {
             if s.confirm("explorer") {
@@ -2264,6 +2284,7 @@ pub fn run(page: Option<String>) -> Result<(), slint::PlatformError> {
         app_sort: 0,
         startup: Vec::new(),
         more: Default::default(),
+        keys: Default::default(),
         zones: Vec::new(),
         zone: String::new(),
         wu: Arc::default(),
@@ -2364,7 +2385,7 @@ fn restart_shell() {
     use std::os::windows::process::CommandExt;
     let exe = crate::update::target_path().or_else(|| std::env::current_exe().ok()).unwrap_or_default();
     let script = format!(
-        "Get-CimInstance Win32_Process -Filter \"Name='delfin.exe'\" | Where-Object {{ $_.CommandLine -like '*--shell*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}; Start-Sleep -Milliseconds 800; Start-Process -FilePath '{}' -ArgumentList '--shell'",
+        "Get-CimInstance Win32_Process -Filter \"Name='delfin.exe'\" | Where-Object {{ $_.CommandLine -like '*--shell*' }} | Sort-Object {{ $_.CommandLine -like '*--guarded*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}; Start-Sleep -Milliseconds 800; Start-Process -FilePath '{}' -ArgumentList '--shell'",
         exe.display()
     );
     let _ = std::process::Command::new("powershell.exe")
