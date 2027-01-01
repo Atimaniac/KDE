@@ -132,7 +132,16 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 
 - a **panel along the top** (workspaces, applications, clock, notification area, tiling, sound, network,
   notifications, power) and a **dock** with a dot under running programs
+- one icon a program: a click shows the list when it has several windows, a middle click starts another one,
+  minimised windows wait at the end of the dock, and icons are dragged to pin and sort them
+- with a maximised window the dock becomes a bar over the whole width; both can sit on other edges, in five
+  sizes, and hide always or when a window is over them (Settings › Personalization)
+- while a pop-up of the panel is open, resting on another button for half a second opens that one
 - the **launcher** (`Win`, `Win+/`): open windows, then apps as you type; `Ctrl+1…0` starts one of them
+- **files of the whole PC** in the launcher (switch in Settings › Personalization or Storage): a Windows service
+  keeps the names from the NTFS drives in memory and follows their changes. It is installed with administrator
+  rights into Program Files, answers only people at this PC, and only with files they may see themselves.
+  Words in any order, `*.pdf`, Polish letters with or without their marks
 - the **app library** (`Win+A`): all apps in a grid, with groups along the bottom
 - **tiling** (`Win+Y` or the button on the panel): a new window takes half of the one in front, 8 pixels apart,
   moving for 200 ms. Drag a window onto another to put it beside it, or onto its middle to swap them; drag an

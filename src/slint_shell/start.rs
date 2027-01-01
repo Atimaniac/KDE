@@ -231,6 +231,27 @@ pub fn app_menu(owner: isize, name: &str, target: &Launch) -> Chosen {
     }
 }
 
+/// The same for a file or folder that was found.
+pub fn file_menu(owner: isize, p: &std::path::Path) -> Chosen {
+    let entries = vec![
+        item(tr("Open"), "", Act::Open),
+        item(tr("Open file location"), "", Act::Location(p.to_path_buf())),
+        item(tr("Properties"), "", Act::Props(p.to_path_buf())),
+    ];
+    match popup::show(owner, entries) {
+        Some(Act::Open) => Chosen::Open,
+        Some(Act::Location(p)) => {
+            win::spawn_self(p.parent());
+            Chosen::Elsewhere
+        }
+        Some(Act::Props(p)) => {
+            crate::shellops::properties(&p);
+            Chosen::Elsewhere
+        }
+        _ => Chosen::Nothing,
+    }
+}
+
 fn context_menu(x: &Rc<RefCell<Start>>, state: &Rc<RefCell<State>>, i: usize) {
     let Some((e, owner)) = x.try_borrow().ok().and_then(|x| Some((x.entries.get(i)?.clone(), x.fly.hwnd))) else { return };
     match app_menu(owner, &e.name, &e.target) {

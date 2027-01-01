@@ -514,6 +514,7 @@ pub fn dress_bar(ui: &super::Panel) {
 enum Found {
     App(String, Launch),
     Window(isize),
+    File(std::path::PathBuf, bool),
 }
 
 pub struct Menus {
@@ -525,6 +526,11 @@ pub struct Menus {
     state: std::rc::Weak<RefCell<State>>,
     found: Vec<Found>,
     group: usize,
+    /// Files on the whole PC, when the service for that is installed.
+    seeker: Option<crate::search::Seeker>,
+    files: Vec<(Found, FoundItem)>,
+    poll: Rc<slint::Timer>,
+    me: std::rc::Weak<RefCell<Menus>>,
 }
 
 /// The folders along the bottom of the library: what is in them, the name, the icon.
@@ -554,7 +560,12 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
         state: Rc::downgrade(state),
         found: Vec::new(),
         group: 0,
+        seeker: None,
+        files: Vec::new(),
+        poll: Rc::default(),
+        me: std::rc::Weak::new(),
     }));
+    all.borrow_mut().me = Rc::downgrade(&all);
     let a = all.borrow();
     macro_rules! on {
         ($ui:ident . $name:ident, |$x:ident $(, $arg:ident)*| $body:expr) => {{
@@ -566,7 +577,7 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
             });
         }};
     }
-    on!(launcher.on_edited, |x, _q| x.fill_launcher());
+    on!(launcher.on_edited, |x, _q| x.typed());
     on!(launcher.on_run, |x, i| x.run(i));
     on!(launcher.on_close_requested, |x| x.close());
     on!(library.on_edited, |x, _q| x.fill_library());
@@ -587,6 +598,25 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<launcher::Menu>>) -> 
             let Some((Found::App(name, target), owner)) = found else { return };
             use super::start::Chosen;
             match super::start::app_menu(owner, &name, &target) {
+                Chosen::Open => x.borrow_mut().run(i),
+                Chosen::Elsewhere => x.borrow_mut().close(),
+                _ => {}
+            }
+        });
+    });
+    let weak = Rc::downgrade(&all);
+    a.launcher.on_menu(move |i| {
+        let weak = weak.clone();
+        slint::Timer::single_shot(Duration::from_millis(10), move || {
+            let Some(x) = weak.upgrade() else { return };
+            let found = x.try_borrow().ok().and_then(|x| Some((x.found.get(i.max(0) as usize)?.clone(), x.fly.hwnd)));
+            use super::start::Chosen;
+            let chosen = match found {
+                Some((Found::App(name, target), owner)) => super::start::app_menu(owner, &name, &target),
+                Some((Found::File(p, _), owner)) => super::start::file_menu(owner, &p),
+                _ => return,
+            };
+            match chosen {
                 Chosen::Open => x.borrow_mut().run(i),
                 Chosen::Elsewhere => x.borrow_mut().close(),
                 _ => {}
@@ -639,6 +669,13 @@ impl Menus {
         if was {
             return;
         }
+        // (Installed or removed since the last time?)
+        let files = crate::search::service::installed();
+        if files != self.seeker.is_some() {
+            self.seeker = files.then(crate::search::Seeker::start);
+        }
+        self.files.clear();
+        self.launcher.set_hint(tr(if files { "Type to search apps and files…" } else { "Type to search apps…" }).into());
         self.launcher.set_query("".into());
         self.launcher.set_selected(0);
         self.fill_launcher();
@@ -675,6 +712,47 @@ impl Menus {
         (Found::App(a.name.clone(), a.target.clone()), item(&a.name, &a.desc, icon, false))
     }
 
+    /// Another letter: what is known at once, and the files as soon as they are found.
+    fn typed(&mut self) {
+        let query = self.launcher.get_query().trim().to_string();
+        if query.is_empty() {
+            self.files.clear();
+        } else if let Some(s) = &self.seeker {
+            s.ask(&query);
+            let me = self.me.clone();
+            self.poll.start(slint::TimerMode::Repeated, Duration::from_millis(15), move || {
+                if let Some(mut x) = me.upgrade().as_ref().and_then(|x| x.try_borrow_mut().ok()) {
+                    x.found_files();
+                }
+            });
+        }
+        self.fill_launcher();
+    }
+
+    fn found_files(&mut self) {
+        let query = self.launcher.get_query().trim().to_string();
+        if !self.fly.open || query.is_empty() {
+            return self.poll.stop();
+        }
+        let Some((q, rows, all)) = self.seeker.as_ref().and_then(|s| s.answer()) else { return };
+        if q != query {
+            return;
+        }
+        if all {
+            self.poll.stop();
+        }
+        self.files = rows
+            .into_iter()
+            .map(|(f, icon)| {
+                let name = f.path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let place = f.path.parent().unwrap_or(&f.path).to_string_lossy().to_string();
+                let icon = icon.and_then(|(w, h, px)| super::image_from_rgba(w, h, &px));
+                (Found::File(f.path, f.folder), item(&name, &place, icon, false))
+            })
+            .collect();
+        self.fill_launcher();
+    }
+
     /// The open windows, or what fits the typed text: windows first, then apps.
     fn fill_launcher(&mut self) {
         let query = self.launcher.get_query().trim().to_string();
@@ -695,7 +773,9 @@ impl Menus {
         }
         if !query.is_empty() {
             list.extend(startmenu::search(m.apps(), &query).into_iter().take(20).map(|i| self.app(&m, &m.apps()[i])));
-            if list.is_empty() {
+            let nothing = list.is_empty();
+            list.extend(self.files.iter().cloned());
+            if nothing {
                 // Nothing fits: run what was typed.
                 list.push((Found::App(query.clone(), Launch::Cmd(query.clone())), item(&query, tr("Run as a command"), None, false)));
             }
@@ -734,6 +814,7 @@ impl Menus {
         self.close();
         match f {
             Found::Window(h) => win::switch_to(h),
+            Found::File(p, folder) => open_file(p, folder),
             Found::App(name, target) => {
                 if let Ok(mut m) = self.menu.try_borrow_mut() {
                     m.used(&name);
@@ -751,6 +832,17 @@ impl Menus {
             super::save_snapshot(self.library.window(), "snap-cosmic-library.png");
         }
     }
+}
+
+/// As a double click in Delfin does: its own viewers first.
+fn open_file(p: std::path::PathBuf, folder: bool) {
+    std::thread::spawn(move || {
+        if folder || (crate::viewers::browse_archives() && crate::archive::is_archive(&p)) {
+            win::spawn_self(Some(&p));
+        } else if !crate::viewers::open(&p) {
+            win::shell_open(&p);
+        }
+    });
 }
 
 fn item(name: &str, desc: &str, icon: Option<Image>, window: bool) -> FoundItem {

@@ -262,6 +262,7 @@ const SEARCH: &[(&str, Page)] = &[
     ("Temporary files", Page::Storage),
     ("Recycle Bin", Page::Storage),
     ("Disk Cleanup", Page::Storage),
+    ("Search files on the whole PC", Page::Storage),
     ("Rename this PC", Page::About),
     ("Processor", Page::About),
     ("Device Manager", Page::About),
@@ -299,7 +300,7 @@ const SEARCH: &[(&str, Page)] = &[
     ("Replace Windows Task Manager", Page::Delfin),
 ];
 
-pub use more::run_do;
+pub use more::{elevated, run_do};
 
 // ------------------------------------------------------------------ start
 
@@ -1319,6 +1320,9 @@ impl Settings {
                 s.bin = sys::recycle_bin();
             }
         });
+        b.section(tr("Finding files"));
+        self.search_row(b);
+        b.section(tr("More about drives"));
         b.outside(ico::DRIVE, tr("Disk Cleanup"), tr("System files, update leftovers, thumbnails"), |_| sys::start("cleanmgr.exe"));
         b.outside(ico::DRIVE, tr("Disks & volumes"), tr("Partitions and drive letters"), |_| sys::start("diskmgmt.msc"));
         self.optimize_row(b);
@@ -1782,6 +1786,7 @@ impl Settings {
             bar(b, [("Panel position", ""), ("Panel size", ""), ("Hide the panel", "")], &[("Top", 3), ("Bottom", 0)], panel.bar, |p| &mut p.bar);
             bar(b, [("Dock position", ""), ("Dock size", ""), ("Hide the dock", "")], &[("Bottom", 0), ("Left", 1), ("Right", 2), ("Top", 3)], panel.dock, |p| &mut p.dock);
             b.switch(ico::IMAGE, tr("Window previews over the dock"), tr("Live pictures of the windows instead of the name only"), panel.dock_previews, |s, on| s.change_panel(|p| p.dock_previews = on));
+            self.search_row(b);
         }
         b.switch(ico::GLASS, tr("Frosted glass"), tr("The blurred wallpaper shows through every Delfin window, in light and dark mode"), look.frost, |s, on| s.change_look(|c| c.frost = on));
         if look.frost {

@@ -250,6 +250,10 @@ fn uninstall(remove_settings: bool) -> Result<(), String> {
     if crate::taskmgr::replaced() {
         let _ = crate::taskmgr::replace(false);
     }
+    // The file search is for the whole PC: needs them as well.
+    if crate::search::service::installed() {
+        let _ = crate::settings::elevated(&["search", "0"]);
+    }
     // Back to Explorer as shell and folder handler.
     crate::platform::uninstall_shell()?;
     for l in [start_menu_link(), desktop_link()].into_iter().flatten() {

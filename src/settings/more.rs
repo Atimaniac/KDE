@@ -52,7 +52,7 @@ fn unhex(s: &str) -> Option<String> {
 }
 
 /// Windows asks, then this program does it with the rights of an administrator.
-fn elevated(parts: &[&str]) -> Result<(), String> {
+pub fn elevated(parts: &[&str]) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let args: Vec<String> = parts.iter().map(|p| hex(p)).collect();
     match sys::run_elevated_wait(&exe.to_string_lossy(), &format!("--settings-do {}", args.join(" "))) {
@@ -93,6 +93,8 @@ pub fn run_do(args: &[String]) -> i32 {
         ["firewall", profile, on] if PROFILES.iter().any(|p| p.1 == *profile) => {
             quiet("netsh.exe", &["advfirewall", "set", profile, "state", if *on == "1" { "on" } else { "off" }])
         }
+        ["search", "1"] => crate::search::service::install().is_some(),
+        ["search", "0"] => crate::search::service::remove().is_some(),
         ["optimize"] => quiet("defrag.exe", &["/C", "/O"]),
         _ => return 2,
     };
@@ -589,6 +591,10 @@ fn forget(c: &Saved) -> bool {
 
 #[derive(Default)]
 pub struct More {
+    /// The file search: is it installed, what it says about itself.
+    search: Slot<(bool, Option<crate::search::Info>)>,
+    search_v: Option<(bool, Option<crate::search::Info>)>,
+    search_at: Option<std::time::Instant>,
     /// What is being typed, by field.
     form: HashMap<&'static str, String>,
     /// What is open for changing: a variable ("u:PATH"), an adapter, the clock.
@@ -619,12 +625,28 @@ impl More {
 
     /// Pick up what was read in the background.
     pub fn poll(&mut self) {
+        if let Some(v) = take(&self.search) {
+            self.search_v = Some(v);
+            self.search_at = Some(std::time::Instant::now());
+        }
+        // Still reading the drives: how far is it?
+        if matches!(&self.search_v, Some((true, i)) if !i.as_ref().is_some_and(|i| i.ready)) && self.search_at.is_some_and(|t| t.elapsed().as_secs() >= 2) {
+            self.search_at = None;
+            self.ask_search();
+        }
         if let Some(v) = take(&self.keyboards) {
             self.keyboards_v = Some(v);
         }
         if let Some(v) = take(&self.printers) {
             self.printers_v = Some(v);
         }
+    }
+
+    fn ask_search(&mut self) {
+        self.search = super::spawn(|| {
+            let there = crate::search::service::installed();
+            (there, if there { crate::search::info() } else { None })
+        });
     }
 
     /// Read what a page shows.
@@ -642,6 +664,7 @@ impl More {
                 self.trails = trails();
                 self.double = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
             }
+            Page::Storage | Page::Personalization => self.ask_search(),
             Page::Power => self.buttons = buttons(),
             Page::Time => {
                 if self.locales.is_empty() {
@@ -1098,6 +1121,32 @@ impl Settings {
                 Err(e) => (e, true),
             });
         });
+    }
+}
+
+impl Settings {
+    /// The search for files on the whole PC.
+    pub(super) fn search_row(&self, b: &mut Rows) {
+        let Some((there, info)) = self.more.search_v.clone() else { return };
+        let page = self.page;
+        let old = there && info.as_ref().is_some_and(|i| i.version != crate::search::VERSION);
+        let sub = match &info {
+            _ if !there => tr("Files in the COSMIC launcher while you type. Installs a service (asks for administrator rights).").to_string(),
+            Some(i) if i.ready && i.files == 0 => tr("No NTFS drive could be read.").to_string(),
+            Some(i) if i.ready => trf("{} files and folders are ready to be found", &[&i.files]),
+            Some(i) => trf("Reading the drives… {} so far", &[&i.files]),
+            None => tr("The service doesn't answer. Switch it off and on again.").to_string(),
+        };
+        let change = move |s: &mut Settings, on: bool| {
+            s.job(page, move || match elevated(&["search", if on { "1" } else { "0" }]) {
+                Ok(()) => (String::new(), false),
+                Err(e) => (e, true),
+            });
+        };
+        b.switch(ico::FOLDER, tr("Search files on the whole PC"), &sub, there, change);
+        if old {
+            b.button(ico::FOLDER, tr("The file search has a newer version"), tr("Needs administrator rights"), tr("Update"), true, true, move |s| change(s, true));
+        }
     }
 }
 

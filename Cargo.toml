@@ -30,6 +30,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # `#[implement]` expands to paths in `::windows_core`.
 windows-core = "0.62"
 # Looking into zip files without unpacking them.
+# Looking for words in the names of a million files.
+memchr = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
@@ -65,6 +67,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Services",
+    "Win32_System_Pipes",
+    "Win32_System_Ioctl",
+    "Win32_Security_Authorization",
     "Win32_System_Environment",
     "Win32_System_IO",
     "Win32_Storage_Xps",

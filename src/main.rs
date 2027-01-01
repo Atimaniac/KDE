@@ -41,6 +41,8 @@ mod shellops;
 #[cfg(windows)]
 mod screenshot;
 #[cfg(windows)]
+mod search;
+#[cfg(windows)]
 mod setup;
 #[cfg(windows)]
 mod settings;
@@ -93,6 +95,17 @@ fn start_path(args: &[String]) -> Option<PathBuf> {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // The file search service: before anything that belongs to a user.
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args().skip(1);
+        match args.next().as_deref() {
+            Some("--index-service") => std::process::exit(search::service::run()),
+            #[cfg(debug_assertions)]
+            Some("--index-try") => std::process::exit(search::service::run_try(&args.next().unwrap_or("C:\\".into()))),
+            _ => {}
+        }
+    }
     // Delete the exe an earlier update replaced (it was still running then).
     #[cfg(windows)]
     update::cleanup_old();

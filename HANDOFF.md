@@ -35,14 +35,26 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   przezroczyste rogi doku i okienek (kanał alfa przez DWM), prawdziwe skróty z klawiaturą, kilka monitorów,
   skala inna niż 100%, ramka na Windows 11, płynność przesuwania ciężkich programów.
 - Do zrobienia: stosy okien (Win+S), widok obszarów roboczych jak w COSMIC (teraz jest przegląd okien Delfina),
-  aplety dokładnie jak w oryginale (teraz okienka Delfina w kolorach COSMIC), własne katalogi w bibliotece,
-  automatyczne ukrywanie paska i doku.
+  aplety dokładnie jak w oryginale (teraz okienka Delfina w kolorach COSMIC), własne katalogi w bibliotece.
 
 ## Szybkość (pomysły z WinRust, własny kod)
 
 - `src/fast.rs`: kilka plików naraz na SSD, po jednym na HDD; zip na wszystkich rdzeniach, gdy nie ma 7-Zipa.
   Pomiar: `cargo test --release bench_many_files -- --ignored --nocapture`. Na Windows jeszcze nie mierzone.
-- Następne: wyszukiwanie na całym dysku z tablicy MFT i dziennika USN (wymaga usługi z prawami administratora).
+
+## Szukanie plików na całym komputerze (`src/search/`)
+
+- `index.rs`: nazwy w pamięci (ok. 76 MB na milion plików), szukanie (milion nazw: poniżej 40 ms), czytanie rekordów USN; z testami.
+  Pomiar: `cargo test --release bench_names -- --ignored --nocapture`.
+- `service.rs`: usługa `DelfinFileSearch` (`delfin-search.exe --index-service`, kopia programu w
+  `Program Files\\Delfin Search`), `FSCTL_ENUM_USN_DATA` na start, potem dziennik zmian. Nic nie zapisuje na dysk.
+- Instalacja: `--settings-do search 1` / `0` (szesnastkowo, jak inne zmiany z prawami administratora). Odinstalowanie Delfina też ją usuwa.
+- Bezpieczeństwo: usługa nigdy nie startuje z katalogu użytkownika; klient sprawdza, czy po drugiej stronie potoku
+  jest ta usługa; usługa z prawami pytającego sprawdza, czy może on wyświetlić katalog każdego wyniku.
+- Zmiana protokołu albo usługi: podnieść `search::VERSION`, wtedy Ustawienia zaproponują aktualizację.
+- Próba bez usługi (tylko kompilacja testowa): `delfin.exe --index-try C:\\` i `DELFIN_TRY=1` dla powłoki.
+- Pod Wine sprawdzone: instalacja, odnowienie, usunięcie, potok, wyniki w launcherze. **Nie na Windows**:
+  czytanie prawdziwych dysków NTFS (Wine tego nie ma), sprawdzanie praw (`OpenFileById`), czas i pamięć.
 
 ## Nie sprawdzone w działaniu
 

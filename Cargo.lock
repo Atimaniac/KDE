@@ -918,6 +918,7 @@ dependencies = [
  "chrono",
  "dirs",
  "image",
+ "memchr",
  "open",
  "rusqlite",
  "slint",
