@@ -1,6 +1,6 @@
 //! Packing and unpacking archives: with 7-Zip when it is installed (its own
 //! progress window, password and overwrite questions), otherwise with the
-//! tar.exe that ships with Windows (zip, tar, tar.gz/bz2/xz, 7z, rar, iso…).
+//! tar.exe that ships with Windows (a new zip is packed by `fast`; tar, tar.gz/bz2/xz, 7z, rar, iso…).
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -128,6 +128,8 @@ pub fn compress(paths: &[PathBuf], target: &Path) -> Result<(), String> {
     let names: Vec<&std::ffi::OsStr> = paths.iter().filter_map(|p| p.file_name()).collect();
     let res = match seven_zip() {
         Some(dir) => run(Command::new(dir.join("7zG.exe")).current_dir(parent).arg("a").arg(target).arg("--").args(&names)),
+        // Delfin packs these itself, on all cores.
+        None if target.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) => crate::fast::zip(paths, target).map_err(|e| e.to_string()),
         None => run(Command::new(tar()).current_dir(parent).arg("-a").arg("-cf").arg(target).args(&names)),
     };
     if res.is_err() {

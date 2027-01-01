@@ -256,22 +256,13 @@ pub mod progress {
     }
 }
 
-/// How many bytes copying this file or folder writes.
-pub fn size_of(p: &Path) -> u64 {
-    match fs::symlink_metadata(p) {
-        Ok(md) if md.is_dir() => fs::read_dir(p).into_iter().flatten().flatten().map(|e| size_of(&e.path())).sum(),
-        Ok(md) => md.len(),
-        Err(_) => 0,
-    }
-}
-
-fn stopped_error() -> io::Error {
+pub fn stopped_error() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, crate::i18n::tr("Stopped"))
 }
 
 /// Copy one file as Windows does (with its times and attributes), saying how far it is.
 #[cfg(windows)]
-fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+pub fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::CopyFileExW;
     // Called by Windows now and then with the bytes of this file copied so far.
@@ -294,36 +285,14 @@ fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+pub fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
     let n = fs::copy(src, dst)?;
     progress::add(n);
     Ok(())
 }
 
 pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
-    if progress::stopped() {
-        return Err(stopped_error());
-    }
-    let md = fs::symlink_metadata(src)?;
-    if md.is_dir() {
-        fs::create_dir_all(dst)?;
-        for e in fs::read_dir(src)? {
-            let e = e?;
-            copy_recursive(&e.path(), &dst.join(e.file_name()))?;
-        }
-        Ok(())
-    } else {
-        copy_file(src, dst)
-    }
-}
-
-pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
-    if fs::rename(src, dst).is_ok() {
-        return Ok(());
-    }
-    // Different drive: copy then remove.
-    copy_recursive(src, dst)?;
-    remove_path(src)
+    crate::fast::copy(&crate::fast::walk(src)?, dst)
 }
 
 pub fn remove_path(p: &Path) -> io::Result<()> {
@@ -336,30 +305,36 @@ pub fn remove_path(p: &Path) -> io::Result<()> {
 
 /// Copy or move `paths` into `dest`. Runs on a worker thread.
 pub fn paste(paths: &[PathBuf], dest: &Path, cut: bool) -> Result<String, String> {
-    // How much there is to copy, for the bar (a move on the same drive copies nothing).
-    let same_drive = |a: &Path, b: &Path| a.components().next() == b.components().next();
-    progress::expect(paths.iter().filter(|p| !(cut && same_drive(p, dest))).map(|p| size_of(p)).sum());
-    let mut n = 0;
+    // Everything that is copied, listed first: how much it is, for the bar
+    // (a move on the same drive copies nothing).
+    let mut trees: Vec<Option<Vec<crate::fast::Item>>> = Vec::new();
     for src in paths {
+        if dest.starts_with(src) {
+            return Err(format!("Cannot paste a folder into itself: {}", src.display()));
+        }
+        let same_drive = src.components().next() == dest.components().next();
+        let tree = if cut && same_drive { None } else { Some(crate::fast::walk(src).map_err(|e| format!("{}: {e}", src.display()))?) };
+        progress::expect(tree.iter().flatten().map(|i| i.size).sum());
+        trees.push(tree);
+    }
+    let mut n = 0;
+    for (src, tree) in paths.iter().zip(trees) {
         let Some(name) = src.file_name() else {
             continue;
         };
-        if dest.starts_with(src) {
-            return Err(format!(
-                "Cannot paste a folder into itself: {}",
-                src.display()
-            ));
-        }
         if cut && src.parent() == Some(dest) {
             continue; // moving into the same folder = no-op
         }
         let target = unique_dest(dest, name);
-        let r = if cut {
-            move_path(src, &target)
-        } else {
-            copy_recursive(src, &target)
+        let r = match tree {
+            // (Also where a folder stands for another drive: then it is copied.)
+            _ if cut && fs::rename(src, &target).is_ok() => Ok(()),
+            tree => tree.map_or_else(|| crate::fast::walk(src), Ok).and_then(|t| {
+                crate::fast::copy(&t, &target)?;
+                if cut { crate::fast::remove_copied(&t) } else { Ok(()) }
+            }),
         };
-        r.map_err(|e| format!("{}: {e}", src.display()))?;
+        r.map_err(|e| e.to_string())?;
         n += 1;
     }
     Ok(format!(
@@ -373,4 +348,32 @@ pub fn delete_permanently(paths: &[PathBuf]) -> Result<String, String> {
         remove_path(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     Ok(crate::i18n::trf("Deleted {} item(s)", &[&paths.len()]))
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::*;
+
+    #[test]
+    fn copying_and_moving() {
+        let d = std::env::temp_dir().join(format!("delfin-paste-{}", std::process::id()));
+        let (from, to) = (d.join("from"), d.join("to"));
+        fs::create_dir_all(from.join("a").join("b")).unwrap();
+        fs::create_dir_all(&to).unwrap();
+        for i in 0..40 {
+            fs::write(from.join("a").join("b").join(format!("{i}.txt")), i.to_string()).unwrap();
+        }
+        fs::write(from.join("one.txt"), "1").unwrap();
+        let picked = [from.join("a"), from.join("one.txt")];
+        paste(&picked, &to, false).unwrap();
+        paste(&picked, &to, false).unwrap(); // again: under free names
+        for name in ["a", "a (2)"] {
+            assert_eq!(fs::read_to_string(to.join(name).join("b").join("39.txt")).unwrap(), "39");
+        }
+        assert_eq!(fs::read_to_string(to.join("one (2).txt")).unwrap(), "1");
+        assert!(paste(&[from.clone()], &from.join("a"), false).is_err(), "into itself");
+        paste(&picked, &to, true).unwrap();
+        assert!(!from.join("a").exists() && !from.join("one.txt").exists() && to.join("a (3)").join("b").join("0.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

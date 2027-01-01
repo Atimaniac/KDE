@@ -244,6 +244,7 @@ Tip: install the **Noto Sans** font (KDE's font). Delfin uses it if it finds it.
 - `src/view.rs`, `src/edit.rs`, `src/calc.rs`: picture viewer, text editor, calculator; `src/inside.rs`: archives as folders; `src/viewers.rs`: Delfin as the program for pictures, texts and archives
 - `src/glass.rs`, `src/frost.rs`: light or dark, frosted glass
 - `src/fsops.rs`: listing, sorting, copy/move/delete
+- `src/fast.rs`: copying many files at once and packing zips on all cores (the idea is from [WinRust](https://github.com/HuhDept/WinRust))
 - `src/shellops.rs`: file clipboard, Open With, Run as administrator, shortcuts, wallpaper
 - `src/renamebox.rs`: the small rename window the desktop uses
 - `src/platform.rs`: Windows drives, free space, terminal

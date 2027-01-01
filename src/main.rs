@@ -15,6 +15,7 @@ mod display;
 mod edit;
 #[cfg(windows)]
 mod files;
+mod fast;
 mod filetypes;
 mod fsops;
 mod i18n;

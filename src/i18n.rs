@@ -147,6 +147,7 @@ pub fn weekday_short(d: u32) -> &'static str {
 
 const PL: &[(&str, &str)] = &[
     // ---- file manager
+    ("It changed while it was being moved", "Zmieniono go w trakcie przenoszenia"),
     ("COSMIC look", "Wygląd COSMIC"),
     ("The colours of the COSMIC desktop, its panel along the top, dock, launcher, app library and shortcuts", "Kolory pulpitu COSMIC, jego górny panel, dok, launcher, biblioteka aplikacji i skróty"),
     ("Tile windows automatically", "Układaj okna automatycznie"),

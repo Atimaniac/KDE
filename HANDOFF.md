@@ -38,6 +38,12 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   aplety dokładnie jak w oryginale (teraz okienka Delfina w kolorach COSMIC), własne katalogi w bibliotece,
   automatyczne ukrywanie paska i doku.
 
+## Szybkość (pomysły z WinRust, własny kod)
+
+- `src/fast.rs`: kilka plików naraz na SSD, po jednym na HDD; zip na wszystkich rdzeniach, gdy nie ma 7-Zipa.
+  Pomiar: `cargo test --release bench_many_files -- --ignored --nocapture`. Na Windows jeszcze nie mierzone.
+- Następne: wyszukiwanie na całym dysku z tablicy MFT i dziennika USN (wymaga usługi z prawami administratora).
+
 ## Nie sprawdzone w działaniu
 
 Powłoka bez Explorera po przeniesieniu na Slint: zasobnik, przejęcie klawisza Windows,
