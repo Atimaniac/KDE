@@ -26,6 +26,7 @@ pub const COUNT: usize = 4;
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
     Go(usize),
+    Last,
     Next,
     Prev,
     TakeNext,
@@ -39,11 +40,33 @@ pub fn take_commands() -> Vec<Cmd> {
 }
 
 pub struct Desks {
+    /// The number of the desktop that is shown: a name for it that stays the
+    /// same when others come and go (see `index`).
     pub current: usize,
+    /// From the first to the last.
+    order: Vec<usize>,
+    next: usize,
+    /// As in COSMIC: there is always an empty one at the end, and empty ones
+    /// in between go away. Else there are `COUNT`.
+    dynamic: bool,
     /// Which desktop each known window is on.
     assign: HashMap<isize, usize>,
     /// Windows we hid (they are on another desktop).
     hidden: Vec<isize>,
+}
+
+/// More than these aren't made.
+const MOST: usize = 20;
+
+/// Take the empty ones out (not the one that is shown, not the last one) and
+/// see that the last one is empty.
+fn settle(order: &mut Vec<usize>, next: &mut usize, current: usize, full: impl Fn(usize) -> bool) {
+    let last = order.last().copied();
+    order.retain(|d| *d == current || Some(*d) == last || full(*d));
+    if last.is_none_or(&full) && order.len() < MOST {
+        order.push(*next);
+        *next += 1;
+    }
 }
 
 fn file() -> Option<PathBuf> {
@@ -59,6 +82,10 @@ fn show(h: isize) {
 
 fn alive(h: isize) -> bool {
     win::is_window(h)
+}
+
+fn visible(h: isize) -> bool {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(h as _) != 0 }
 }
 
 /// Our own desktops are in use (Explorer isn't running).
@@ -80,10 +107,68 @@ impl Desks {
             }
             let _ = std::fs::remove_file(f);
         }
-        Desks { current: 0, assign: HashMap::new(), hidden: Vec::new() }
+        Desks { current: 0, order: (0..COUNT).collect(), next: COUNT, dynamic: false, assign: HashMap::new(), hidden: Vec::new() }
+    }
+
+    pub fn count(&self) -> usize {
+        self.order.len()
+    }
+
+    /// The place of the one that is shown, counted from 0.
+    pub fn index(&self) -> usize {
+        self.order.iter().position(|d| *d == self.current).unwrap_or(0)
+    }
+
+    /// A window on another workspace was chosen: go there.
+    pub fn go_to_wanted(&mut self) {
+        let h = win::WANTED.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if h == 0 || !self.hidden.contains(&h) {
+            return;
+        }
+        if let Some(i) = self.assign.get(&h).and_then(|d| self.order.iter().position(|o| o == d)) {
+            self.switch(i);
+            win::switch_to(h);
+        }
+    }
+
+    pub fn is_hidden(&self, h: isize) -> bool {
+        self.hidden.contains(&h)
+    }
+
+    /// With COSMIC's look they come and go as they are needed.
+    pub fn set_dynamic(&mut self, on: bool) {
+        if self.dynamic == on {
+            return;
+        }
+        self.dynamic = on;
+        if on {
+            self.settle();
+            return;
+        }
+        while self.order.len() < COUNT {
+            self.order.push(self.next);
+            self.next += 1;
+        }
+        // (The windows of those that are too many go to the last one.)
+        let last = self.order[COUNT - 1];
+        let gone = self.order.split_off(COUNT);
+        self.assign.values_mut().filter(|d| gone.contains(d)).for_each(|d| *d = last);
+        if gone.contains(&self.current) {
+            self.switch(COUNT - 1);
+        }
+    }
+
+    fn settle(&mut self) {
+        if self.dynamic {
+            let (assign, hidden) = (&self.assign, &self.hidden);
+            // (A program that lives in the notification area has windows, too: hidden by itself.)
+            let full = |d: usize| assign.iter().any(|(h, on)| *on == d && (hidden.contains(h) || visible(*h)));
+            settle(&mut self.order, &mut self.next, self.current, full);
+        }
     }
 
     fn save(&self) {
+        *win::ELSEWHERE.lock().unwrap_or_else(|p| p.into_inner()) = self.hidden.clone();
         let Some(f) = file() else { return };
         if self.hidden.is_empty() {
             let _ = std::fs::remove_file(f);
@@ -97,8 +182,8 @@ impl Desks {
     }
 
     /// New windows go to the desktop you are on; closed ones are forgotten.
-    pub fn track(&mut self, visible: &[isize]) {
-        for &h in visible {
+    pub fn track(&mut self, seen: &[isize]) {
+        for &h in seen {
             self.assign.entry(h).or_insert(self.current);
         }
         let before = self.hidden.len();
@@ -107,69 +192,96 @@ impl Desks {
         if self.hidden.len() != before {
             self.save();
         }
+        self.settle();
     }
 
     /// The windows of a desktop.
-    pub fn on(&self, desk: usize) -> Vec<isize> {
-        self.assign.iter().filter(|(_, d)| **d == desk).map(|(h, _)| *h).collect()
+    pub fn on(&self, index: usize) -> Vec<isize> {
+        let id = self.order.get(index);
+        self.assign.iter().filter(|(_, d)| Some(*d) == id).map(|(h, _)| *h).collect()
     }
 
     pub fn switch(&mut self, to: usize) {
-        let to = to % COUNT;
-        if to == self.current {
+        self.go(to, true);
+    }
+
+    pub fn go(&mut self, to: usize, slides: bool) {
+        let Some(&id) = self.order.get(to) else { return };
+        if id == self.current {
             return;
         }
+        let down = to > self.index();
         let leaving: Vec<isize> = self
             .assign
             .iter()
-            .filter(|(h, d)| **d == self.current && !self.hidden.contains(h))
+            .filter(|(h, d)| **d == self.current && !self.hidden.contains(h) && visible(**h))
             .map(|(h, _)| *h)
             .collect();
-        for h in leaving {
-            win::hide(h);
-            self.hidden.push(h);
-        }
-        let coming: Vec<isize> = self.hidden.iter().copied().filter(|h| self.assign.get(h) == Some(&to)).collect();
+        let coming: Vec<isize> = self.hidden.iter().copied().filter(|h| self.assign.get(h) == Some(&id)).collect();
+        self.hidden.extend(&leaving);
         self.hidden.retain(|h| !coming.contains(h));
+        // (Written down first: nothing may stay lost.)
+        self.save();
+        // Both slide past; then the ones that leave are hidden.
+        let slide = if slides { crate::shell::slide::begin(&leaving, down) } else { None };
         for &h in &coming {
             show(h);
         }
-        self.current = to;
-        self.save();
-        // Something of the new desktop gets the keyboard.
-        if let Some(&h) = coming.first() {
+        match slide {
+            Some(s) => s.run(coming.clone(), leaving),
+            None => leaving.into_iter().for_each(win::hide),
+        }
+        self.current = id;
+        self.settle();
+        // Something of the new desktop gets the keyboard: what was in front there.
+        let front = win::all_windows().into_iter().find(|h| coming.contains(h));
+        if let Some(h) = front {
             win::activate(h);
         }
     }
 
     /// Put a window on another desktop (and take it along when `follow`).
     pub fn move_window(&mut self, h: isize, to: usize, follow: bool) {
-        if h == 0 || !alive(h) {
-            return;
-        }
-        let to = to % COUNT;
-        self.assign.insert(h, to);
+        let Some(&id) = self.order.get(to).filter(|_| h != 0 && alive(h)) else { return };
+        self.assign.insert(h, id);
         if follow {
-            self.switch(to);
+            // (It comes along: it doesn't slide.)
+            self.go(to, false);
             win::activate(h);
-        } else if to != self.current && !self.hidden.contains(&h) {
+        } else if id != self.current && !self.hidden.contains(&h) {
             win::hide(h);
             self.hidden.push(h);
             self.save();
+            self.settle();
         }
     }
 
-    pub fn run(&mut self, cmd: Cmd, front: isize) {
+    pub fn run(&mut self, cmd: Cmd, front: &[isize]) {
         // Like Windows: no wrapping around at the ends.
-        let next = (self.current + 1).min(COUNT - 1);
-        let prev = self.current.saturating_sub(1);
-        match cmd {
-            Cmd::Go(n) => self.switch(n),
-            Cmd::Next => self.switch(next),
-            Cmd::Prev => self.switch(prev),
-            Cmd::TakeNext => self.move_window(front, next, true),
-            Cmd::TakePrev => self.move_window(front, prev, true),
+        let last = self.count() - 1;
+        let next = (self.index() + 1).min(last);
+        let prev = self.index().saturating_sub(1);
+        let to = match cmd {
+            Cmd::Go(n) => n.min(last),
+            Cmd::Last => last,
+            Cmd::Next | Cmd::TakeNext => next,
+            Cmd::Prev | Cmd::TakePrev => prev,
+        };
+        if matches!(cmd, Cmd::TakeNext | Cmd::TakePrev) {
+            self.take(front, to);
+        } else {
+            self.switch(to);
         }
+    }
+
+    /// Go there with these windows, the first of them in front.
+    pub fn take(&mut self, windows: &[isize], to: usize) {
+        let Some((&first, others)) = windows.split_first() else { return };
+        let Some(&id) = self.order.get(to) else { return };
+        for h in others {
+            self.assign.insert(*h, id);
+        }
+        self.move_window(first, to, true);
     }
 
     /// Show every hidden window (when Delfin ends, or Explorer comes back).
@@ -179,9 +291,9 @@ impl Desks {
                 show(h);
             }
         }
-        self.current = 0;
         self.assign.clear();
         self.save();
+        self.settle();
     }
 }
 
@@ -199,16 +311,17 @@ pub fn spawn_hotkeys() {
             const WIN: u32 = 0x8;
             const NOREPEAT: u32 = 0x4000;
             // id -> (modifiers, key, command)
-            let keys: Vec<(i32, u32, u32, Cmd)> = vec![
-                (1, CTRL | WIN, 0x25 /* VK_LEFT */, Cmd::Prev),
-                (2, CTRL | WIN, 0x27 /* VK_RIGHT */, Cmd::Next),
-                (3, CTRL | WIN | SHIFT, 0x25, Cmd::TakePrev),
-                (4, CTRL | WIN | SHIFT, 0x27, Cmd::TakeNext),
-                (5, CTRL | WIN, b'1' as u32, Cmd::Go(0)),
-                (6, CTRL | WIN, b'2' as u32, Cmd::Go(1)),
-                (7, CTRL | WIN, b'3' as u32, Cmd::Go(2)),
-                (8, CTRL | WIN, b'4' as u32, Cmd::Go(3)),
-            ];
+            let mut keys: Vec<(i32, u32, u32, Cmd)> = Vec::new();
+            for (k, cmd, take) in [(0x25 /* VK_LEFT */, Cmd::Prev, Cmd::TakePrev), (0x27 /* VK_RIGHT */, Cmd::Next, Cmd::TakeNext), (0x26 /* VK_UP */, Cmd::Prev, Cmd::TakePrev), (0x28 /* VK_DOWN */, Cmd::Next, Cmd::TakeNext)]
+                .into_iter()
+                .chain([(b'H' as u32, Cmd::Prev, Cmd::TakePrev), (b'J' as u32, Cmd::Next, Cmd::TakeNext), (b'K' as u32, Cmd::Prev, Cmd::TakePrev)])
+            {
+                keys.push((keys.len() as i32 + 1, CTRL | WIN, k, cmd));
+                keys.push((keys.len() as i32 + 1, CTRL | WIN | SHIFT, k, take));
+            }
+            for n in 0..9 {
+                keys.push((keys.len() as i32 + 1, CTRL | WIN, b'1' as u32 + n, Cmd::Go(n as usize)));
+            }
             let _ = ALT;
             let mut registered = vec![false; keys.len()];
             let try_register = |registered: &mut Vec<bool>| {
@@ -239,4 +352,29 @@ pub fn spawn_hotkeys() {
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settle;
+
+    #[test]
+    fn come_and_go() {
+        let (mut order, mut next) = (vec![0], 1);
+        // Nothing open: one is enough.
+        settle(&mut order, &mut next, 0, |_| false);
+        assert_eq!(order, [0]);
+        // A window on it: an empty one follows.
+        settle(&mut order, &mut next, 0, |d| d == 0);
+        assert_eq!(order, [0, 1]);
+        settle(&mut order, &mut next, 1, |d| d < 2);
+        assert_eq!(order, [0, 1, 2]);
+        // The middle one lost its windows: it stays while it is shown.
+        settle(&mut order, &mut next, 1, |d| d == 0);
+        assert_eq!(order, [0, 1, 2]);
+        settle(&mut order, &mut next, 0, |d| d == 0);
+        assert_eq!(order, [0, 2]);
+        settle(&mut order, &mut next, 2, |d| d == 0);
+        assert_eq!(order, [0, 2]);
+    }
 }

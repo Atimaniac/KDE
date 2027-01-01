@@ -117,6 +117,25 @@ pub fn task_windows(own_pid: u32) -> Vec<TaskWindow> {
     out
 }
 
+/// Windows on other workspaces (hidden meanwhile), and the one of them to go to:
+/// whoever keeps the workspaces looks here.
+pub static ELSEWHERE: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+pub static WANTED: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// The windows on other workspaces, the one used last first.
+pub fn windows_elsewhere() -> Vec<TaskWindow> {
+    let list = ELSEWHERE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let all = all_windows();
+    all.into_iter()
+        .filter(|h| list.contains(h))
+        .map(|h| TaskWindow { hwnd: h, title: window_title(h), minimized: unsafe { IsIconic(h as HWND) } != 0 })
+        .filter(|w| !w.title.is_empty())
+        .collect()
+}
+
 pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() as isize }
 }
@@ -193,6 +212,44 @@ pub fn close(h: isize) {
 pub fn hide(h: isize) {
     unsafe {
         ShowWindow(h as HWND, 0 /* SW_HIDE */);
+    }
+}
+
+/// The whole monitor for a window without a frame, or back to what it was.
+pub fn toggle_full_screen(h: isize) {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, IsZoomed, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT};
+    static BEFORE: std::sync::Mutex<Vec<(isize, isize, WINDOWPLACEMENT, Option<[i32; 4]>)>> = std::sync::Mutex::new(Vec::new());
+    const FRAME: isize = 0x00C0_0000 | 0x0004_0000; // WS_CAPTION, WS_THICKFRAME
+    let mut before = BEFORE.lock().unwrap_or_else(|p| p.into_inner());
+    before.retain(|b| is_window(b.0));
+    unsafe {
+        let style = GetWindowLongPtrW(h as HWND, -16);
+        if let Some(i) = before.iter().position(|b| b.0 == h) {
+            let (_, old, place, rect) = before.remove(i);
+            SetWindowLongPtrW(h as HWND, -16, style | old & FRAME);
+            match rect {
+                Some(r) => SetWindowPos(h as HWND, null_mut(), r[0], r[1], r[2] - r[0], r[3] - r[1], 0x4 | 0x20), // NOZORDER | FRAMECHANGED
+                None => {
+                    SetWindowPlacement(h as HWND, &place);
+                    SetWindowPos(h as HWND, null_mut(), 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x20) // NOSIZE | NOMOVE too
+                }
+            };
+            return;
+        }
+        if style & FRAME == 0 {
+            return; // has no frame already: a game, a video
+        }
+        let mut place: WINDOWPLACEMENT = std::mem::zeroed();
+        place.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        GetWindowPlacement(h as HWND, &mut place);
+        before.push((h, style, place, if IsZoomed(h as HWND) != 0 { None } else { rect_of(h) }));
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(MonitorFromWindow(h as HWND, 2), &mut mi);
+        let m = mi.rcMonitor;
+        SetWindowLongPtrW(h as HWND, -16, style & !FRAME);
+        SetWindowPos(h as HWND, null_mut(), m.left, m.top, m.right - m.left, m.bottom - m.top, 0x4 | 0x20);
     }
 }
 
@@ -730,6 +787,14 @@ pub enum Hotkey {
     Cosmic(crate::slint_shell::CosmicKey),
     /// Win+Q: closes the window in COSMIC, else the launcher.
     LauncherOrClose,
+    /// Win+R: resizes the window in COSMIC, else the launcher.
+    LauncherOrResize,
+    /// To the front with it: it is being moved with the mouse.
+    Raise(isize),
+    /// COSMIC: the Windows key was let go.
+    WinUp,
+    /// Win+Tab: the switcher in COSMIC, else all windows.
+    OverviewOrSwitch,
     /// Win+S: stacks windows in COSMIC, else the launcher.
     LauncherOrStack,
     /// Keyboard media keys: next, previous, play / pause, stop.
@@ -746,6 +811,9 @@ pub enum SwitchKey {
     Down,
     Confirm,
     Cancel,
+    /// Win+Tab and Win+Shift+Tab, with COSMIC.
+    NextByWin,
+    PrevByWin,
 }
 
 /// The window switcher is on screen: the keyboard hook then also takes the
@@ -757,6 +825,21 @@ static MEDIA_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// A Windows key is held down, and no other key was pressed since.
 static WIN_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WIN_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The Windows key was used for something: letting go of it opens nothing.
+pub fn win_key_used() {
+    WIN_ALONE.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn win_key_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0 }
+}
+
+/// To the thread of the hooks: the mouse needn't be watched any more.
+pub const UNHOOK_MOUSE: u32 = 0x8000 + 77;
+/// The switcher was opened with Win+Tab: letting go of the Windows key chooses.
+pub static SWITCHER_BY_WIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// An Alt key is held down, as the keyboard hook saw it.
 pub static ALT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -773,7 +856,7 @@ pub enum MediaKey {
 
 /// From the keyboard hook. Only queues the key: the hook must answer within
 /// ~1 s or Windows silently removes it, so it never waits for the UI thread.
-fn hook_send(h: Hotkey) {
+pub(super) fn hook_send(h: Hotkey) {
     if let Some(tx) = HOOK_OUT.get() {
         if let Ok(t) = tx.try_lock() {
             let _ = t.send(h);
@@ -800,6 +883,12 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
         let shift = GetAsyncKeyState(0x10) < 0;
         if matches!(k.vkCode, 0x12 | 0xA4 | 0xA5) && (down || up) {
             ALT_HELD.store(down, Ordering::Relaxed);
+        }
+        if matches!(k.vkCode, 0x5B | 0x5C) && (down || up) && COSMIC.load(Ordering::Relaxed) {
+            super::winmouse::key(down);
+            if up {
+                hook_send(if open && SWITCHER_BY_WIN.load(Ordering::Relaxed) { Hotkey::Switch(SwitchKey::Confirm) } else { Hotkey::WinUp });
+            }
         }
         // The Windows key pressed and let go on its own opens the launcher,
         // as it opens Start in Windows (without Explorer nothing else would).
@@ -882,6 +971,7 @@ unsafe extern "system" fn switch_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
 
 const CTRL: u32 = 0x2;
 const SHIFT: u32 = 0x4;
+const ALT: u32 = 0x1;
 
 /// Shortcuts of the Windows key that only Explorer would answer otherwise:
 /// taken while it isn't running, given back when it is.
@@ -893,7 +983,7 @@ const WIN_KEYS: &[(i32, u32, u32, Hotkey)] = &[
     (43, SHIFT, b'S' as u32, Hotkey::Screenshot(false)),
     (44, 0, 0x2C /* Print Screen */, Hotkey::Screenshot(true)),
     (45, 0, b'P' as u32, Hotkey::Screens),
-    (46, 0, 0x09 /* Tab */, Hotkey::Overview),
+    (46, 0, 0x09 /* Tab */, Hotkey::OverviewOrSwitch),
     (47, 0, b'M' as u32, Hotkey::MinimizeAll),
     (48, SHIFT, b'M' as u32, Hotkey::RestoreAll),
     (49, 0, 0x24 /* Home */, Hotkey::MinimizeOthers),
@@ -938,6 +1028,26 @@ const COSMIC_KEYS: &[(i32, u32, u32, Hotkey)] = {
         (88, SHIFT, b'2' as u32, C(K::TakeTo(1))),
         (89, SHIFT, b'3' as u32, C(K::TakeTo(2))),
         (90, SHIFT, b'4' as u32, C(K::TakeTo(3))),
+        (91, SHIFT, b'5' as u32, C(K::TakeTo(4))),
+        (92, SHIFT, b'6' as u32, C(K::TakeTo(5))),
+        (93, SHIFT, b'7' as u32, C(K::TakeTo(6))),
+        (94, SHIFT, b'8' as u32, C(K::TakeTo(7))),
+        (95, SHIFT, b'9' as u32, C(K::TakeTo(8))),
+        (96, 0, b'0' as u32, C(K::LastDesk)),
+        (97, SHIFT, b'0' as u32, C(K::TakeToLast)),
+        (98, 0, 0x7A /* F11 */, C(K::FullScreen)),
+        (99, SHIFT, b'R' as u32, C(K::Resize(false))),
+        (100, 0, 0x1B /* Esc */, C(K::Lock)),
+        (101, SHIFT, 0x1B, C(K::LogOut)),
+        (102, ALT, 0x25, C(K::ToScreen(Dir::Left))),
+        (103, ALT, 0x27, C(K::ToScreen(Dir::Right))),
+        (104, ALT, 0x26, C(K::ToScreen(Dir::Left))),
+        (105, ALT, 0x28, C(K::ToScreen(Dir::Right))),
+        (106, ALT | SHIFT, 0x25, C(K::TakeToScreen(Dir::Left))),
+        (107, ALT | SHIFT, 0x27, C(K::TakeToScreen(Dir::Right))),
+        (108, ALT | SHIFT, 0x26, C(K::TakeToScreen(Dir::Left))),
+        (109, ALT | SHIFT, 0x28, C(K::TakeToScreen(Dir::Right))),
+        (110, SHIFT, 0x09, Hotkey::Switch(SwitchKey::PrevByWin)),
     ]
 };
 
@@ -1027,6 +1137,10 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
         SetTimer(null_mut(), 0, 5_000, None);
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == UNHOOK_MOUSE {
+                super::winmouse::key(false);
+                continue;
+            }
             if msg.message == 0x0113 {
                 // WM_TIMER
                 if !hook.is_null() {
@@ -1039,7 +1153,8 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
             if msg.message == 0x0312 {
                 let k = match msg.wParam {
                     1 => Hotkey::FileManager,
-                    2 | 4 => Hotkey::Launcher,
+                    2 => Hotkey::Launcher,
+                    4 => Hotkey::LauncherOrResize,
                     3 => Hotkey::ShowDesktop,
                     5 => Hotkey::SystemInfo,
                     6 => Hotkey::Snap(super::snap::Dir::Left),
@@ -1140,6 +1255,10 @@ pub fn mask_alt_menu() {
 
 /// Bring a window to the front from the Alt+Tab switcher.
 pub fn switch_to(h: isize) {
+    if ELSEWHERE.lock().unwrap_or_else(|p| p.into_inner()).contains(&h) {
+        WANTED.store(h, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SwitchToThisWindow};
     let hwnd = h as HWND;
     unsafe {

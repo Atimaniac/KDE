@@ -42,8 +42,17 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   `shell/appfolders.rs` (`library.txt`). Tryb zasilania: `shell/powermode.rs`, Bluetooth: `shell/bt.rs`.
 - Próby w kompilacji testowej: `DELFIN_SAMPLE=1` (przykładowe sieci, Bluetooth, powiadomienia), `DELFIN_DESKS=1`
   (obszary robocze obok explorer.exe).
-- Różnice od oryginału: zawsze cztery obszary (w COSMIC przybywa ich), kafelkowanie jedno dla wszystkich obszarów,
-  łączenie urządzeń Bluetooth w ustawieniach Windows, brak VPN w okienku sieci.
+- Obszary przybywają i znikają: `vdesk::Desks` (stałe numery w `order`, `settle`), kafelki osobno dla obszaru
+  (`Tiler::desks`). Przesunięcie: `shell/slide.rs` (miniatury DWM na oknie nad pulpitem; bez nich zmiana od razu).
+  Okna innych obszarów: `win::ELSEWHERE`; `win::switch_to` takiego okna zostawia życzenie w `win::WANTED`.
+- Win+R / Win+X: `State::mode`, koniec po puszczeniu Win (`Hotkey::WinUp` z haka, w razie czego `watch_mode`).
+  Win+mysz: `shell/winmouse.rs`, hak myszy istnieje tylko, gdy Win jest wciśnięty.
+- VPN: `shell/vpn.rs` (RAS, łączy `rasdial`, a gdy trzeba hasła – Ustawienia). Słuchawki: `bt::connect` (IKsControl,
+  jak w sterowniku dźwięku Bluetooth). **Ani jedno, ani drugie nie było uruchomione na prawdziwym sprzęcie.**
+- `DELFIN_SAMPLE=toasts` pokazuje przy starcie dymki i wskaźnik głośności. Numery skrótów `vdesk` (1–23) pokrywają się
+  ze zwykłymi: WM_HOTKEY wysłany do wszystkich wątków uruchomi oba.
+- Różnice od oryginału: paski tytułowe rysuje Windows, rozmycia brak tam, gdzie nie daje go Windows, inne urządzenia
+  Bluetooth niż dźwiękowe łączą się same, parowanie w ustawieniach Windows, przy explorer.exe jest jeden obszar.
 
 ## Szybkość (pomysły z WinRust, własny kod)
 

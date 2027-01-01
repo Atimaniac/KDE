@@ -7,7 +7,7 @@ use super::flyouts::{Anchor, Fly};
 use super::{AppletDay, AppletRow, CosmicApplet, State};
 use crate::i18n::{tr, trf};
 use crate::shell::powermode::{self, Mode};
-use crate::shell::{audio, bt, quick, win};
+use crate::shell::{audio, bt, quick, vpn, win};
 use chrono::Datelike;
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -42,6 +42,7 @@ const CALENDAR: i32 = 10;
 const RIGHT: i32 = 11;
 const SMALL: i32 = 12;
 const ANSWER: i32 = 13;
+const CHOICE: i32 = 14;
 
 // What a row does.
 const SETTINGS: i32 = 1;
@@ -64,8 +65,13 @@ const HINT: i32 = 17;
 const LOCK: i32 = 18;
 const LEAVE: i32 = 19;
 const ENDING: i32 = 20;
+const NEW_DESKS: i32 = 21;
+const VPNS: i32 = 22;
 const MODE: i32 = 30;
 // From here on with a number.
+/// A VPN connection, a Bluetooth device.
+const VPN: i32 = 100;
+const BT: i32 = 300;
 const DEVICE: i32 = 1000;
 const NET: i32 = 2000;
 const GROUP: i32 = 3000;
@@ -80,6 +86,7 @@ struct Slow {
     devices: Vec<bt::Device>,
     adapters: Vec<crate::settings::sys::Adapter>,
     mode: Option<Mode>,
+    vpns: Vec<vpn::Vpn>,
 }
 
 struct Applet {
@@ -104,6 +111,11 @@ struct Applet {
     outs: Vec<audio::Device>,
     ins: Vec<audio::Device>,
     nets: Vec<quick::Net>,
+    vpns: Vec<vpn::Vpn>,
+    bts: Vec<bt::Device>,
+    /// What is being connected.
+    busy: Option<String>,
+    done: Arc<Mutex<Option<bool>>>,
     apps: Vec<String>,
     day: chrono::NaiveDate,
 }
@@ -163,6 +175,20 @@ pub fn toggle(kind: Kind, panel: usize, state: &Rc<RefCell<State>>, extra: &Rc<R
     }
 }
 
+/// Win+Shift+Esc.
+pub fn ask_log_out(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) {
+    toggle(Kind::Session, 0, state, extra);
+    if let Some(a) = applet() {
+        if let Ok(mut a) = a.try_borrow_mut() {
+            if let Some(at) = &mut a.at {
+                at.x = at.monitor[2];
+            }
+            a.ending = Some((1, Instant::now()));
+            a.height = 0.0;
+        }
+    }
+}
+
 /// Four times a second.
 pub fn tick(s: &State, x: &mut Extras) {
     let Some(a) = applet() else { return };
@@ -177,6 +203,16 @@ pub fn tick(s: &State, x: &mut Extras) {
         if since.elapsed() >= Duration::from_secs(60) {
             a.close_with(s);
             return extras::power(i);
+        }
+    }
+    let done = a.done.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some(ok) = done {
+        a.busy = None;
+        a.asked = None;
+        if !ok {
+            let page = if a.kind == Kind::Network { "ms-settings:network-vpn" } else { settings_page(a.kind) };
+            a.close_with(s);
+            return win::shell_open(page);
         }
     }
     if a.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
@@ -213,6 +249,10 @@ fn make(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) -> Result<Rc<Re
         outs: Vec::new(),
         ins: Vec::new(),
         nets: Vec::new(),
+        vpns: Vec::new(),
+        bts: Vec::new(),
+        busy: None,
+        done: Arc::default(),
         apps: Vec::new(),
         day: chrono::Local::now().date_naive(),
     }));
@@ -237,7 +277,7 @@ fn make(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) -> Result<Rc<Re
     on!(on_clicked, |a, s, x, id| a.clicked(&mut s, &mut x, id));
     on!(on_toggled, |a, s, x, id, on| a.toggled(&mut s, &mut x, id, on));
     on!(on_slid, |a, s, x, id, v| a.slid(&s, &x, id, v));
-    on!(on_part, |a, s, x, id, k| a.part(&s, &mut x, id, k));
+    on!(on_part, |a, s, x, id, k| a.part(&mut s, &mut x, id, k));
     on!(on_typed, |a, s, x, _id, text| {
         let _ = &mut x;
         if let Some(n) = a.joining.take() {
@@ -272,7 +312,7 @@ fn wifi_sign(signal: u32) -> &'static str {
     }
 }
 
-fn speaker_sign(v: i32, muted: bool) -> &'static str {
+pub fn speaker_sign(v: i32, muted: bool) -> &'static str {
     match v {
         _ if muted => "VolumeMuted",
         0 => "VolumeMuted",
@@ -383,6 +423,7 @@ impl Applet {
             match kind {
                 Kind::Network => {
                     new.adapters = crate::settings::sys::adapters();
+                    new.vpns = vpn::all();
                     new.radio = crate::settings::sys::bluetooth();
                 }
                 Kind::Bluetooth => {
@@ -401,6 +442,7 @@ impl Applet {
         #[cfg(debug_assertions)]
         if sample() {
             slow.radio = Some(true);
+            slow.vpns = [("Biuro", true), ("Dom", false)].map(|(n, connected)| vpn::Vpn { name: n.into(), connected }).to_vec();
             slow.devices = [("WH-1000XM5", true, "Headphones"), ("MX Master 3S", true, "Mouse"), ("Galaxy S25 Ultra", false, "Phone")].map(|(n, connected, sign)| bt::Device { name: n.into(), connected, sign }).to_vec();
             slow.mode = Some(Mode::Balanced);
         }
@@ -538,6 +580,19 @@ impl Applet {
             }
         }
         self.nets = nets;
+        self.vpns = slow.vpns.clone();
+        if !self.vpns.is_empty() {
+            if r.last().is_some_and(|l| l.kind != LINE) {
+                r.push(line());
+            }
+            let open = self.open_list == VPNS;
+            r.push(AppletRow { arrow: if open { 2 } else { 1 }, ..row(ITEM, VPNS, tr("VPN connections")) });
+            r.extend(self.vpns.iter().enumerate().filter(|(_, v)| open || v.connected).map(|(i, v)| AppletRow {
+                sign: "Vpn".into(),
+                right: if self.busy.as_ref() == Some(&v.name) { tr("Connecting…").into() } else if v.connected { tr("Connected").into() } else { "".into() },
+                ..row(ITEM, VPN + i as i32, &v.name)
+            }));
+        }
         r.extend([line(), row(ITEM, SETTINGS, tr("Network settings…"))]);
         r
     }
@@ -546,13 +601,15 @@ impl Applet {
         let on = slow.radio == Some(true);
         let mut r = vec![AppletRow { on, ..row(SWITCH, RADIO, tr("Bluetooth")) }];
         if on {
-            let device = |d: &bt::Device| AppletRow {
+            self.bts = slow.devices.clone();
+            let busy = self.busy.clone();
+            let device = |(i, d): (usize, &bt::Device)| AppletRow {
                 sign: d.sign.into(),
                 sign_size: 16.0,
-                right: if d.connected { tr("Connected").into() } else { "".into() },
-                ..row(ITEM, SETTINGS, &d.name)
+                right: if busy.as_ref() == Some(&d.name) { tr("Connecting…").into() } else if d.connected { tr("Connected").into() } else { "".into() },
+                ..row(ITEM, BT + i as i32, &d.name)
             };
-            let connected: Vec<_> = slow.devices.iter().filter(|d| d.connected).map(device).collect();
+            let connected: Vec<_> = slow.devices.iter().enumerate().filter(|(_, d)| d.connected).map(device).collect();
             if !connected.is_empty() {
                 r.push(line());
                 r.extend(connected);
@@ -561,7 +618,7 @@ impl Applet {
             let open = self.open_list == DEVICES;
             r.push(AppletRow { arrow: if open { 2 } else { 1 }, ..row(ITEM, DEVICES, tr("Other Bluetooth devices")) });
             if open {
-                r.extend(slow.devices.iter().filter(|d| !d.connected).map(device));
+                r.extend(slow.devices.iter().enumerate().filter(|(_, d)| !d.connected).map(device));
             }
         }
         r.extend([line(), row(ITEM, SETTINGS, tr("Bluetooth settings…"))]);
@@ -653,7 +710,9 @@ impl Applet {
     fn tiling(&mut self, s: &State) -> Vec<AppletRow> {
         let key = |text: &str, keys: &str| AppletRow { right: keys.into(), ..row(TEXTS, 0, text) };
         vec![
-            AppletRow { on: s.tiler.on, ..row(SWITCH, TILE, tr("Tile windows automatically")) },
+            AppletRow { on: s.tiler.is_on(s.desks.current), ..row(SWITCH, TILE, tr("Tile this workspace automatically")) },
+            line(),
+            AppletRow { value: !s.tiler.new_desks as i32, actions: crate::ui::list(vec![tr("Tiles").into(), tr("Floating windows").into()]), ..row(CHOICE, NEW_DESKS, tr("New workspaces")) },
             line(),
             key(tr("Navigate windows"), tr("Win + arrows")),
             key(tr("Move window"), tr("Shift + Win + arrows")),
@@ -724,7 +783,7 @@ impl Applet {
                     v.set_muted(!v.muted());
                 }
             }
-            OUTS | INS | OTHERS | DEVICES => {
+            OUTS | INS | OTHERS | DEVICES | VPNS => {
                 self.joining = None;
                 list(self, id);
             }
@@ -786,6 +845,21 @@ impl Applet {
                     self.joining = Some(n);
                 }
             }
+            BT..=999 => {
+                let Some(d) = self.bts.get((id - BT) as usize).cloned() else { return };
+                // (What plays no sound can only be connected from its own side.)
+                self.work(d.name.clone(), move || bt::connect(&d.name, !d.connected));
+            }
+            VPN..BT => {
+                let Some(v) = self.vpns.get((id - VPN) as usize).cloned() else { return };
+                self.work(v.name.clone(), move || {
+                    if v.connected {
+                        vpn::disconnect(&v.name);
+                        return true;
+                    }
+                    vpn::connect(&v.name)
+                });
+            }
             DEVICE.. => {
                 let i = (id - DEVICE) as usize;
                 let d = if i >= 500 { self.ins.get(i - 500) } else { self.outs.get(i) };
@@ -801,6 +875,19 @@ impl Applet {
             }
             _ => {}
         }
+    }
+
+    /// Something that takes a while; false means that Windows has to do it.
+    fn work(&mut self, name: String, f: impl FnOnce() -> bool + Send + 'static) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(name);
+        let done = self.done.clone();
+        std::thread::spawn(move || {
+            let ok = f();
+            *done.lock().unwrap_or_else(|p| p.into_inner()) = Some(ok);
+        });
     }
 
     /// (The state is borrowed already.)
@@ -860,9 +947,10 @@ impl Applet {
         }
     }
 
-    fn part(&mut self, s: &State, x: &mut Extras, id: i32, k: i32) {
+    fn part(&mut self, s: &mut State, x: &mut Extras, id: i32, k: i32) {
         match id {
             PLAYER => x.media_do(s, k),
+            NEW_DESKS => super::cosmic::set_new_desks(s, k == 0),
             ENDING if self.ending.is_some() => {
                 let i = self.ending.take().map_or(0, |e| e.0);
                 if k == 1 {
@@ -916,7 +1004,7 @@ fn sample_nets() -> Vec<quick::Net> {
 }
 
 #[cfg(debug_assertions)]
-fn sample_toasts() -> Vec<crate::shell::notify::Toast> {
+pub fn sample_toasts() -> Vec<crate::shell::notify::Toast> {
     let now = chrono::Local::now().timestamp();
     [("Discord", "Nowa wiadomość", "Gramy dziś wieczorem?", 120), ("Discord", "Ala", "Wysłała zdjęcie", 900), ("Aktualizacje", "Gotowe do instalacji", "Zapisz pracę i uruchom komputer ponownie, kiedy Ci pasuje. Potrwa to kilka minut.", 7300)]
         .into_iter()

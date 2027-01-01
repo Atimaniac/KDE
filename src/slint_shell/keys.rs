@@ -100,11 +100,14 @@ fn as_cosmic(key: Hotkey) -> Hotkey {
     match key {
         Hotkey::Snap(d) => Hotkey::Cosmic(Key::Focus(dir(d))),
         Hotkey::ToMonitor(d) => Hotkey::Cosmic(Key::Move(dir(d))),
-        Hotkey::Pin(i) if i < super::vdesk::COUNT => Hotkey::Cosmic(Key::Desk(i)),
+        Hotkey::Pin(i) => Hotkey::Cosmic(Key::Desk(i)),
         Hotkey::QuickSettings => Hotkey::Cosmic(Key::Library),
         Hotkey::MinimizeAll => Hotkey::Cosmic(Key::Maximize),
         Hotkey::LauncherOrClose => Hotkey::Cosmic(Key::Close),
         Hotkey::LauncherOrStack => Hotkey::Cosmic(Key::Stack),
+        Hotkey::LauncherOrResize => Hotkey::Cosmic(Key::Resize(true)),
+        Hotkey::OverviewOrSwitch => Hotkey::Switch(win::SwitchKey::NextByWin),
+        Hotkey::PowerMenu => Hotkey::Cosmic(Key::Swap),
         k => k,
     }
 }
@@ -120,8 +123,20 @@ fn handle(key: Hotkey) {
                 c.extra.borrow_mut().close_all();
                 super::toggle_library(&c.state, &c.menus, &c.fly, 0);
             }
-            Hotkey::Cosmic(k) => super::cosmic::key(&mut c.state.borrow_mut(), k),
-            Hotkey::Launcher | Hotkey::LauncherOrClose | Hotkey::LauncherOrStack => {
+            Hotkey::Cosmic(super::cosmic::Key::LogOut) => {
+                c.close_all();
+                super::applets::ask_log_out(&c.state, &c.extra);
+            }
+            Hotkey::Raise(h) => win::switch_to(h),
+            Hotkey::WinUp => {
+                super::cosmic::end_mode(&mut c.state.borrow_mut());
+                c.extra.borrow_mut().show_mode(&c.state.borrow());
+            }
+            Hotkey::Cosmic(k) => {
+                super::cosmic::key(&mut c.state.borrow_mut(), k);
+                c.extra.borrow_mut().show_mode(&c.state.borrow());
+            }
+            Hotkey::Launcher | Hotkey::LauncherOrClose | Hotkey::LauncherOrStack | Hotkey::LauncherOrResize => {
                 c.extra.borrow_mut().close_all();
                 super::toggle_launcher(&c.state, &c.menus, &c.fly, 0);
             }
@@ -154,7 +169,7 @@ fn handle(key: Hotkey) {
                 c.close_all();
                 super::workspaces::toggle(&c.state);
             }
-            Hotkey::Overview => {
+            Hotkey::Overview | Hotkey::OverviewOrSwitch => {
                 c.close_all();
                 c.switch.borrow_mut().overview(&c.state.borrow());
             }
@@ -175,6 +190,7 @@ fn handle(key: Hotkey) {
                 c.fly.borrow_mut().close_all();
                 c.extra.borrow_mut().close_all();
                 c.menus.close();
+                super::applets::close();
                 c.switch.borrow_mut().key(k, &c.state.borrow());
             }
             Hotkey::Media(k) => c.extra.borrow().media.send(match k {

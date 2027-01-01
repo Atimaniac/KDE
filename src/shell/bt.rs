@@ -1,6 +1,6 @@
-//! Bluetooth for the panel: the radio and the paired devices. (Connecting and
-//! pairing are left to Windows: programs aren't offered a way to do that for
-//! every kind of device.)
+//! Bluetooth for the panel: the paired devices, and connecting those that play
+//! sound. (Others connect by themselves when they are switched on; pairing is
+//! left to Windows.)
 
 use windows_sys::Win32::Devices::Bluetooth::*;
 
@@ -62,6 +62,50 @@ pub fn devices() -> Vec<Device> {
     }
     out.sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     out
+}
+
+/// Connect or disconnect headphones and speakers: Windows' sound drivers for
+/// Bluetooth do that when asked. False for anything else.
+pub fn connect(name: &str, on: bool) -> bool {
+    try_connect(name, on).unwrap_or(false)
+}
+
+fn try_connect(name: &str, on: bool) -> windows::core::Result<bool> {
+    use windows::core::GUID;
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::Media::KernelStreaming::{IKsControl, KSIDENTIFIER, KSIDENTIFIER_0, KSIDENTIFIER_0_0};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
+    /// KSPROPSETID_BtAudio: one-shot reconnect, one-shot disconnect.
+    const BT_AUDIO: GUID = GUID::from_u128(0x7fa06c40_b8f6_4c7e_8556_e8c33a12e54d);
+    let wanted = name.to_lowercase();
+    let mut done = false;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        // (Out of reach they are "unplugged".)
+        let list = all.EnumAudioEndpoints(eAll, DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0))?;
+        for i in 0..list.GetCount()? {
+            let one = || -> windows::core::Result<bool> {
+                let d = list.Item(i)?;
+                // "Headphones (WH-1000XM5)"
+                let shown = d.OpenPropertyStore(STGM_READ)?.GetValue(&windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName)?.to_string().to_lowercase();
+                if !shown.contains(&wanted) {
+                    return Ok(false);
+                }
+                let parts: IDeviceTopology = d.Activate(CLSCTX_ALL, None)?;
+                let id = parts.GetConnector(0)?.GetDeviceIdConnectedTo()?;
+                let filter = all.GetDevice(windows::core::PCWSTR(id.0));
+                CoTaskMemFree(Some(id.0 as _));
+                let control: IKsControl = filter?.Activate(CLSCTX_ALL, None)?;
+                let ask = KSIDENTIFIER { Anonymous: KSIDENTIFIER_0 { Anonymous: KSIDENTIFIER_0_0 { Set: BT_AUDIO, Id: !on as u32, Flags: 1 /* KSPROPERTY_TYPE_GET */ } } };
+                let mut n = 0;
+                control.KsProperty(&ask, std::mem::size_of::<KSIDENTIFIER>() as u32, std::ptr::null_mut(), 0, &mut n)?;
+                Ok(true)
+            };
+            done |= one().unwrap_or(false);
+        }
+    }
+    Ok(done)
 }
 
 #[cfg(test)]

@@ -181,7 +181,7 @@ fn make(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<View>>, slint::Platform
     }
     on!(on_close_requested, |x, _s| x.close());
     on!(on_desk_picked, |x, s, i| {
-        if i as usize == s.desks.current || !vdesk::active() {
+        if i as usize == s.desks.index() || !vdesk::active() {
             x.close();
         } else {
             x.go(&mut s, i as usize);
@@ -189,7 +189,7 @@ fn make(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<View>>, slint::Platform
     });
     on!(on_scrolled, |x, s, by| {
         if vdesk::active() {
-            let to = (s.desks.current as i32 - by).rem_euclid(vdesk::COUNT as i32) as usize;
+            let to = (s.desks.index() as i32 - by).rem_euclid(s.desks.count() as i32) as usize;
             x.go(&mut s, to);
         }
     });
@@ -208,7 +208,7 @@ fn make(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<View>>, slint::Platform
     on!(on_dragging, |x, _s, i, px, py| x.drag(i as usize, px, py));
     on!(on_dropped, |x, s, i, to| {
         x.dragged = None;
-        if let (Some(&h), true) = (x.windows.get(i as usize), to >= 0 && to as usize != s.desks.current && vdesk::active()) {
+        if let (Some(&h), true) = (x.windows.get(i as usize), to >= 0 && to as usize != s.desks.index() && vdesk::active()) {
             for w in s.tiler.group(h) {
                 s.desks.move_window(w, to as usize, false);
             }
@@ -239,7 +239,7 @@ fn rect_on(h: isize, m: &Monitor) -> [f32; 4] {
 
 impl View {
     fn look(&self, s: &State) -> Vec<(isize, String, bool)> {
-        win::task_windows(s.own_pid).into_iter().map(|w| (w.hwnd, w.title, w.minimized)).collect()
+        win::task_windows(s.own_pid).into_iter().filter(|w| !s.desks.is_hidden(w.hwnd)).map(|w| (w.hwnd, w.title, w.minimized)).collect()
     }
 
     fn open(&mut self, s: &mut State) {
@@ -282,7 +282,8 @@ impl View {
     }
 
     fn go(&mut self, s: &mut State, to: usize) {
-        s.desks.switch(to);
+        // (Under this window nobody sees them slide.)
+        s.desks.go(to, false);
         // (Switching brings one of its windows to the front.)
         if self.fly.hwnd != 0 {
             win::switch_to(self.fly.hwnd);
@@ -296,8 +297,8 @@ impl View {
         self.seen = self.look(s);
         self.windows = self.seen.iter().map(|w| w.0).collect();
         // ---- the workspaces
-        let now = s.desks.current;
-        let count = if vdesk::active() { vdesk::COUNT } else { 1 };
+        let now = s.desks.index();
+        let count = if vdesk::active() { s.desks.count() } else { 1 };
         let front_to_back = win::all_windows();
         let desks: Vec<DeskItem> = (0..count)
             .map(|i| {

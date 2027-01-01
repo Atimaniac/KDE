@@ -330,6 +330,9 @@ struct State {
     popup_open: bool,
     /// The desktop (wallpaper and icons) is up: started once Explorer's isn't there.
     desktop_started: bool,
+    /// COSMIC: Win+R or Win+X is held.
+    mode: cosmic::Mode,
+    mode_ups: u32,
     /// COSMIC: the tabs above stacked windows.
     stack_bars: Vec<stackbars::Bar>,
     /// COSMIC: how each window looked when it was last in front.
@@ -497,13 +500,18 @@ fn apply_look(s: &mut State) {
     SLIM.store(s.look.slim, Ordering::Relaxed);
     crate::shell::anim::configure(if c.cosmic { 0 } else { c.win_fx }, c.win_fx_speed);
     show_hint(s);
-    s.tiler.set(c.cosmic && s.look.tiling);
+    // (Only when that was changed in Settings: each workspace may have its own.)
+    if s.tiler.new_desks != (c.cosmic && s.look.tiling) {
+        s.tiler.set_all(c.cosmic && s.look.tiling);
+    }
+    s.desks.set_dynamic(c.cosmic);
+    crate::shell::slide::ON.store(s.look.desk_slide, Ordering::Relaxed);
     for p in s.panels.iter_mut() {
         cosmic::dress_bar(&p.ui);
         if let Some(d) = &mut p.dock {
             d.at = [0; 4];
         }
-        p.ui.set_tiling(s.tiler.on);
+        p.ui.set_tiling(s.tiler.is_on(s.desks.current));
         p.ui.set_slim(s.look.slim);
         p.ui.set_centre(s.look.centre);
         p.hwnd = 0; // place again: another height
@@ -584,6 +592,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         rebuild: false,
         popup_open: false,
         desktop_started: false,
+        mode: cosmic::Mode::None,
+        mode_ups: 0,
         stack_bars: Vec::new(),
         shots: HashMap::new(),
         camera: Camera::new(),
@@ -701,6 +711,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 take_shots(&mut s);
             }
             stackbars::sync(&mut s);
+            cosmic::watch_mode(&mut s);
+            s.desks.go_to_wanted();
             run_desktop_commands(&mut s);
             if !s.desktop_started && !win::explorer_running() {
                 s.desktop_started = true;
@@ -715,6 +727,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 refresh_tray(&mut s);
             }
             keep_on_top(&mut s);
+            *crate::shell::slide::ABOVE.lock().unwrap_or_else(|p| p.into_inner()) =
+                s.panels.iter().flat_map(|p| [p.hwnd, p.dock.as_ref().map_or(0, |d| d.hwnd)]).filter(|h| *h != 0).collect();
             workspaces::tick(&mut s);
             let balloons = std::mem::take(&mut s.balloons);
             let mut x = extra.borrow_mut();
@@ -763,6 +777,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
                     p.ui.set_clock_date(d.clone());
                 }
                 if i == 0 && p.ui.get_kbd().as_str() != short {
+                    if !p.ui.get_kbd().is_empty() {
+                        extra.borrow_mut().show_layout(&s, &name);
+                    }
                     p.ui.set_kbd(short.clone().into());
                     p.ui.set_kbd_name(name.clone().into());
                 }
@@ -931,7 +948,7 @@ fn build_panels(
         }
         ui.set_cosmic(cosmic::on());
         cosmic::dress_bar(&ui);
-        ui.set_tiling(state.borrow().tiler.on);
+        ui.set_tiling(state.borrow().tiler.is_on(state.borrow().desks.current));
         ui.set_workspaces_text(crate::i18n::tr("Workspaces").into());
         ui.set_apps_text(crate::i18n::tr("Applications").into());
         ui.set_clock_long(cosmic::clock(&chrono::Local::now()).into());
@@ -1559,10 +1576,10 @@ fn run_desktop_commands(s: &mut State) {
     let active = vdesk::active();
     let cmds = vdesk::take_commands();
     if active {
-        let front = s.last_fg;
+        let front = cosmic::group(s, s.last_fg);
         for c in cmds {
             win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
-            s.desks.run(c, front);
+            s.desks.run(c, &front);
         }
     } else if s.desks_shown {
         // Explorer came back: it has desktops of its own.
@@ -1650,6 +1667,10 @@ fn show_status(s: &State) {
         ui.set_status(true);
     }
     if cosmic::on() {
+        let tiled = s.tiler.is_on(s.desks.current);
+        if ui.get_tiling() != tiled {
+            ui.set_tiling(tiled);
+        }
         // (Without a battery: the button for the power mode and the brightness.)
         let sign = quick::battery().map_or("Profile".into(), |(p, charging)| applets::battery_sign(p, charging));
         if ui.get_battery_sign() != sign.as_str() {
@@ -1771,7 +1792,7 @@ pub(crate) fn launch(l: &Launch) {
         Launch::Cmd(c) if c == "delfin --edit" => self_with("--edit"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("devmgmt.msc") => self_with("--devmgr"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("shell:RecycleBinFolder") => self_with("--recyclebin"),
-        Launch::Cmd(c) if c.starts_with("ms-settings:") => win::shell_open(c),
+        Launch::Cmd(c) if c.starts_with("ms-settings:") || c.starts_with("https://") => win::shell_open(c),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => {
             let _ = win::run_cmdline(terminal());
         }
@@ -1824,15 +1845,23 @@ fn refresh_tasks(s: &mut State) {
     }
 
     let mut windows = win::task_windows(s.own_pid);
+    windows.retain(|w| !s.desks.is_hidden(w.hwnd));
     shelve_minimized(s, &mut windows);
+    // COSMIC's dock has the windows of every workspace.
+    let elsewhere = if cosmic::on() { win::windows_elsewhere() } else { Vec::new() };
     // Buttons keep their places: new windows go to the end.
-    s.task_order.retain(|h| windows.iter().any(|w| w.hwnd == *h));
-    for w in &windows {
+    s.task_order.retain(|h| windows.iter().chain(&elsewhere).any(|w| w.hwnd == *h));
+    for w in windows.iter().chain(&elsewhere) {
         if !s.task_order.contains(&w.hwnd) {
             s.task_order.push(w.hwnd);
         }
     }
     cosmic::tile(s, &windows);
+    if vdesk::active() {
+        let visible: Vec<isize> = windows.iter().map(|w| w.hwnd).collect();
+        s.desks.track(&visible);
+    }
+    windows.extend(elsewhere);
     windows.sort_by_key(|w| s.task_order.iter().position(|h| *h == w.hwnd));
     let mut alive: HashSet<isize> = windows.iter().map(|w| w.hwnd).collect();
     alive.extend(&s.shelved);
@@ -1842,10 +1871,6 @@ fn refresh_tasks(s: &mut State) {
         }
     }
     s.win_exe.retain(|h, _| alive.contains(h));
-    if vdesk::active() {
-        let visible: Vec<isize> = windows.iter().map(|w| w.hwnd).collect();
-        s.desks.track(&visible);
-    }
 
     // Window icons: new windows at once; the others when Windows says they
     // changed. Asking a window for its icon is a message to its program and

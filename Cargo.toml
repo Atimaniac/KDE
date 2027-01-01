@@ -23,6 +23,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Notifications", "Win32_Storage_EnhancedStorage", "Win32_Graphics_Gdi", "Win32_Web_InternetExplorer",
     # Pictures Delfin doesn't read itself (HEIC, AVIF, camera files)
     "Win32_Graphics_Imaging",
+    # Connecting Bluetooth headphones
+    "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Devices_FunctionDiscovery", "Win32_Foundation", "Win32_Devices_Properties",
 ] }
 # Reads the toast database (launch arguments and buttons of notifications).
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -55,6 +57,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_NetworkManagement_WiFi",
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Rras",
     "Win32_Networking_WinSock",
     "Win32_Devices_Display",
     "Win32_Devices_Bluetooth",

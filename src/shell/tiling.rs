@@ -296,7 +296,10 @@ pub fn dropped(h: isize) {
 }
 
 pub struct Tiler {
-    pub on: bool,
+    /// Of new workspaces, and of those where it was chosen.
+    pub new_desks: bool,
+    desks: HashMap<usize, bool>,
+    seen_desks: HashSet<usize>,
     /// One tree per virtual desktop and monitor.
     trees: HashMap<(usize, isize), Node>,
     /// Taken out with Win+G.
@@ -313,26 +316,61 @@ pub struct Tiler {
 
 impl Tiler {
     pub fn new() -> Self {
-        Tiler { on: false, trees: HashMap::new(), floating: HashSet::new(), before: HashMap::new(), sent: HashMap::new(), stacks: Vec::new(), known: HashSet::new(), mover: None }
+        Tiler { new_desks: false, desks: HashMap::new(), seen_desks: HashSet::new(), trees: HashMap::new(), floating: HashSet::new(), before: HashMap::new(), sent: HashMap::new(), stacks: Vec::new(), known: HashSet::new(), mover: None }
     }
 
-    /// Turn it on or off. Off: every window goes back to where it was.
-    pub fn set(&mut self, on: bool) {
-        if on == self.on {
+    /// On every workspace, and on new ones.
+    pub fn set_all(&mut self, on: bool) {
+        self.new_desks = on;
+        self.desks.clear();
+        if !on {
+            self.release(None);
+            self.floating.clear();
+        }
+    }
+
+    pub fn is_on(&self, desk: usize) -> bool {
+        self.desks.get(&desk).copied().unwrap_or(self.new_desks)
+    }
+
+    /// On one workspace. Off: its windows go back to where they were.
+    pub fn set(&mut self, desk: usize, on: bool) {
+        if on == self.is_on(desk) {
             return;
         }
-        self.on = on;
+        self.desks.insert(desk, on);
         if !on {
-            self.trees.clear();
-            self.sent.clear();
-            self.floating.clear();
-            lock(&TILED).clear();
-            let back: Vec<_> = self.before.drain().filter(|(h, _)| sys::alive(*h)).collect();
-            // (A stack goes back as one.)
-            let back: Vec<_> = back.into_iter().filter(|(h, _)| self.stack_of(*h).is_none_or(|i| self.stacks[i].front() == *h)).collect();
-            let back = back.into_iter().flat_map(|(h, r)| self.with_tabs(h, r)).collect();
-            self.send(back);
+            self.release(Some(desk));
         }
+    }
+
+    /// Of new workspaces; those there are stay as they are.
+    pub fn set_new(&mut self, on: bool) {
+        for d in self.seen_desks.clone() {
+            let now = self.is_on(d);
+            self.desks.insert(d, now);
+        }
+        self.new_desks = on;
+    }
+
+    fn release(&mut self, desk: Option<usize>) {
+        let mut free: Vec<isize> = Vec::new();
+        self.trees.retain(|(d, _), t| {
+            let out = desk.is_none_or(|x| x == *d);
+            if out {
+                free.extend(t.windows());
+            }
+            !out
+        });
+        *lock(&TILED) = self.trees.values().flat_map(Node::windows).collect();
+        let mut moves = Vec::new();
+        for h in free {
+            self.sent.remove(&h);
+            if let Some(r) = self.before.remove(&h).filter(|_| sys::alive(h)) {
+                moves.extend(self.with_tabs(h, r));
+            }
+        }
+        self.send(moves);
     }
 
     fn send(&mut self, moves: Vec<(isize, Rect)>) {
@@ -590,7 +628,8 @@ impl Tiler {
             }
         }
         self.tell_followers();
-        if !self.on {
+        self.seen_desks.insert(desk);
+        if !self.is_on(desk) {
             return;
         }
         let fits = |w: &Seen| !w.minimized && !self.floating.contains(&w.hwnd) && !self.is_behind(w.hwnd) && sys::tileable(w.hwnd);
@@ -732,6 +771,40 @@ impl Tiler {
         }
         self.arrange(desk);
         true
+    }
+
+    /// Two windows change places.
+    pub fn swap(&mut self, desk: usize, a: isize, b: isize) {
+        let front = |s: &Self, h| s.stack_of(h).map_or(h, |i| s.stacks[i].front());
+        let (a, b) = (front(self, a), front(self, b));
+        if let Some((_, t)) = self.tree_of(desk, a).filter(|(_, t)| a != b && t.windows().contains(&b)) {
+            t.swap(a, b);
+            self.arrange(desk);
+        }
+    }
+
+    /// Move one edge of a window by so many pixels (right and down count up).
+    pub fn push_edge(&mut self, desk: usize, h: isize, edge: Dir, by: i32) {
+        let h = self.stack_of(h).map_or(h, |i| self.stacks[i].front());
+        let k = match edge {
+            Dir::Left => 0,
+            Dir::Up => 1,
+            Dir::Right => 2,
+            Dir::Down => 3,
+        };
+        if let Some((m, t)) = self.tree_of(desk, h) {
+            let area = sys::work_area(m);
+            let Some(mut want) = t.layout(area, 0).into_iter().find(|x| x.0 == h).map(|x| x.1) else { return };
+            want[k] += by;
+            t.resize(area, h, want);
+            self.arrange(desk);
+        } else if !sys::maximized(h) {
+            let mut r = sys::visible(h);
+            r[k] += by;
+            if width(r) >= 160 && height(r) >= 80 {
+                self.send(self.group(h).into_iter().map(|w| (w, r)).collect());
+            }
+        }
     }
 
     pub fn turn(&mut self, desk: usize, h: isize) {

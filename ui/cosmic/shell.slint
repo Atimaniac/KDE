@@ -996,7 +996,8 @@ export struct FoundItem {
 }
 
 export component CosmicLauncher inherits Window {
-    title: "Delfin COSMIC Launcher (Slint)";
+    in property <string> window-title: "Delfin COSMIC Launcher (Slint)";
+    title: root.window-title;
     no-frame: true;
     always-on-top: true;
     background: transparent;
@@ -1009,16 +1010,18 @@ export component CosmicLauncher inherits Window {
     in-out property <int> selected;
     in-out property <string> query;
     // The list is never higher than 504 pixels.
-    out property <length> wanted-height: 24px + 32px + (root.items.length == 0 ? 0px : 16px + Math.min(504px, root.items.length * 57px - 1px)) + 24px;
+    out property <length> wanted-height: 24px + (root.switching ? 0px : 32px) + (root.items.length == 0 ? 0px : (root.switching ? 0px : 16px) + Math.min(504px, root.items.length * 57px - 1px)) + 24px;
     callback edited(string);
     callback run(int);
     callback menu(int);
     callback close-requested();
+    // As the window switcher: the list alone.
+    in property <bool> switching;
 
     public function focus-search() {
         search.take-focus();
     }
-    function go(i: int) {
+    public function go(i: int) {
         root.selected = Math.clamp(i, 0, Math.max(0, root.items.length - 1));
         list.content-y = Math.clamp(list.content-y, list.height - (root.selected + 1) * 57px + 1px, -root.selected * 57px);
     }
@@ -1053,6 +1056,7 @@ export component CosmicLauncher inherits Window {
         search := Search {
             x: 32px;
             y: 24px;
+            visible: !root.switching;
             width: 600px;
             hint: root.hint;
             text <=> root.query;
@@ -1065,7 +1069,7 @@ export component CosmicLauncher inherits Window {
         }
         list := Flickable {
             x: 32px;
-            y: 72px;
+            y: root.switching ? 24px : 72px;
             width: 600px;
             height: Math.min(504px, Math.max(0px, root.items.length * 57px - 1px));
             content-height: root.items.length * 57px - 1px;
@@ -1107,7 +1111,7 @@ export component CosmicLauncher inherits Window {
                     Text { text: it.name; color: Theme.text; font-size: 14px; overflow: elide; }
                     if it.desc != "": Text { text: it.desc; color: Theme.text; font-size: 10px; overflow: elide; }
                 }
-                if i < 10: Text {
+                if i < 10 && !root.switching: Text {
                     x: 476px;
                     width: 100px;
                     text: "Ctrl + " + Math.mod(i + 1, 10);

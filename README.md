@@ -137,23 +137,29 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 - with a maximised window the dock becomes a bar over the whole width; both can sit on other edges, in five
   sizes, and hide always or when a window is over them (Settings › Personalization)
 - while a pop-up of the panel is open, resting on another button for half a second opens that one
-- the **launcher** (`Win`, `Win+/`): open windows, then apps as you type; `Ctrl+1…0` starts one of them
+- the **launcher** (`Win`, `Win+/`): open windows, then apps as you type; `Ctrl+1…0` starts one of them. Sums
+  (`12*12`, `=sqrt(2)`; Enter copies), the web (`g`, `ddg`, `yt`, `w`, `gh` and words), the terminal (`t: command`)
+- **`Alt+Tab` and `Win+Tab`**: the windows of all workspaces as a list like the launcher's
 - **files of the whole PC** in the launcher (switch in Settings › Personalization or Storage): a Windows service
   keeps the names from the NTFS drives in memory and follows their changes. It is installed with administrator
   rights into Program Files, answers only people at this PC, and only with files they may see themselves.
   Words in any order, `*.pdf`, Polish letters with or without their marks
 - the **app library** (`Win+A`): apps in a grid, folders along the bottom: make, rename, delete and sort your own,
   drag apps into them
-- **tiling** (`Win+Y` or the button on the panel): a new window takes half of the one in front, 8 pixels apart,
+- **tiling** (`Win+Y` or the button on the panel), for each workspace by itself: a new window takes half of the one in front, 8 pixels apart,
   moving for 200 ms. Drag a window onto another to put it beside it, or onto its middle to stack them; drag an
   edge to share the room differently
 - **stacks** (`Win+S`): windows that share one place, with tabs above them. New windows open in the stack in front;
   drag tabs to sort them or out of the stack, `Win+←/→` goes through them. Works without tiling too
-- the **workspaces** (`Win+W`): all four with what is on them, the windows of the current one with live pictures;
-  drag a window onto a workspace to move it, scroll to switch. (Beside Explorer there is only one: Windows keeps
+- **workspaces** that come and go as they are needed: there is always an empty one at the end. They slide past when
+  you switch. `Win+W` shows all of them, the windows of the current one with live pictures; drag a window onto a
+  workspace to move it, scroll to switch. (Beside Explorer there is only one: Windows keeps
   its own virtual desktops to itself.)
-- the **pop-ups of the panel** with the contents of COSMIC's: sound, network, Bluetooth, power mode and brightness,
+- the **pop-ups of the panel** with the contents of COSMIC's: sound, network with the VPN connections of
+  Windows, Bluetooth (headphones and speakers connect from there), power mode and brightness,
   notifications by program, tiling, calendar, session (restart and shut down ask first)
+- new **notifications** below the clock, up to three at once, and COSMIC's indicator for the volume and the keyboard
+  layout
 - a line in the accent colour around the window in front (can be switched off in the pop-up of the tiling button)
 - COSMIC's colours in every Delfin window, light and dark
 
@@ -161,10 +167,16 @@ Settings › Personalization › *COSMIC look* makes the shell look and work lik
 |---|---|
 | `Win+arrows`, `Win+H/J/K` | Go to the window on that side |
 | `Win+Shift+arrows`, `Win+Shift+H/J/K/L` | Move the window |
-| `Win+1…4`, with `Shift` | Go to a workspace, take the window along |
+| `Win+1…9`, `Win+0`, with `Shift` | Go to a workspace (0: the last one), take the window along |
+| `Ctrl+Win+arrows`, with `Shift` | The previous or next workspace, take the window along |
+| `Win+Alt+arrows`, with `Shift` | Another monitor, take the window along |
+| `Win+R`, `Win+Shift+R`, then arrows | Make the window larger or smaller while `Win` stays held |
+| `Win+X`, then arrows | Let two tiled windows change places |
+| `Win` + left or right mouse button | Move or resize the window under the pointer |
 | `Win+O`, `Win+G` | Turn the split, take a window out of the tiling |
 | `Win+S` | Stack this window, or take the stack apart |
-| `Win+M`, `Win+Q` | Maximize, close |
+| `Win+M`, `Win+F11`, `Win+Q` | Maximize, full screen, close |
+| `Win+Esc`, `Win+Shift+Esc` | Lock, log out (asks first) |
 | `Win+W`, `Win+T`, `Win+B`, `Win+F` | All windows, terminal, browser, files |
 
 Windows draws the windows itself, so their title bars stay as they are, and `Win+L` always locks. What comes from

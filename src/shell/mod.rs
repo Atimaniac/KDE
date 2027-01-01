@@ -18,6 +18,7 @@ pub(crate) mod panelcfg;
 pub(crate) mod pins;
 pub(crate) mod powermode;
 pub(crate) mod quick;
+pub(crate) mod slide;
 pub(crate) mod snap;
 pub(crate) mod source;
 pub(crate) mod startmenu;
@@ -29,7 +30,9 @@ pub(crate) mod tiling;
 pub(crate) mod toast_activate;
 pub(crate) mod tray;
 pub(crate) mod usb;
+pub(crate) mod vpn;
 pub(crate) mod win;
+pub(crate) mod winmouse;
 
 /// `--apart`: a shell for tests, on a Windows desktop of its own beside the
 /// one in use. What there is one of in a session gets another name.

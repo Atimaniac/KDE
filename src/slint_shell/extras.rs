@@ -8,6 +8,7 @@
 //! start, outside the screen, and only moved in and out of sight.
 
 use super::flyouts::{Anchor, Fly, Flyouts};
+use super::{CosmicMode, CosmicOsd, CosmicToasts};
 use super::{image_from_rgba, launch, panel_h, NotifCard, NotificationCentre, Preview, PreviewTab, PreviewWindow, QuickSettings, QuickTile, Slot, State, ToastPopup, Tooltip, VolumeDisplay};
 use crate::i18n::{tr, trf};
 use crate::settings::ico;
@@ -133,6 +134,15 @@ fn windows_of(s: &State, panel: usize, id: i32) -> Vec<isize> {
     list
 }
 
+fn stack_id(t: &notify::Toast) -> i32 {
+    if t.id != 0 {
+        return t.id as i32;
+    }
+    // (Of a program's icon: by what it says.)
+    let n = t.title.bytes().chain(t.body.bytes()).fold(7u32, |n, b| n.wrapping_mul(31).wrapping_add(b as u32));
+    -((n >> 1) as i32) - 1
+}
+
 /// How much of a track was played, 0 to 1.
 fn played(t: &media::Track) -> f32 {
     if t.duration > 0.0 { (t.position_now() / t.duration) as f32 } else { 0.0 }
@@ -175,6 +185,16 @@ pub struct Extras {
     osd: VolumeDisplay,
     osd_ghost: Ghost,
     osd_at: Option<Instant>,
+    /// The same with COSMIC's look.
+    cosmic_osd: CosmicOsd,
+    cosmic_osd_ghost: Ghost,
+    stack: CosmicToasts,
+    stack_ghost: Ghost,
+    stack_rows: Rc<VecModel<NotifCard>>,
+    stacked: Vec<(notify::Toast, Instant)>,
+    mode_ui: CosmicMode,
+    mode_ghost: Ghost,
+    mode_shown: super::cosmic::Mode,
     tip: Tooltip,
     tip_ghost: Ghost,
     preview: Preview,
@@ -237,6 +257,12 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
     crate::glass::dress(&centre);
     crate::glass::dress(&toast);
     crate::glass::dress(&osd);
+    let (cosmic_osd, stack, mode_ui) = (CosmicOsd::new()?, CosmicToasts::new()?, CosmicMode::new()?);
+    crate::glass::dress(&cosmic_osd);
+    crate::glass::dress(&stack);
+    crate::glass::dress(&mode_ui);
+    let stack_rows = Rc::new(VecModel::<NotifCard>::default());
+    stack.set_cards(ModelRc::from(stack_rows.clone()));
     crate::glass::dress(&tip);
     crate::glass::dress(&preview);
     let tiles = Rc::new(VecModel::<QuickTile>::default());
@@ -276,6 +302,15 @@ pub fn setup(state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Flyouts>>) -> Result<R
         osd_ghost: Ghost::new("Delfin Volume (Slint)", osd.window(), || osd.show()),
         osd,
         osd_at: None,
+        cosmic_osd_ghost: Ghost::new("Delfin COSMIC OSD (Slint)", cosmic_osd.window(), || cosmic_osd.show()),
+        cosmic_osd,
+        stack_ghost: Ghost::new("Delfin COSMIC Toasts (Slint)", stack.window(), || stack.show()),
+        stack,
+        stack_rows,
+        stacked: Vec::new(),
+        mode_ghost: Ghost::new("Delfin COSMIC Mode (Slint)", mode_ui.window(), || mode_ui.show()),
+        mode_ui,
+        mode_shown: super::cosmic::Mode::None,
         tip_ghost: Ghost::new("Delfin Tooltip (Slint)", tip.window(), || tip.show()),
         tip,
         preview_ghost: Ghost::new("Delfin Preview (Slint)", preview.window(), || preview.show()),
@@ -416,6 +451,19 @@ fn wire(x: &Rc<RefCell<Extras>>, state: &Rc<RefCell<State>>, fly: &Rc<RefCell<Fl
         if let Some(t) = t {
             x.open_notification(&s, &t, Some(i.max(0) as usize));
         }
+    });
+    on!(stack.on_opened, |x, s, id| if let Some(t) = x.unstack(id) {
+        x.open_notification(&s, &t, None);
+    });
+    on!(stack.on_dismissed, |x, s, id| if let Some(t) = x.unstack(id) {
+        match &t.balloon {
+            Some(b) => tray::balloon_done(b, false),
+            None => x.notifier.remove(t.id),
+        }
+        x.show_bell(&s);
+    });
+    on!(stack.on_action, |x, s, id, i| if let Some(t) = x.unstack(id) {
+        x.open_notification(&s, &t, Some(i.max(0) as usize));
     });
     on!(centre.on_close_requested, |x, s| x.close_centre());
     on!(toast.on_opened, |x, s| if let Some((t, _)) = x.toast_now.take() {
@@ -827,6 +875,9 @@ impl Extras {
         if !self.dnd && !win::EXPLORER_PRESENT.load(Ordering::Relaxed) {
             self.queue.extend(fresh);
         }
+        if super::cosmic::on() {
+            return self.tick_stack(s);
+        }
         if self.toast_now.as_ref().is_some_and(|(_, since)| since.elapsed() > TOAST_TIME) {
             if let Some((notify::Toast { balloon: Some(b), .. }, _)) = self.toast_now.take() {
                 tray::balloon_done(&b, false);
@@ -862,10 +913,116 @@ impl Extras {
         }
     }
 
+    /// (Balloons have no number of their own: they are told apart by place.)
+    fn unstack(&mut self, id: i32) -> Option<notify::Toast> {
+        let i = self.stacked.iter().position(|(t, _)| stack_id(t) == id)?;
+        let t = self.stacked.remove(i).0;
+        self.stack_rows.set_vec(Vec::new());
+        Some(t)
+    }
+
+    /// COSMIC: three at once, two of a program, for five seconds.
+    fn tick_stack(&mut self, s: &State) {
+        const SHOWN: Duration = Duration::from_secs(5);
+        #[cfg(debug_assertions)]
+        if std::env::var("DELFIN_SAMPLE").is_ok_and(|v| v == "toasts") {
+            std::env::set_var("DELFIN_SAMPLE", "1");
+            self.queue.extend(super::applets::sample_toasts());
+            self.show_osd(s, super::applets::speaker_sign(40, false), 40, "");
+        }
+        let before = self.stacked.len();
+        for (t, _) in self.stacked.extract_if(.., |(_, since)| since.elapsed() > SHOWN) {
+            if let Some(b) = &t.balloon {
+                tray::balloon_done(b, false);
+            }
+        }
+        let held = s.panels.first().is_some_and(|p| p.cover != 0);
+        while !held && self.stacked.len() < 3 {
+            let of = |app: &str| self.stacked.iter().filter(|(t, _)| t.app == app).count();
+            let Some(i) = self.queue.iter().position(|t| of(&t.app) < 2) else { break };
+            let Some(t) = self.queue.remove(i) else { break };
+            self.stacked.insert(0, (t, Instant::now()));
+            self.stack_rows.set_vec(Vec::new());
+        }
+        if self.stacked.is_empty() {
+            if self.stack_ghost.seen {
+                self.stack_rows.set_vec(Vec::new());
+            }
+            return self.stack_ghost.away(self.stack.window());
+        }
+        if self.stack_rows.row_count() == self.stacked.len() && before == self.stacked.len() {
+            return;
+        }
+        let list: Vec<notify::Toast> = self.stacked.iter().map(|x| x.0.clone()).collect();
+        let cards: Vec<NotifCard> = list.iter().map(|t| NotifCard { id: stack_id(t), ..self.card(t) }).collect();
+        self.stack_rows.set_vec(cards);
+        let Some(at) = Anchor::of(s, 0) else { return };
+        // (Laid out once out of sight: then its height is known.)
+        let _ = self.stack.window().take_snapshot();
+        let h = self.stack.get_wanted_height();
+        let mut pos = at.place(300.0, h, Some((at.monitor[0] + at.monitor[2]) / 2));
+        pos.y += (4.0 * at.scale) as i32 * if super::cosmic::layout().bar.side == 0 { -1 } else { 1 };
+        self.stack_ghost.at(self.stack.window(), 300.0, h, pos);
+    }
+
+    /// What Win+R and Win+X are for, over the window they are about.
+    pub fn show_mode(&mut self, s: &State) {
+        use super::cosmic::Mode;
+        let same = match (self.mode_shown, s.mode) {
+            (Mode::Resize(a, x, _), Mode::Resize(b, y, _)) => (a, x) == (b, y),
+            (a, b) => a == b,
+        };
+        if same {
+            return;
+        }
+        self.mode_shown = s.mode;
+        let (h, words) = match s.mode {
+            Mode::None => return self.mode_ghost.away(self.mode_ui.window()),
+            Mode::Resize(h, ..) => (h, ["Win + R:", tr("arrows enlarge the window"), "Win + Shift + R:", tr("arrows make it smaller")]),
+            Mode::Swap(h) => (h, ["Win + X:", tr("go to another window to change places with it"), "", ""]),
+        };
+        self.mode_ui.set_first(words[0].into());
+        self.mode_ui.set_first_text(words[1].into());
+        self.mode_ui.set_second(words[2].into());
+        self.mode_ui.set_second_text(words[3].into());
+        let Some(r) = win::rect_of(h) else { return };
+        let scale = s.panels.first().map_or(1.0, |p| p.ui.window().scale_factor());
+        // (Laid out once: then its width is known.)
+        let _ = self.mode_ui.window().take_snapshot();
+        let w = self.mode_ui.get_wanted_width();
+        let pos = slint::PhysicalPosition::new((r[0] + r[2] - (w * scale) as i32) / 2, (r[1] + r[3] - (40.0 * scale) as i32) / 2);
+        self.mode_ghost.at(self.mode_ui.window(), w, 40.0, pos);
+    }
+
     // ------------------------------------------------------------- volume display
+
+    /// COSMIC: near the bottom edge, for a moment.
+    fn show_osd(&mut self, s: &State, sign: &str, value: i32, text: &str) {
+        let Some(at) = Anchor::of(s, 0) else { return };
+        self.cosmic_osd.set_sign(sign.into());
+        self.cosmic_osd.set_value(value);
+        self.cosmic_osd.set_text(text.into());
+        let px = |v: f32| (v * at.scale).round() as i32;
+        let below = super::cosmic::layout().taken()[3] + 48.0;
+        let pos = slint::PhysicalPosition::new((at.monitor[0] + at.monitor[2] - px(392.0)) / 2, at.monitor[3] - px(below + 52.0));
+        self.cosmic_osd_ghost.at(self.cosmic_osd.window(), 392.0, 52.0, pos);
+        self.osd_at = Some(Instant::now());
+    }
+
+    /// Another keyboard layout is in use.
+    pub fn show_layout(&mut self, s: &State, name: &str) {
+        if super::cosmic::on() {
+            self.show_osd(s, "Keyboard", -1, name);
+        }
+    }
 
     /// A volume key was pressed.
     pub fn show_volume(&mut self, s: &State) {
+        if super::cosmic::on() {
+            let Some(v) = &s.volume else { return };
+            let (level, muted) = ((v.level() * 100.0).round() as i32, v.muted());
+            return self.show_osd(s, super::applets::speaker_sign(level, muted), if muted { 0 } else { level }, "");
+        }
         let (Some(v), Some(at)) = (&s.volume, Anchor::of_tasks(s, 0)) else { return };
         self.osd.set_volume((v.level() * 100.0).round() as i32);
         self.osd.set_muted(v.muted());
@@ -1184,7 +1341,7 @@ impl Extras {
 
     /// Four times a second.
     pub fn tick(&mut self, s: &State) {
-        for g in [&mut self.toast_ghost, &mut self.osd_ghost, &mut self.tip_ghost, &mut self.preview_ghost] {
+        for g in [&mut self.cosmic_osd_ghost, &mut self.stack_ghost, &mut self.mode_ghost, &mut self.toast_ghost, &mut self.osd_ghost, &mut self.tip_ghost, &mut self.preview_ghost] {
             g.settle();
         }
         if self.quick_fly.lost_focus() {
@@ -1200,6 +1357,7 @@ impl Extras {
         if self.osd_at.is_some_and(|t| t.elapsed() > OSD_TIME) {
             self.osd_at = None;
             self.osd_ghost.away(self.osd.window());
+            self.cosmic_osd_ghost.away(self.cosmic_osd.window());
         }
         // Rows that come and go (the volume, what plays) change the height, and
         // the first of them are only known once the window was laid out.
@@ -1207,6 +1365,7 @@ impl Extras {
             self.fit_quick(s);
         }
         self.tick_toasts(s);
+        self.show_mode(s);
         self.tick_hover(s);
     }
 

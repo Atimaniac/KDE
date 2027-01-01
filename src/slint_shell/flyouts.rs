@@ -644,8 +644,8 @@ fn window_items(s: &State, h: isize, items: &mut Vec<(String, Cmd)>) {
         items.push((tr("Minimize").to_string(), Cmd::Minimize(h)));
     }
     if vdesk::active() {
-        for d in (0..vdesk::COUNT).filter(|&d| d != s.desks.current) {
-            let name = trf("Desktop {}", &[&(d + 1)]);
+        for d in (0..s.desks.count()).filter(|&d| d != s.desks.index()) {
+            let name = trf(if super::cosmic::on() { "Workspace {}" } else { "Desktop {}" }, &[&(d + 1)]);
             items.push((trf("Move to: {}", &[&name]), Cmd::MoveToDesk(h, d)));
         }
     }
@@ -692,7 +692,7 @@ fn run(s: &mut State, cmd: Cmd) {
         }
         Cmd::Minimize(h) => win::minimize(h),
         Cmd::Restore(h) => win::activate(h),
-        Cmd::MoveToDesk(h, to) => s.desks.move_window(h, to, false),
+        Cmd::MoveToDesk(h, to) => super::cosmic::group(s, h).into_iter().for_each(|h| s.desks.move_window(h, to, false)),
         Cmd::SelfArg(arg) => {
             if let Ok(exe) = std::env::current_exe() {
                 let _ = std::process::Command::new(exe).arg(arg).spawn();

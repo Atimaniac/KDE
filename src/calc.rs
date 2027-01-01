@@ -266,7 +266,7 @@ pub fn work_out(s: &str, degrees: bool) -> R {
 }
 
 /// For people: 12 digits that count, thousands apart, the language's decimal sign.
-fn show(v: f64, comma: bool) -> String {
+pub fn show(v: f64, comma: bool) -> String {
     if v == 0.0 {
         return "0".into();
     }

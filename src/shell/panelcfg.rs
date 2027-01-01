@@ -26,6 +26,8 @@ pub struct PanelCfg {
     pub dock_previews: bool,
     /// COSMIC: the line around the window in front.
     pub active_hint: bool,
+    /// COSMIC: workspaces slide past each other.
+    pub desk_slide: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -58,6 +60,7 @@ impl Default for PanelCfg {
             bar: Bar { side: 3, size: 0, hide: 0 },
             dock_previews: false,
             active_hint: true,
+            desk_slide: true,
         }
     }
 }
@@ -79,6 +82,7 @@ impl PanelCfg {
                 Some(("dock", v)) => c.dock = Bar::read(v, c.dock),
                 Some(("bar", v)) => c.bar = Bar::read(v, c.bar),
                 Some(("dock_previews", v)) => c.dock_previews = v.trim() == "1",
+                Some(("desk_slide", v)) => c.desk_slide = v.trim() != "0",
                 Some(("active_hint", v)) => c.active_hint = v.trim() != "0",
                 Some(("tiling", v)) => c.tiling = v.trim() == "1",
                 Some(("tray", v)) => {
@@ -96,7 +100,7 @@ impl PanelCfg {
         for (name, b) in [("dock", self.dock), ("bar", self.bar)] {
             s += &format!("{name}={},{},{}\n", b.side, b.size, b.hide);
         }
-        s += &format!("dock_previews={}\nactive_hint={}\n", self.dock_previews as u8, self.active_hint as u8);
+        s += &format!("dock_previews={}\nactive_hint={}\ndesk_slide={}\n", self.dock_previews as u8, self.active_hint as u8, self.desk_slide as u8);
         for t in &self.tray_shown {
             s += &format!("tray={t}\n");
         }

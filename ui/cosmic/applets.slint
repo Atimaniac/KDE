@@ -3,6 +3,7 @@
 // column of the same few kinds of rows, 360 pixels wide; which rows there are
 // is decided in src/slint_shell/applets.rs.
 
+import { NotifCard } from "../quick.slint";
 import { Theme } from "../theme.slint";
 import { Sign } from "icons.slint";
 
@@ -10,7 +11,7 @@ export struct AppletRow {
     id: int,
     // 0 line, 1 switch, 2 button, 3 slider, 4 two texts, 5 what is playing,
     // 6 suspend / restart / shut down, 7 password, 8 notification,
-    // 9 a large icon over a text, 10 calendar, 11 a button at the right, 12 a small text, 13 cancel and do it
+    // 9 a large icon over a text, 10 calendar, 11 a button at the right, 12 a small text, 13 cancel and do it, 14 a choice
     kind: int,
     text: string,
     sub: string,
@@ -411,6 +412,27 @@ export component CosmicApplet inherits Window {
                         Pill { horizontal-stretch: 1; text: r.actions[0]; clicked => { root.part(r.id, 0); } }
                         Pill { horizontal-stretch: 1; text: r.actions[1]; main: true; clicked => { root.part(r.id, 1); } }
                     }
+                    if r.kind == 14: VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 4px;
+                        Text { text: r.text; color: Theme.text; }
+                        Rectangle {
+                            height: 32px;
+                            border-radius: 16px;
+                            background: Theme.field;
+                            for a[k] in r.actions: Rectangle {
+                                x: k * self.width;
+                                width: parent.width / r.actions.length;
+                                border-radius: 16px;
+                                background: k == r.value ? Theme.selected : choice-area.has-hover ? Theme.hover : transparent;
+                                choice-area := TouchArea { clicked => { root.part(r.id, k); } }
+                                Text { text: a; color: k == r.value ? Theme.accent : Theme.text; }
+                            }
+                        }
+                    }
                     if r.kind == 12: HorizontalLayout {
                         padding-left: r.indent ? 48px : 24px;
                         padding-right: 24px;
@@ -421,5 +443,115 @@ export component CosmicApplet inherits Window {
                 }
             }
         }
+    }
+}
+
+// New notifications: up to three, below the panel.
+export component CosmicToasts inherits Window {
+    title: "Delfin COSMIC Toasts (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+    width: 300px;
+    in property <[NotifCard]> cards;
+    callback opened(int);
+    callback dismissed(int);
+    callback action(int, int);
+    out property <length> wanted-height: all.preferred-height;
+    all := VerticalLayout {
+        y: 0;
+        spacing: 8px;
+        alignment: start;
+        for n in root.cards: Rectangle {
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: card.has-hover ? Theme.selected : Theme.field;
+            card := TouchArea { clicked => { root.opened(n.id); } }
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 8px;
+                    if n.has-icon: VerticalLayout { alignment: center; Image { width: 16px; height: 16px; source: n.icon; image-rendering: smooth; } }
+                    Text { horizontal-stretch: 1; text: n.app; color: Theme.text; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                    Round { sign: "Close"; pad: 4px; clicked => { root.dismissed(n.id); } }
+                }
+                if n.title != "": Text { text: n.title; color: Theme.text; overflow: elide; }
+                if n.body != "": Text { text: n.body; color: Theme.text; font-size: 12px; wrap: word-wrap; }
+                if n.actions.length > 0: HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 4px;
+                    for a[k] in n.actions: Pill { horizontal-stretch: 1; min-width: 40px; text: a; clicked => { root.action(n.id, k); } }
+                }
+            }
+        }
+    }
+}
+
+// The volume, the brightness or the keyboard layout, for a moment.
+export component CosmicOsd inherits Window {
+    title: "Delfin COSMIC OSD (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+    width: 392px;
+    height: 52px;
+    in property <string> sign;
+    in property <int> value: -1;        // none: only the text
+    in property <string> text;
+    Rectangle {
+        border-radius: root.value >= 0 ? 26px : 16px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+    }
+    HorizontalLayout {
+        alignment: center;
+        Rectangle { width: 32px; Sign { name: root.sign; size: 20px; ink: Theme.text; } }
+        if root.value < 0: Text { text: root.text; color: Theme.text; vertical-alignment: center; }
+        if root.value >= 0: Text { width: 40px; text: root.value + "%"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+        if root.value >= 0: Rectangle {
+            width: 274px;
+            Rectangle {
+                x: 8px;
+                width: 266px;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.dim.with-alpha(0.5);
+                Rectangle { x: 0; width: parent.width * Math.clamp(root.value / 100, 0, 1); border-radius: 2px; background: Theme.accent; }
+            }
+        }
+    }
+}
+
+// What the keys do while Win+R or Win+X is held, over the window it is about.
+export component CosmicMode inherits Window {
+    title: "Delfin COSMIC Mode (Slint)";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Open Sans";
+    default-font-size: 14px;
+    in property <string> first;
+    in property <string> first-text;
+    in property <string> second;
+    in property <string> second-text;
+    out property <length> wanted-width: words.preferred-width + 48px;
+    Rectangle { border-radius: 16px; background: Theme.accent; }
+    words := HorizontalLayout {
+        x: 24px;
+        width: self.preferred-width;
+        spacing: 6px;
+        Text { text: root.first; color: Theme.bright; font-weight: 600; vertical-alignment: center; }
+        Text { text: root.first-text; color: Theme.bright; vertical-alignment: center; }
+        if root.second != "": Rectangle { width: 24px; }
+        if root.second != "": Text { text: root.second; color: Theme.bright; font-weight: 600; vertical-alignment: center; }
+        if root.second != "": Text { text: root.second-text; color: Theme.bright; vertical-alignment: center; }
     }
 }

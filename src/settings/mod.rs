@@ -1785,6 +1785,7 @@ impl Settings {
             };
             bar(b, [("Panel position", ""), ("Panel size", ""), ("Hide the panel", "")], &[("Top", 3), ("Bottom", 0)], panel.bar, |p| &mut p.bar);
             bar(b, [("Dock position", ""), ("Dock size", ""), ("Hide the dock", "")], &[("Bottom", 0), ("Left", 1), ("Right", 2), ("Top", 3)], panel.dock, |p| &mut p.dock);
+            b.switch(ico::MONITOR, tr("Sliding workspaces"), tr("The windows slide away when you go to another workspace"), panel.desk_slide, |s, on| s.change_panel(|p| p.desk_slide = on));
             b.switch(ico::IMAGE, tr("Window previews over the dock"), tr("Live pictures of the windows instead of the name only"), panel.dock_previews, |s, on| s.change_panel(|p| p.dock_previews = on));
             self.search_row(b);
         }

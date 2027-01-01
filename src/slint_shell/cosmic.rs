@@ -9,7 +9,7 @@
 use super::flyouts::Fly;
 use crate::shell::appfolders::{self, Folders};
 use super::{launch, LibraryWords, launcher, monitor_of, CosmicDock, CosmicLauncher, CosmicLibrary, FoundItem, LibraryGroup, MiniItem, Monitor, Slot, State};
-use crate::i18n::{lang, month_in_date, tr, Lang};
+use crate::i18n::{lang, month_in_date, tr, trf, Lang};
 use crate::shell::panelcfg::Bar;
 use crate::shell::startmenu::{self, Launch};
 use crate::shell::tiling::{self, Dir};
@@ -107,6 +107,17 @@ pub enum Key {
     Move(Dir),
     Desk(usize),
     TakeTo(usize),
+    LastDesk,
+    TakeToLast,
+    FullScreen,
+    /// Win+R held: arrows make the window larger (true) or smaller.
+    Resize(bool),
+    Lock,
+    LogOut,
+    /// The next monitor: go there, take the window there.
+    ToScreen(Dir),
+    TakeToScreen(Dir),
+    Swap,
     Close,
     Maximize,
     Library,
@@ -517,6 +528,8 @@ pub fn dress_bar(ui: &super::Panel) {
 enum Found {
     App(String, Launch),
     Window(isize),
+    /// To be copied: what was worked out.
+    Copy(String),
     File(std::path::PathBuf, bool),
 }
 
@@ -690,7 +703,7 @@ impl Menus {
         }
     }
 
-    fn below_panel(m: &Monitor, scale: f32, w: f32, h: f32) -> (slint::PhysicalPosition, slint::PhysicalSize) {
+    pub fn below_panel(m: &Monitor, scale: f32, w: f32, h: f32) -> (slint::PhysicalPosition, slint::PhysicalSize) {
         let px = |v: f32| (v * scale).round() as i32;
         let [left, above, right, below] = layout().taken();
         let top = m.rect[1] + px(above + BELOW);
@@ -795,10 +808,10 @@ impl Menus {
         let low = query.to_lowercase();
         let menu = self.menu.clone();
         let m = menu.borrow();
-        let mut list = Vec::new();
+        let mut list: Vec<(Found, FoundItem)> = plugins(&query);
         if let Some(st) = self.state.upgrade() {
             if let Ok(s) = st.try_borrow() {
-                for w in win::task_windows(s.own_pid) {
+                for w in win::task_windows(s.own_pid).into_iter().chain(win::windows_elsewhere()) {
                     let exe = s.win_exe.get(&w.hwnd).map(|e| std::path::Path::new(e).file_stem().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_default();
                     if query.is_empty() || w.title.to_lowercase().contains(&low) || exe.contains(&low) {
                         let icon = s.win_icons.get(&w.hwnd).and_then(|i| i.1.clone());
@@ -871,6 +884,9 @@ impl Menus {
         self.close();
         match f {
             Found::Window(h) => win::switch_to(h),
+            Found::Copy(t) => {
+                crate::shellops::set_text(&t);
+            }
             Found::File(p, folder) => open_file(p, folder),
             Found::App(name, target) => {
                 if let Ok(mut m) = self.menu.try_borrow_mut() {
@@ -902,7 +918,38 @@ fn open_file(p: std::path::PathBuf, folder: bool) {
     });
 }
 
-fn item(name: &str, desc: &str, icon: Option<Image>, window: bool) -> FoundItem {
+/// What COSMIC's launcher does besides searching: sums, the web, the terminal.
+fn plugins(query: &str) -> Vec<(Found, FoundItem)> {
+    let web = |url: String, name: &str, text: &str| (Found::App(name.into(), Launch::Cmd(url)), item(text, &trf("Search with {}", &[&name]), None, false));
+    let sum = query.strip_prefix('=').map(str::trim);
+    // (Without the sign only what can't be anything else.)
+    let plain = query.chars().any(|c| "+*/^×÷".contains(c)) && query.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '(');
+    if let Some(v) = sum.or(plain.then_some(query)).and_then(|q| crate::calc::work_out(&q.replace(',', "."), true).ok()) {
+        let text = crate::calc::show(v, lang() == Lang::Pl);
+        return vec![(Found::Copy(text.replace('\u{a0}', "")), item(&text, tr("Enter copies the result"), None, false))];
+    }
+    if let Some(c) = query.strip_prefix("t:").or_else(|| query.strip_prefix(':')).map(str::trim).filter(|c| !c.is_empty()) {
+        return vec![(Found::App(c.into(), Launch::Cmd(format!("cmd.exe /k {c}"))), item(c, tr("Run in the terminal"), None, false))];
+    }
+    let pl = lang() == Lang::Pl;
+    let places: [(&str, &str, &str); 6] = [
+        ("g", "Google", "https://www.google.com/search?q="),
+        ("ddg", "DuckDuckGo", "https://duckduckgo.com/?q="),
+        ("yt", "YouTube", "https://www.youtube.com/results?search_query="),
+        ("w", "Wikipedia", if pl { "https://pl.wikipedia.org/w/index.php?search=" } else { "https://en.wikipedia.org/w/index.php?search=" }),
+        ("gh", "GitHub", "https://github.com/search?q="),
+        ("?", "DuckDuckGo", "https://duckduckgo.com/?q="),
+    ];
+    let Some((key, words)) = query.split_once(' ').map(|(k, w)| (k, w.trim())).filter(|(_, w)| !w.is_empty()) else { return Vec::new() };
+    places.iter().filter(|p| p.0 == key).map(|p| web(format!("{}{}", p.2, percent(words)), p.1, words)).collect()
+}
+
+/// A text as a part of an address.
+fn percent(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+pub fn item(name: &str, desc: &str, icon: Option<Image>, window: bool) -> FoundItem {
     FoundItem {
         name: name.into(),
         desc: desc.into(),
@@ -924,16 +971,100 @@ pub fn tile(s: &mut State, windows: &[win::TaskWindow]) {
     s.split_at = s.last_fg;
 }
 
+/// What the arrows do while the Windows key stays held.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Mode {
+    #[default]
+    None,
+    /// The window, larger or smaller, how many steps already.
+    Resize(isize, bool, i32),
+    /// The window that changes places with the one chosen.
+    Swap(isize),
+}
+
+/// The Windows key was let go: a swap is carried out.
+pub fn end_mode(s: &mut State) {
+    s.mode_ups = 0;
+    if let Mode::Swap(h) = std::mem::take(&mut s.mode) {
+        let other = win::foreground();
+        if other != h {
+            s.tiler.swap(s.desks.current, h, other);
+            win::switch_to(h);
+        }
+    }
+}
+
+/// Four times a second, should the hook have missed it (the lock screen came).
+pub fn watch_mode(s: &mut State) {
+    s.mode_ups = if s.mode == Mode::None || win::win_key_down() { 0 } else { s.mode_ups + 1 };
+    if s.mode_ups >= 3 {
+        end_mode(s);
+    }
+}
+
+/// A window and those stacked with it, itself first.
+pub fn group(s: &State, h: isize) -> Vec<isize> {
+    let mut all = s.tiler.group(h);
+    all.retain(|w| *w != h);
+    all.insert(0, h);
+    all
+}
+
 pub fn key(s: &mut State, key: Key) {
     let front = win::foreground();
     let desk = s.desks.current;
     let ours = front == 0 || win::pid_of(front) == s.own_pid;
     match key {
-        Key::Desk(n) => s.desks.run(super::vdesk::Cmd::Go(n), front),
+        Key::Desk(n) => s.desks.run(super::vdesk::Cmd::Go(n), &[]),
+        Key::LastDesk => s.desks.run(super::vdesk::Cmd::Last, &[]),
         Key::Terminal => launch(&Launch::Cmd("wt.exe".into())),
         Key::Browser => win::shell_open("https:"),
-        Key::Tiling => set_tiling(s, !s.tiler.on),
+        Key::Tiling => set_tiling(s, !s.tiler.is_on(desk)),
+        Key::Lock => super::extras::power(0),
+        Key::LogOut => {} // asks first: see `keys`
+        Key::ToScreen(d) => {
+            let here = monitor_of(front);
+            let mut screens: Vec<Monitor> = s.panels.iter().map(|p| p.monitor).collect();
+            screens.sort_by_key(|m| (m.rect[0], m.rect[1]));
+            let n = screens.len();
+            let i = screens.iter().position(|m| m.handle == here).unwrap_or(0);
+            let there = screens[if d == Dir::Left { (i + n - 1) % n } else { (i + 1) % n }].handle;
+            // What is in front there.
+            if let Some(w) = win::task_windows(s.own_pid).into_iter().find(|w| there != here && !w.minimized && monitor_of(w.hwnd) == there) {
+                win::switch_to(w.hwnd);
+            }
+        }
         _ if ours => {}
+        Key::Resize(larger) => {
+            s.mode = Mode::Resize(front, larger, 0);
+        }
+        Key::Swap => {
+            s.mode = Mode::Swap(front);
+        }
+        Key::TakeToScreen(d) => {
+            use crate::shell::snap;
+            snap::to_monitor(if d == Dir::Left { snap::Dir::Left } else { snap::Dir::Right });
+        }
+        Key::FullScreen => win::toggle_full_screen(front),
+        Key::Focus(d) if matches!(s.mode, Mode::Resize(..)) => {
+            if let Mode::Resize(h, larger, n) = s.mode {
+                // Faster the longer it is held, as there.
+                let step = (12 + 2 * n).min(20);
+                s.mode = Mode::Resize(h, larger, n + 1);
+                let out = if matches!(d, Dir::Left | Dir::Up) { -step } else { step };
+                // An edge goes where the arrow points: smaller, the one across from it.
+                let edge = match d {
+                    d if larger => d,
+                    Dir::Left => Dir::Right,
+                    Dir::Right => Dir::Left,
+                    Dir::Up => Dir::Down,
+                    Dir::Down => Dir::Up,
+                };
+                if !s.desks.is_hidden(h) {
+                    s.tiler.push_edge(desk, h, edge, out);
+                }
+            }
+        }
         Key::Focus(d) => {
             let to = s.tiler.next_to(desk, front, d).or_else(|| nearest(s, front, d));
             if let Some(h) = to {
@@ -953,11 +1084,10 @@ pub fn key(s: &mut State, key: Key) {
                 });
             }
         }
-        Key::TakeTo(n) => {
-            for h in s.tiler.group(front).into_iter().filter(|h| *h != front) {
-                s.desks.move_window(h, n, false);
-            }
-            s.desks.move_window(front, n, true);
+        Key::TakeTo(_) | Key::TakeToLast => {
+            let last = s.desks.count() - 1;
+            let to = if let Key::TakeTo(n) = key { n.min(last) } else { last };
+            s.desks.take(&group(s, front), to);
         }
         Key::Close => win::close(front),
         Key::Maximize => win::toggle_maximized(front),
@@ -993,17 +1123,22 @@ fn nearest(s: &State, front: isize, d: Dir) -> Option<isize> {
         .map(|x| x.1)
 }
 
-/// Turn tiling on or off, and remember it.
+/// Turn tiling on or off on this workspace.
 pub fn set_tiling(s: &mut State, on: bool) {
-    s.tiler.set(on);
+    s.tiler.set(s.desks.current, on);
     for p in &s.panels {
         p.ui.set_tiling(on);
     }
-    let mut c = crate::shell::panelcfg::PanelCfg::load();
-    c.tiling = on;
-    c.save();
-    s.look.tiling = on;
     win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
+}
+
+/// Whether new workspaces are tiled, and remember it.
+pub fn set_new_desks(s: &mut State, tiled: bool) {
+    s.tiler.set_new(tiled);
+    let mut c = crate::shell::panelcfg::PanelCfg::load();
+    c.tiling = tiled;
+    c.save();
+    s.look.tiling = tiled;
 }
 
 #[cfg(test)]
@@ -1032,6 +1167,17 @@ mod tests {
         assert_eq!(pushed([4, 200, 68, 900], 1, 1.0, M, 4), [-60, 200, 4, 900]);
         assert_eq!(pushed([1852, 200, 1916, 900], 2, 1.0, M, 4), [1916, 200, 1980, 900]);
         assert_eq!(pushed([0, 0, 1920, 32], 3, 0.0, M, 4), [0, 0, 1920, 32]);
+    }
+
+    #[test]
+    fn launcher_plugins() {
+        let first = |q: &str| plugins(q).into_iter().next().map(|(f, i)| (f, i.name.to_string()));
+        assert!(matches!(first("=2+2*3"), Some((Found::Copy(t), _)) if t == "8"));
+        assert!(matches!(first("12*12"), Some((Found::Copy(t), _)) if t == "144"));
+        assert!(first("notatnik").is_none() && first("7-zip").is_none() && first("2024").is_none() && first("g").is_none());
+        let Some((Found::App(_, Launch::Cmd(url)), name)) = first("g żółw & co") else { panic!() };
+        assert_eq!((url.as_str(), name.as_str()), ("https://www.google.com/search?q=%C5%BC%C3%B3%C5%82w%20%26%20co", "żółw & co"));
+        assert!(matches!(first("t: dir"), Some((Found::App(_, Launch::Cmd(c)), _)) if c == "cmd.exe /k dir"));
     }
 
     #[test]

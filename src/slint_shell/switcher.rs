@@ -4,7 +4,7 @@
 //! here, so the switcher works without the keyboard focus: Tab and the arrows
 //! move, letting go of Alt (or Enter) switches, Esc cancels.
 
-use super::{State, SwitchItem, Switcher};
+use super::{CosmicLauncher, State, SwitchItem, Switcher};
 use crate::shell::win::{self, SwitchKey};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -23,6 +23,8 @@ const TITLE: &str = "Delfin Switcher (Slint)";
 
 pub struct Switch {
     ui: Switcher,
+    /// COSMIC's: the list of its launcher.
+    list: CosmicLauncher,
     items: Vec<win::TaskWindow>,
     sel: usize,
     cols: usize,
@@ -41,8 +43,12 @@ pub struct Switch {
 pub fn setup() -> Result<Rc<RefCell<Switch>>, slint::PlatformError> {
     let ui = Switcher::new()?;
     crate::glass::dress(&ui);
+    let list = CosmicLauncher::new()?;
+    crate::glass::dress(&list);
+    list.set_switching(true);
     let sw = Rc::new(RefCell::new(Switch {
         ui,
+        list,
         items: Vec::new(),
         sel: 0,
         cols: 1,
@@ -55,6 +61,15 @@ pub fn setup() -> Result<Rc<RefCell<Switch>>, slint::PlatformError> {
     }));
     let weak = Rc::downgrade(&sw);
     sw.borrow().ui.on_picked(move |i| {
+        let Some(sw) = weak.upgrade() else { return };
+        let mut sw = sw.borrow_mut();
+        if (i.max(0) as usize) < sw.items.len() {
+            sw.sel = i.max(0) as usize;
+            sw.confirm();
+        }
+    });
+    let weak = Rc::downgrade(&sw);
+    sw.borrow().list.on_run(move |i| {
         let Some(sw) = weak.upgrade() else { return };
         let mut sw = sw.borrow_mut();
         if (i.max(0) as usize) < sw.items.len() {
@@ -90,15 +105,18 @@ impl Switch {
         use SwitchKey as K;
         if !self.open {
             // Closed: Alt+Tab opens it on the previous window (Shift: the last).
-            if matches!(key, K::Next | K::Prev) {
-                self.show(s, key == K::Prev);
+            let by_win = matches!(key, K::NextByWin | K::PrevByWin);
+            if matches!(key, K::Next | K::Prev) || by_win {
+                win::SWITCHER_BY_WIN.store(by_win, Ordering::Relaxed);
+                self.show(s, matches!(key, K::Prev | K::PrevByWin));
             }
             return;
         }
         let n = self.items.len();
         match key {
-            K::Next => self.sel = (self.sel + 1) % n,
-            K::Prev => self.sel = (self.sel + n - 1) % n,
+            K::Next | K::NextByWin => self.sel = (self.sel + 1) % n,
+            K::Prev | K::PrevByWin => self.sel = (self.sel + n - 1) % n,
+            K::Up | K::Down if super::cosmic::on() => self.sel = if key == K::Up { self.sel + n - 1 } else { self.sel + 1 } % n,
             K::Up if self.sel >= self.cols => self.sel -= self.cols,
             K::Down if self.sel + self.cols < n => self.sel += self.cols,
             K::Up | K::Down => {}
@@ -106,6 +124,7 @@ impl Switch {
             K::Cancel => return self.close(),
         }
         self.ui.set_selected(self.sel as i32);
+        self.list.invoke_go(self.sel as i32);
     }
 
     /// Alt was let go without us hearing of it (the hook missed the key, or
@@ -121,6 +140,13 @@ impl Switch {
             return;
         }
         // Up on two ticks in a row (or up for the hook as well): switch.
+        if win::SWITCHER_BY_WIN.load(Ordering::Relaxed) {
+            self.alt_up_ticks = if win::win_key_down() { 0 } else { self.alt_up_ticks + 1 };
+            if self.alt_up_ticks >= 3 {
+                self.confirm();
+            }
+            return;
+        }
         let system = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x12 /* VK_MENU */) } < 0;
         if system {
             self.alt_up_ticks = 0;
@@ -134,9 +160,12 @@ impl Switch {
 
     fn show(&mut self, s: &State, last: bool) {
         // In front-to-back order: the second one is the window used before this one.
-        let items = win::task_windows(s.own_pid);
+        let items: Vec<_> = win::task_windows(s.own_pid).into_iter().filter(|w| !s.desks.is_hidden(w.hwnd)).chain(win::windows_elsewhere().into_iter().filter(|_| super::cosmic::on())).collect();
         if items.is_empty() {
             return;
+        }
+        if super::cosmic::on() {
+            return self.show_list(s, items, last);
         }
         let Some(panel) = s.panels.first() else { return };
         let (mon, scale) = (panel.monitor.rect, panel.ui.window().scale_factor());
@@ -213,6 +242,41 @@ impl Switch {
         win::SWITCHER_OPEN.store(true, Ordering::Relaxed);
     }
 
+    /// COSMIC's switcher looks like its launcher, without the search field.
+    fn show_list(&mut self, s: &State, items: Vec<win::TaskWindow>, last: bool) {
+        const TITLE: &str = "Delfin COSMIC Launcher (Slint) 2";
+        let Some(panel) = s.panels.first() else { return };
+        let n = items.len();
+        self.sel = if last { n - 1 } else { (n > 1) as usize };
+        let rows = items
+            .iter()
+            .map(|t| {
+                let exe = s.win_exe.get(&t.hwnd).map(|e| std::path::Path::new(e).file_stem().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_default();
+                super::cosmic::item(&t.title, &exe, s.win_icons.get(&t.hwnd).and_then(|i| i.1.clone()), true)
+            })
+            .collect();
+        self.list.set_items(crate::ui::list(rows));
+        self.list.set_window_title(TITLE.into());
+        self.list.invoke_go(self.sel as i32);
+        let scale = panel.ui.window().scale_factor();
+        let (pos, size) = super::cosmic::Menus::below_panel(&panel.monitor, scale, 664.0, self.list.get_wanted_height());
+        let w = self.list.window();
+        w.set_position(pos);
+        w.set_size(size);
+        win::mask_alt_menu();
+        let _ = self.list.show();
+        self.hwnd = win::find_window(TITLE).filter(|&h| win::pid_of(h) == s.own_pid).unwrap_or(0);
+        if self.hwnd != 0 {
+            super::tool_window(self.hwnd, true);
+            win::panel_on_top(self.hwnd);
+        }
+        self.items = items;
+        self.open = true;
+        self.alt_up_ticks = 0;
+        self.opened = Instant::now();
+        win::SWITCHER_OPEN.store(true, Ordering::Relaxed);
+    }
+
     fn confirm(&mut self) {
         let target = self.items.get(self.sel).map(|t| t.hwnd);
         self.close();
@@ -224,6 +288,7 @@ impl Switch {
     pub fn close(&mut self) {
         win::SWITCHER_OPEN.store(false, Ordering::Relaxed);
         win::SWITCHER_STAYS.store(false, Ordering::Relaxed);
+        win::SWITCHER_BY_WIN.store(false, Ordering::Relaxed);
         self.stays = None;
         for id in self.thumbs.drain(..).flatten() {
             win::thumb_unregister(id);
@@ -231,6 +296,7 @@ impl Switch {
         if self.open {
             self.open = false;
             let _ = self.ui.hide();
+            let _ = self.list.hide();
         }
         self.items.clear();
     }
