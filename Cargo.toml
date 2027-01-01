@@ -1,6 +1,6 @@
 [package]
 name = "delfin"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 description = "The COSMIC desktop for Windows: shell, file manager and settings, written in Rust"
 
@@ -38,6 +38,8 @@ windows-core = "0.62"
 # Looking into zip files without unpacking them.
 # Looking for words in the names of a million files.
 memchr = "2"
+# How wide a sign is in the terminal.
+unicode-width = "0.2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
@@ -82,6 +84,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_IO",
     "Win32_Storage_Xps",
     "Win32_System_RemoteDesktop",
+    "Win32_System_Console",
 ] }
 
 [profile.release]

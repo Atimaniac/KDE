@@ -1,0 +1,310 @@
+// `delfin.exe --term`: the terminal. The Rust side draws the text (src/term).
+
+import { Theme } from "theme.slint";
+import { TextField, TitleBar } from "widgets.slint";
+
+export struct TermPane {
+    id: int,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    // The text in it.
+    inner-x: length,
+    inner-y: length,
+    inner-w: length,
+    inner-h: length,
+    picture: image,
+    // The scroll bar: where it is and how long (0: none).
+    bar-at: float,
+    bar-long: float,
+    on: bool,
+    hand: bool,         // a link is under the mouse
+}
+
+export struct TermBar {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    beside: bool,       // between two that are side by side
+}
+
+export struct TermText {
+    new-tab: string,
+    close-tab: string,
+    split: string,
+    find: string,
+    menu: string,
+    find-hint: string,
+}
+
+component Tool inherits Rectangle {
+    in property <string> glyph;
+    in property <string> tip;
+    in property <bool> on;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.r-s;
+    background: root.on ? Theme.selected : ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.tip;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.text;
+        stroke-width: 1.5px;
+        fill: transparent;
+        commands: root.glyph;
+    }
+}
+
+export component Terminal inherits Window {
+    default-font-family: Theme.font;
+    default-font-size: 10pt;
+    in property <TermText> texts;
+    in property <string> window-title;
+    in property <[string]> tabs;
+    in property <int> tab;
+    in property <[TermPane]> panes;
+    in property <[TermBar]> bars;
+    in property <color> paper;
+    in-out property <bool> finding;
+    in-out property <string> needle <=> find-field.text;
+    in property <string> found;
+    out property <length> area-width: area.width;
+    out property <length> area-height: area.height;
+
+    callback resized();
+    callback restyled();
+    callback focused(bool);
+    callback key(string, bool, bool, bool);                         // ctrl, shift, alt
+    // 0 down, 1 up, 2 moved; the button: 0 left, 1 middle, 2 right; ctrl, shift, alt
+    callback mouse(int, int, int, length, length, bool, bool, bool);
+    callback wheel(int, length, length, length, bool, bool, bool);
+    callback scrolled(int, float);
+    callback bar-moved(int, length, length);
+    callback tab-picked(int);
+    callback tab-closed(int);
+    callback tab-added();
+    callback split();
+    callback menu();
+    callback find-changed();
+    callback find-next(bool);       // true: an older one
+    callback find-closed();
+
+    public function focus-text() { scope.focus(); }
+    public function focus-find() {
+        find-field.focus-field();
+        find-field.select(0, 100000);
+    }
+
+    title: root.window-title;
+    icon: @image-url("../assets/terminal.png");
+    background: Theme.window;
+    preferred-width: 820px;
+    preferred-height: 560px;
+    min-width: 360px;
+    min-height: 200px;
+
+    // Another theme.
+    property <color> seen-base: Theme.base;
+    property <color> seen-accent: Theme.cosmic-accent;
+    property <color> seen-ink: Theme.ink;
+    property <string> seen-mono: Theme.mono;
+    changed seen-base => { root.restyled(); }
+    changed seen-accent => { root.restyled(); }
+    changed seen-ink => { root.restyled(); }
+    changed seen-mono => { root.restyled(); }
+
+    scope := FocusScope {
+        changed has-focus => { root.focused(self.has-focus); }
+        capture-key-pressed(e) => {
+            if find-field.has-focus {
+                if e.text == Key.Escape { root.find-closed(); return accept; }
+                if e.text == Key.F3 { root.find-next(!e.modifiers.shift); return accept; }
+            }
+            reject
+        }
+        key-pressed(e) => {
+            if find-field.has-focus { return reject; }
+            root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+            accept
+        }
+
+        VerticalLayout {
+            TitleBar { title: root.window-title; }
+
+            // ---- tabs and what else there is
+            HorizontalLayout {
+                height: 40px;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 2px;
+                padding-bottom: 6px;
+                spacing: 4px;
+                for t[i] in root.tabs: Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                    max-width: 240px;
+                    preferred-width: 200px;
+                    border-radius: Theme.r-s;
+                    background: i == root.tab ? Theme.field : tab-area.has-hover ? Theme.hover : transparent;
+                    clip: true;
+                    accessible-role: AccessibleRole.tab;
+                    accessible-label: t;
+                    tab-area := TouchArea {
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.tab-picked(i); }
+                            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle { root.tab-closed(i); }
+                        }
+                    }
+                    if i == root.tab && root.tabs.length > 1: Rectangle {
+                        y: parent.height - 2px;
+                        height: 2px;
+                        background: Theme.accent;
+                    }
+                    Text {
+                        x: 12px;
+                        width: parent.width - 40px;
+                        text: t;
+                        color: i == root.tab && root.tabs.length > 1 ? Theme.accent : Theme.text;
+                        font-weight: i == root.tab ? 600 : 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        x: parent.width - 27px;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: close.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: root.texts.close-tab;
+                        close := TouchArea { clicked => { root.tab-closed(i); } }
+                        Path {
+                            width: 8px;
+                            height: 8px;
+                            viewbox-width: 10;
+                            viewbox-height: 10;
+                            stroke: Theme.text;
+                            stroke-width: 1.4px;
+                            commands: "M1 1 L9 9 M9 1 L1 9";
+                        }
+                    }
+                }
+                Tool { tip: root.texts.new-tab; glyph: "M12 5 V19 M5 12 H19"; clicked => { root.tab-added(); } }
+                Rectangle { horizontal-stretch: 0.001; min-width: 0px; }
+                Tool { tip: root.texts.split; glyph: "M4 5 H20 V19 H4 Z M12 5 V19"; clicked => { root.split(); } }
+                Tool { tip: root.texts.find; on: root.finding; glyph: "M10.5 4 A6.5 6.5 0 1 0 10.5 17 A6.5 6.5 0 1 0 10.5 4 M15.2 15.2 L21 21"; clicked => { if root.finding { root.find-closed(); } else { root.finding = true; root.focus-find(); root.find-changed(); } } }
+                Tool { tip: root.texts.menu; glyph: "M4 7 H20 M4 12 H20 M4 17 H20"; clicked => { root.menu(); } }
+            }
+
+            Rectangle {
+                height: root.finding ? 42px : 0px;
+                visible: root.finding;
+                clip: true;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-bottom: 8px;
+                    spacing: 6px;
+                    find-field := TextField {
+                        horizontal-stretch: 1;
+                        placeholder: root.texts.find-hint;
+                        edited => { root.find-changed(); }
+                        accepted => { root.find-next(true); }
+                    }
+                    Text { width: 84px; text: root.found; color: Theme.dim; font-size: 9pt; vertical-alignment: center; horizontal-alignment: center; }
+                    Tool { glyph: "M5 15 L12 8 L19 15"; clicked => { root.find-next(true); } }
+                    Tool { glyph: "M5 9 L12 16 L19 9"; clicked => { root.find-next(false); } }
+                }
+            }
+
+            // ---- the panes
+            area := Rectangle {
+                vertical-stretch: 1;
+                min-height: 0px;
+                background: root.paper;
+                clip: true;
+                changed width => { root.resized(); }
+                changed height => { root.resized(); }
+
+                for p in root.panes: Rectangle {
+                    x: p.x;
+                    y: p.y;
+                    width: p.w;
+                    height: p.h;
+                    Image {
+                        x: p.inner-x;
+                        y: p.inner-y;
+                        width: p.inner-w;
+                        height: p.inner-h;
+                        source: p.picture;
+                        image-rendering: pixelated;
+                    }
+                    ta := TouchArea {
+                        mouse-cursor: p.hand ? MouseCursor.pointer : MouseCursor.text;
+                        pointer-event(e) => {
+                            if e.kind != PointerEventKind.cancel {
+                                root.mouse(p.id,
+                                    e.kind == PointerEventKind.down ? 0 : e.kind == PointerEventKind.up ? 1 : 2,
+                                    e.button == PointerEventButton.middle ? 1 : e.button == PointerEventButton.right ? 2 : e.button == PointerEventButton.left ? 0 : 3,
+                                    self.mouse-x - p.inner-x, self.mouse-y - p.inner-y,
+                                    e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+                            }
+                        }
+                        scroll-event(e) => {
+                            root.wheel(p.id, e.delta-y, self.mouse-x - p.inner-x, self.mouse-y - p.inner-y, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+                            accept
+                        }
+                    }
+                    if p.bar-long > 0: Rectangle {
+                        x: parent.width - 12px;
+                        width: 12px;
+                        property <length> long: max(28px, self.height * p.bar-long);
+                        bar := TouchArea {
+                            moved => { root.scrolled(p.id, (self.mouse-y - parent.long / 2) / (parent.height - parent.long)); }
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down { root.scrolled(p.id, (self.mouse-y - parent.long / 2) / (parent.height - parent.long)); }
+                            }
+                        }
+                        Rectangle {
+                            x: 4px;
+                            y: p.bar-at * (parent.height - parent.long);
+                            width: 6px;
+                            height: parent.long;
+                            border-radius: 3px;
+                            background: Theme.dim.with-alpha(bar.has-hover || bar.pressed ? 0.8 : ta.has-hover ? 0.45 : 0.2);
+                        }
+                    }
+                    // Which of several is in use.
+                    if p.on && root.panes.length > 1: Rectangle {
+                        height: 2px;
+                        y: 0;
+                        background: Theme.accent;
+                    }
+                }
+                for b[i] in root.bars: Rectangle {
+                    x: b.x;
+                    y: b.y;
+                    width: b.w;
+                    height: b.h;
+                    drag := TouchArea {
+                        mouse-cursor: b.beside ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+                        moved => { root.bar-moved(i, self.mouse-x + b.x, self.mouse-y + b.y); }
+                    }
+                    Rectangle {
+                        width: b.beside ? 1px : parent.width;
+                        height: b.beside ? parent.height : 1px;
+                        background: drag.has-hover || drag.pressed ? Theme.accent : Theme.line;
+                    }
+                }
+            }
+        }
+    }
+}

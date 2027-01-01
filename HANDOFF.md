@@ -139,6 +139,17 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
   wywołań paska, a `asks()` mówi okienkom, że mają się otworzyć przy doku. Nowy aplet: także w `cells` i `acted`.
 - `dock_wings=` w `panel.ini` (przed programami; za programami). Ten sam aplet może być na pasku i na doku.
 
+## Terminal i ostatnie pliki (runda 14)
+
+- `src/term/`: `vt.rs` (emulator xterm, testy z losowymi bajtami), `pty.rs` (ConPTY, wątki), `draw.rs` (GDI do własnego obrazu; linie i bloki
+  ręcznie), `select.rs`, `split.rs`, `keys.rs`, `shells.rs`. Linie mają numery od początku (`dropped`), więc zaznaczenie nie ucieka.
+- Zmiana szerokości **nie łamie** linii na nowo; to, co się nie mieści, zostaje w pamięci.
+- Wine: pierwszy program w pseudokonsoli nie dostaje uchwytów. Próby z `term_shell=cmd.exe /c cmd.exe <CON >CON` w `config.ini`.
+  Kolory programów, PowerShell, WSL, vim i mysz w programach **niesprawdzone na Windows** (kolory: `DELFIN_PICTURE=x.ppm cargo test a_picture`).
+- Dok: okno terminala ma właściwość `DelfinTerminal`, dla doku jego programem jest `win::OWN_TERMINAL`. `wt.exe` w przypięciach znaczy
+  „terminal”: własny albo Windows Terminal (`own_terminal` w `config.ini`).
+- Ostatnie pliki: `recent.rs` (folder Recent Windows), podglądy `files/preview.rs`.
+
 ## Motywy, tapety, głośność programów (runda 12)
 
 - Kolory: tylko `palette.rs` (`Config::palette`), stamtąd do `Theme` (`glass.rs`), pasków tytułowych (`deco.rs`) i DWM (`frames.rs`).

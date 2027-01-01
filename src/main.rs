@@ -79,6 +79,8 @@ mod viewers;
 #[cfg(windows)]
 mod taskmgr;
 #[cfg(windows)]
+mod term;
+#[cfg(windows)]
 mod update;
 
 use std::path::PathBuf;
@@ -180,6 +182,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 return Ok(());
             }
+        }
+        if let Some(i) = args.iter().position(|a| a == "--term") {
+            let (folder, command) = term::asked(&args[i + 1..]);
+            if let Err(e) = term::run(folder, command) {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
         }
         if has("--calc") {
             if let Err(e) = calc::run() {

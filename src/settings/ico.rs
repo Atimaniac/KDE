@@ -8,6 +8,7 @@ pub const DRIVE: &str = "M3 7 H21 V17 H3 Z M6 12 H13 M17 12 H17.5";
 pub const INFO: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 11 V17 M12 7 V7.8";
 pub const BLUETOOTH: &str = "M7 7.5 L17 16.5 L12 21 V3 L17 7.5 L7 16.5";
 pub const MOUSE: &str = "M12 3 A6 6 0 0 0 6 9 V15 A6 6 0 0 0 18 15 V9 A6 6 0 0 0 12 3 M12 3 V9";
+pub const TERMINAL: &str = "M3 4.5 H21 V19.5 H3 Z M6.5 9 L10 12 L6.5 15 M12 15.5 H17";
 pub const KEYBOARD: &str = "M2 6 H22 V18 H2 Z M6 10 H6.6 M10 10 H10.6 M14 10 H14.6 M18 10 H18.6 M7 14.5 H17";
 pub const GLOBE: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 3 A4.5 9 0 0 0 12 21 A4.5 9 0 0 0 12 3 M3 12 H21";
 pub const WIFI: &str = "M2.5 9.5 A13.5 13.5 0 0 1 21.5 9.5 M5.5 12.8 A9.2 9.2 0 0 1 18.5 12.8 M8.5 16 A5 5 0 0 1 15.5 16 M12 19 V19.6";

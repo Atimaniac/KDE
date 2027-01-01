@@ -73,6 +73,12 @@ impl Menu {
             }
             let me = std::env::current_exe().ok();
             for a in apps {
+                if matches!(&a.target, Launch::Cmd(c) if c == "wt.exe") {
+                    if let Some((w, h, px)) = win::terminal_icon() {
+                        inbox.lock().unwrap_or_else(|p| p.into_inner()).push((a.name, w, h, px));
+                    }
+                    continue;
+                }
                 let path = match &a.target {
                     Launch::Path(p) => Some(p.clone()),
                     Launch::Cmd(c) if c == "delfin" => me.clone(),

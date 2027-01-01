@@ -56,6 +56,20 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     1
 }
 
+/// What the dock takes for the program of such a window.
+pub const OWN_TERMINAL: &str = "\\delfin-terminal.exe";
+
+const TERMINAL: windows_sys::core::PCWSTR = windows_sys::w!("DelfinTerminal");
+
+/// This window of ours is a terminal: the dock finds it under that pin.
+pub fn mark_terminal(h: isize) {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetPropW(h as _, TERMINAL, 1 as _) };
+}
+
+pub fn is_terminal(h: isize) -> bool {
+    unsafe { !windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(h as _, TERMINAL).is_null() }
+}
+
 /// Every top-level window, front to back.
 pub fn all_windows() -> Vec<isize> {
     let mut all: Vec<isize> = Vec::new();
@@ -1500,6 +1514,12 @@ pub fn window_exe(h: isize) -> Option<PathBuf> {
         CloseHandle(p);
         ok.then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
     }
+}
+
+/// The terminal's own picture.
+pub fn terminal_icon() -> Option<(usize, usize, Vec<u8>)> {
+    let i = image::load_from_memory(include_bytes!("../../assets/terminal.png")).ok()?.to_rgba8();
+    Some((i.width() as usize, i.height() as usize, i.into_raw()))
 }
 
 /// "Claude_pzs8sxrjxfjjc!Claude" from "shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude".

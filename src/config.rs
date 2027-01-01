@@ -51,6 +51,11 @@ pub struct Config {
     /// The text editor: wrap long lines, and the size of its letters.
     pub edit_wrap: bool,
     pub edit_size: f32,
+    /// The terminal: the size of its letters, and what runs in it ("": the best there is).
+    pub term_size: f32,
+    pub term_shell: String,
+    /// Delfin's own is opened, not Windows Terminal.
+    pub own_terminal: bool,
     /// COSMIC's accent colour (see `ACCENTS`) and corners: 0 round, 1 slightly, 2 square.
     pub accent: u8,
     pub corners: u8,
@@ -88,6 +93,9 @@ impl Default for Config {
             eco_games: true,
             edit_wrap: true,
             edit_size: 14.0,
+            term_size: 15.0,
+            term_shell: String::new(),
+            own_terminal: true,
             accent: 0,
             corners: 0,
             own: [Own::default(); 2],
@@ -130,6 +138,9 @@ impl Config {
                 "info_panel" => c.info_panel = v == "1",
                 "places_panel" => c.places_panel = v == "1",
                 "recent" => c.recent = v != "0",
+                "term_size" => c.term_size = v.parse().map_or(c.term_size, |x: f32| x.clamp(8.0, 48.0)),
+                "term_shell" => c.term_shell = v.to_string(),
+                "own_terminal" => c.own_terminal = v != "0",
                 "dark" => c.dark = v == "1",
                 "folders_first" => c.folders_first = v == "1",
                 "sort_asc" => c.sort_asc = v == "1",
@@ -234,6 +245,7 @@ impl Config {
         s += &format!("own_light={}\nown_dark={}\nfont={}\nmono={}\n", self.own[0].write(), self.own[1].write(), self.font, self.mono);
         s += &format!("eco_games={}\n", b(self.eco_games));
         s += &format!("own_viewers={}\nedit_wrap={}\nedit_size={}\n", b(self.own_viewers), b(self.edit_wrap), self.edit_size);
+        s += &format!("term_size={}\nterm_shell={}\nown_terminal={}\n", self.term_size, self.term_shell, b(self.own_terminal));
         for p in &self.places {
             s += &format!("place={}\n", p.display());
         }

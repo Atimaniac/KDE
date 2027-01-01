@@ -402,7 +402,8 @@ impl BigIcons {
                 windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0x2);
             }
             while let Ok(p) = wanted.recv() {
-                let icon = win::dock_icon_rgba(&p).and_then(|(w, h, px)| {
+                let own = p.as_os_str() == win::OWN_TERMINAL;
+                let icon = if own { win::terminal_icon() } else { win::dock_icon_rgba(&p) }.and_then(|(w, h, px)| {
                     // The panel shows 40 pixels (80 on a large scale).
                     let img = image::RgbaImage::from_raw(w as u32, h as u32, px)?;
                     let img = if w > 96 { image::imageops::resize(&img, 96, 96, image::imageops::FilterType::Triangle) } else { img };
@@ -1690,7 +1691,17 @@ pub(crate) fn launch(l: &Launch) {
         Launch::Cmd(c) if c.eq_ignore_ascii_case("shell:RecycleBinFolder") => self_with("--recyclebin"),
         Launch::Cmd(c) if c.starts_with("ms-settings:") || c.starts_with("https://") => win::shell_open(c),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => {
-            let _ = win::run_cmdline(terminal());
+            if crate::config::Config::load().own_terminal {
+                self_with("--term");
+            } else {
+                let _ = win::run_cmdline(terminal());
+            }
+        }
+        // (A command for a terminal: ours or a console window.)
+        Launch::Cmd(c) if c.starts_with("delfin --term ") => {
+            let c = &c["delfin --term ".len()..];
+            let ours = crate::config::Config::load().own_terminal.then(std::env::current_exe).and_then(Result::ok);
+            let _ = win::run_cmdline(&ours.map_or_else(|| c.to_string(), |exe| format!("\"{}\" --term {c}", exe.display())));
         }
         Launch::Cmd(c) => {
             let _ = win::run_cmdline(c);
@@ -1813,10 +1824,15 @@ fn refresh_tasks(s: &mut State) {
         let m = monitor_of(h);
         panels.iter().position(|p| p.monitor.handle == m).unwrap_or(0)
     };
+    let own_exe = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
     let mut per_panel: Vec<Vec<Slot>> = vec![Vec::new(); s.panels.len().max(1)];
     let mut pin_windows: Vec<Vec<isize>> = vec![Vec::new(); s.pins.len()];
     for w in &windows {
         let target = panel_of(w.hwnd, &s.panels);
+        // (Terminals of ours say what they are once they are open.)
+        if s.win_exe.get(&w.hwnd).is_none_or(|e| *e == own_exe) && win::is_terminal(w.hwnd) {
+            s.win_exe.insert(w.hwnd, win::OWN_TERMINAL.into());
+        }
         let exe = s
             .win_exe
             .entry(w.hwnd)
@@ -2064,6 +2080,9 @@ fn pin_path(p: &pins::Pin) -> Option<PathBuf> {
         Launch::Path(path) => Some(path.clone()),
         Launch::Cmd(c) => {
             let exe = c.split_whitespace().next().unwrap_or_default().trim_matches('"');
+            if exe.eq_ignore_ascii_case("wt.exe") && crate::config::Config::load().own_terminal {
+                return Some(win::OWN_TERMINAL.into());
+            }
             let exe = if exe.eq_ignore_ascii_case("wt.exe") { terminal() } else { exe };
             if exe.eq_ignore_ascii_case("delfin") {
                 std::env::current_exe().ok()
@@ -2085,7 +2104,8 @@ fn terminal() -> &'static str {
 }
 
 fn pin_icon(p: &pins::Pin) -> Option<Image> {
-    win::file_icon_rgba(&pin_path(p)?, false).and_then(|(w, h, px)| image_from_rgba(w, h, &px))
+    let path = pin_path(p)?;
+    if path.as_os_str() == win::OWN_TERMINAL { win::terminal_icon() } else { win::file_icon_rgba(&path, false) }.and_then(|(w, h, px)| image_from_rgba(w, h, &px))
 }
 
 /// A program named without a folder ("wt.exe"), found the way the command line would.

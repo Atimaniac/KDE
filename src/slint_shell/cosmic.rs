@@ -1005,7 +1005,7 @@ fn plugins(query: &str) -> Vec<(Found, FoundItem)> {
         return vec![(Found::Copy(text.replace('\u{a0}', "")), item(&text, tr("Enter copies the result"), None, false))];
     }
     if let Some(c) = query.strip_prefix("t:").or_else(|| query.strip_prefix(':')).map(str::trim).filter(|c| !c.is_empty()) {
-        return vec![(Found::App(c.into(), Launch::Cmd(format!("cmd.exe /k {c}"))), item(c, tr("Run in the terminal"), None, false))];
+        return vec![(Found::App(c.into(), Launch::Cmd(format!("delfin --term cmd.exe /k {c}"))), item(c, tr("Run in the terminal"), None, false))];
     }
     let pl = lang() == Lang::Pl;
     let places: [(&str, &str, &str); 6] = [
@@ -1258,7 +1258,7 @@ mod tests {
         assert!(first("notatnik").is_none() && first("7-zip").is_none() && first("2024").is_none() && first("g").is_none());
         let Some((Found::App(_, Launch::Cmd(url)), name)) = first("g żółw & co") else { panic!() };
         assert_eq!((url.as_str(), name.as_str()), ("https://www.google.com/search?q=%C5%BC%C3%B3%C5%82w%20%26%20co", "żółw & co"));
-        assert!(matches!(first("t: dir"), Some((Found::App(_, Launch::Cmd(c)), _)) if c == "cmd.exe /k dir"));
+        assert!(matches!(first("t: dir"), Some((Found::App(_, Launch::Cmd(c)), _)) if c == "delfin --term cmd.exe /k dir"));
     }
 
     #[test]

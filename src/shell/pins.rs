@@ -62,6 +62,8 @@ impl Pin {
     pub fn owns(&self, window_exe: &str, title: &str) -> bool {
         match &self.exe {
             Some(e) if e.starts_with("pkg:") => super::win::package_key_of_exe(window_exe).is_some_and(|k| k == e[4..]),
+            // The terminal: Windows' and ours.
+            Some(e) if e.starts_with('\\') && window_exe == super::win::OWN_TERMINAL => true,
             Some(e) if e.starts_with('\\') => window_exe.ends_with(e.as_str()),
             Some(e) => window_exe == e || self.launches(e, window_exe, title),
             None => false,

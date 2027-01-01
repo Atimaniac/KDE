@@ -83,6 +83,11 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
 - **Picture viewer** (`delfin.exe --view <picture>`): fit or actual size, zoom at the pointer, drag, turn,
   full screen, moving GIF and WebP, photos from phones the right way up, HEIC/AVIF/RAW through Windows'
   codecs, the next and previous picture of the folder, delete to the Recycle Bin, set as wallpaper.
+- **Terminal** (`delfin.exe --term [-d folder] [command]`), as COSMIC's: tabs, windows divided to the right and
+  downwards, the colours of the theme, 256 and true colours, search, links with Ctrl+click, 10,000 lines of history.
+  It runs PowerShell, the Command Prompt, WSL or Git Bash. Shortcuts: Ctrl+Shift+T tab, +D and +R split, +arrows go to
+  another part, +W close, +C and +V, +F find; Ctrl++ and Ctrl+- the size of the text. Settings › Delfin can go back
+  to Windows Terminal.
 - **Text editor** (`delfin.exe --edit [file]`): find and replace (`:120` goes to line 120), undo, wrapping,
   keeps the file's encoding (UTF-8, with or without BOM, UTF-16, ANSI) and line ends, asks before closing
   with unsaved changes. Very large files are shown to read only.
@@ -263,7 +268,9 @@ then run `%LOCALAPPDATA%\Programs\Delfin\delfin.exe --uninstall-shell`.
 - **Right-click menu** of a file: Open With…, Run as administrator, Edit in Notepad, Set as Wallpaper, Paste Into Folder, Duplicate (Ctrl+D), Copy Location / Copy Name, Create Shortcut (here or on the desktop), archives, Pin to taskbar, Properties. Of the folder itself: Create New (folder, text document), Paste, View Mode, Sort By, Open in New Window, Properties
 - **Type to find**: typing letters jumps to the file whose name starts with them; the same letter again goes to the next one
 - Folders are read in the background: a slow one (network drive, sleeping disk) shows *Loading…* instead of freezing the window
-- Open Terminal Here (F4) → Windows Terminal, otherwise PowerShell
+- Open Terminal Here (F4)
+- Recent: the files opened last, also those of other programs; each of them or all can be taken off the list
+- The information panel shows pictures and the beginning of texts
 - Hidden files toggle (Ctrl+H), sort by name/size/date/type, folders first
 - Mouse back/forward buttons work
 - Settings are saved in `%APPDATA%\delfin\config.ini`
@@ -312,5 +319,6 @@ You can also start it in a folder: `delfin.exe D:\Projects`
 - `src/fast.rs`: copying many files at once and packing zips on all cores (the idea is from [WinRust](https://github.com/HuhDept/WinRust))
 - `src/shellops.rs`: file clipboard, Open With, Run as administrator, shortcuts, wallpaper
 - `src/renamebox.rs`: the small rename window the desktop uses
+- `src/term/`: the terminal: `vt.rs` what is on the screen, `pty.rs` the pseudo console, `draw.rs` drawing, `select.rs` choosing, finding and links, `split.rs` divided windows
 - `src/platform.rs`: Windows drives, free space, terminal
 - `src/config.rs`: settings file

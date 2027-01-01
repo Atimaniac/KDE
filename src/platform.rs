@@ -106,7 +106,11 @@ mod imp {
     }
 
     pub fn open_terminal(dir: &Path) -> Result<(), String> {
-        // Windows Terminal first (closest to Konsole), then PowerShell.
+        if crate::config::Config::load().own_terminal {
+            crate::term::spawn(Some(dir));
+            return Ok(());
+        }
+        // Windows Terminal first, then PowerShell.
         if Command::new("wt.exe").arg("-d").arg(dir).spawn().is_ok() {
             return Ok(());
         }

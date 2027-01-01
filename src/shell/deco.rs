@@ -534,7 +534,7 @@ unsafe fn body(d: &Drawn, scale: f32, n: i32) -> Option<Kept> {
         let b = buttons(w, scale, &d.kinds);
         let side = b.first().map_or(0, |b| w - b.1) + (8.0 * scale) as i32;
         let (from, to) = if w - 2 * side > (80.0 * scale) as i32 { (side, w - side) } else { ((12.0 * scale) as i32, w - side) };
-        if to > from {
+        if to > from && !d.title.is_empty() {
             let f = font((14.0 * scale).round() as i32, d.look.font);
             let old = SelectObject(pic.dc, f);
             SetBkMode(pic.dc, TRANSPARENT as _);
