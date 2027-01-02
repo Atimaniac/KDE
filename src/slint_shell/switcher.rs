@@ -63,6 +63,10 @@ pub fn setup() -> Result<Rc<RefCell<Switch>>, slint::PlatformError> {
 }
 
 impl Switch {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn key(&mut self, key: SwitchKey, s: &State) {
         use SwitchKey as K;
         if !self.open {

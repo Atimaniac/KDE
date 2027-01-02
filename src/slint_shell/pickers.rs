@@ -82,13 +82,17 @@ pub fn setup() -> Result<Rc<RefCell<Pickers>>, slint::PlatformError> {
 }
 
 impl Pickers {
+    pub fn is_open(&self) -> bool {
+        self.list_fly.open || self.emoji_fly.open
+    }
+
     pub fn close(&mut self) {
         if self.list_fly.open {
-            self.list_fly.closing();
+            self.list_fly.closing(self.list.window());
             let _ = self.list.hide();
         }
         if self.emoji_fly.open {
-            self.emoji_fly.closing();
+            self.emoji_fly.closing(self.emoji.window());
             let _ = self.emoji.hide();
         }
     }
@@ -121,7 +125,7 @@ impl Pickers {
         w.set_size(slint::LogicalSize::new(LIST_W, h));
         w.set_position(at.place(LIST_W, h, Some((at.monitor[0] + at.monitor[2]) / 2)));
         let _ = self.list.show();
-        self.list_fly.shown();
+        self.list_fly.shown(&self.list, super::flyouts::from_bar());
         self.list.invoke_focus_keys();
     }
 
@@ -205,7 +209,7 @@ impl Pickers {
         w.set_size(slint::LogicalSize::new(EMOJI_W, EMOJI_H));
         w.set_position(at.place(EMOJI_W, EMOJI_H, Some((at.monitor[0] + at.monitor[2]) / 2)));
         let _ = self.emoji.show();
-        self.emoji_fly.shown();
+        self.emoji_fly.shown(&self.emoji, super::flyouts::from_bar());
         self.emoji.invoke_focus_keys();
     }
 

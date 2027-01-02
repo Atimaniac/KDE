@@ -45,7 +45,7 @@ component Toggle inherits Rectangle {
     height: 24px;
     border-radius: Math.min(12px, Theme.r-xl);
     background: root.on ? Theme.accent : Theme.dim;
-    animate background { duration: 200ms; }
+    animate background { duration: Theme.quick * 1.8; }
     accessible-role: switch;
     accessible-checked: root.on;
     Rectangle {
@@ -54,7 +54,7 @@ component Toggle inherits Rectangle {
         height: 20px;
         border-radius: Math.min(10px, Theme.r-xl);
         background: root.on ? Theme.bright : Theme.bg;
-        animate x { duration: 200ms; easing: ease-in-out; }
+        animate x { duration: Theme.quick * 1.8; easing: ease-in-out; }
     }
 }
 

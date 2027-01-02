@@ -46,6 +46,8 @@ pub struct Config {
     /// Pictures, texts and archives open in Delfin's own windows (from the file
     /// manager and the desktop).
     pub own_viewers: bool,
+    /// Pop-ups and themes come and go softly.
+    pub animations: bool,
     /// The shell runs on the efficient cores while a game fills the screen.
     pub eco_games: bool,
     /// The text editor: wrap long lines, and the size of its letters.
@@ -91,6 +93,7 @@ impl Default for Config {
             icons: 0,
             own_viewers: true,
             eco_games: true,
+            animations: true,
             edit_wrap: true,
             edit_size: 14.0,
             term_size: 15.0,
@@ -137,6 +140,7 @@ impl Config {
                 "show_hidden" => c.show_hidden = v == "1",
                 "info_panel" => c.info_panel = v == "1",
                 "places_panel" => c.places_panel = v == "1",
+                "animations" => c.animations = v != "0",
                 "recent" => c.recent = v != "0",
                 "term_size" => c.term_size = v.parse().map_or(c.term_size, |x: f32| x.clamp(8.0, 48.0)),
                 "term_shell" => c.term_shell = v.to_string(),
@@ -243,7 +247,7 @@ impl Config {
         s += &format!("chrome={}\nicons={}\n", b(self.chrome), self.icons);
         s += &format!("accent={}\ncorners={}\n", self.accent, self.corners);
         s += &format!("own_light={}\nown_dark={}\nfont={}\nmono={}\n", self.own[0].write(), self.own[1].write(), self.font, self.mono);
-        s += &format!("eco_games={}\n", b(self.eco_games));
+        s += &format!("eco_games={}\nanimations={}\n", b(self.eco_games), b(self.animations));
         s += &format!("own_viewers={}\nedit_wrap={}\nedit_size={}\n", b(self.own_viewers), b(self.edit_wrap), self.edit_size);
         s += &format!("term_size={}\nterm_shell={}\nown_terminal={}\n", self.term_size, self.term_shell, b(self.own_terminal));
         for p in &self.places {

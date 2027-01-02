@@ -78,7 +78,7 @@ export component Switch inherits Rectangle {
     border-radius: 10px;
     background: root.on ? Theme.accent : Theme.dim.with-alpha(0.45);
     opacity: root.enabled ? 1 : 0.5;
-    animate background { duration: 120ms; }
+    animate background { duration: Theme.quick; }
     accessible-role: switch;
     accessible-checked: root.on;
     Rectangle {
@@ -87,7 +87,7 @@ export component Switch inherits Rectangle {
         height: 14px;
         border-radius: 7px;
         background: #ffffff;
-        animate x { duration: 120ms; easing: ease-out; }
+        animate x { duration: Theme.quick * 1.2; easing: ease-out; }
     }
     TouchArea {
         enabled: root.enabled;
@@ -765,6 +765,25 @@ export component SettingsWindow inherits Window {
     callback account-clicked();
     callback back();
     callback to-parent();
+    // Another page: its rows come in from the right.
+    property <bool> away;
+    property <length> shift;
+    changed page-title => {
+        if Theme.quick > 0ms {
+            root.away = true;
+        }
+    }
+    states [
+        aside when root.away: {
+            shift: 24px;
+            out { animate shift { duration: Theme.quick * 1.8; easing: ease-out; } }
+        }
+    ]
+    Timer {
+        interval: 1ms;
+        running: root.away;
+        triggered => { root.away = false; }
+    }
     callback event(int, int, int, string);
 
     public function to-top() {
@@ -947,6 +966,7 @@ export component SettingsWindow inherits Window {
                     list := ListView {
                         vertical-stretch: 1;
                         for r[i] in root.rows: RowView {
+                            x: root.shift;
                             width: Math.min(1040px, list.width - 18px);
                             r: r;
                             texts: root.texts;

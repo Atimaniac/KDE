@@ -21,7 +21,7 @@ export component Button inherits Rectangle {
         : ta.pressed ? Theme.pressed
         : ta.has-hover ? Theme.hover : Theme.faint;
     opacity: root.enabled ? 1.0 : 0.5;
-    animate background { duration: 100ms; }
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.text;
     ta := TouchArea {
@@ -163,6 +163,7 @@ export component CheckBox inherits Rectangle {
                 border-width: 1px;
                 border-color: root.checked ? Theme.accent : ta.has-hover ? Theme.text : Theme.dim;
                 background: root.checked ? Theme.accent : Theme.field;
+                animate background { duration: Theme.quick; }
                 if root.checked: Path {
                     width: 10px;
                     height: 10px;
@@ -336,6 +337,7 @@ export component Tabs inherits HorizontalLayout {
         width: label.preferred-width + 26px;
         border-radius: 14px;
         background: i == root.current ? Theme.accent : ta.has-hover ? Theme.hover : Theme.field;
+        animate background { duration: Theme.quick; }
         ta := TouchArea {
             clicked => {
                 root.current = i;
@@ -364,6 +366,7 @@ component BarButton inherits Rectangle {
     height: 32px;
     border-radius: Math.min(16px, Theme.r-xl);
     background: area.pressed ? Theme.pressed : area.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.sign;
     area := TouchArea { clicked => { root.clicked(); } }

@@ -1347,6 +1347,8 @@ const PL: &[(&str, &str)] = &[
     ("{} is installed.", "Zainstalowano: {}."),
     ("{} is up to date.", "Zaktualizowano: {}."),
     ("{} was removed.", "Usunięto: {}."),
+    ("Animations", "Animacje"),
+    ("Pop-ups, themes and workspaces come and go softly. Turned off by itself where it would stutter", "Okienka, motywy i obszary robocze pojawiają się i znikają płynnie. Wyłączają się same tam, gdzie by się zacinały"),
     // Terminal
     ("Command Prompt", "Wiersz polecenia"),
     ("New tab", "Nowa karta"),

@@ -449,7 +449,9 @@ impl Calc {
 
 pub fn run() -> Result<(), slint::PlatformError> {
     let title = tr("Calculator");
+    crate::laps::since_start("main");
     let ui = Calculator::new()?;
+    crate::laps::since_start("made");
     ui.set_window_title(title.into());
     ui.set_nothing(tr("Type a sum, such as 200+10%").into());
     let lines = Rc::new(VecModel::<CalcLine>::default());
@@ -491,7 +493,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     ui.window().set_size(slint::LogicalSize::new(360.0, 600.0));
     crate::ui::centre(ui.window(), 360.0, 600.0);
     crate::glass::dress(&ui);
+    crate::laps::since_start("dressed");
     ui.show()?;
+    crate::laps::since_start("shown");
+    slint::Timer::single_shot(std::time::Duration::ZERO, || crate::laps::since_start("running"));
+    slint::Timer::single_shot(std::time::Duration::from_millis(1), || crate::laps::since_start("drawn"));
     crate::ui::own_title_bar(&ui, title);
     ui.invoke_focus_input();
     slint::run_event_loop()

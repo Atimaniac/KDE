@@ -16,6 +16,7 @@ component Tool inherits Rectangle {
     border-radius: 6px;
     opacity: root.enabled ? 1 : 0.35;
     background: root.on ? Theme.selected : ta.pressed ? Theme.pressed : ta.has-hover && root.enabled ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.tip;
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }

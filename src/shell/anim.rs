@@ -11,13 +11,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 // ------------------------------------------------------------------ a picture of a window
 
-struct Shot {
-    dc: HDC,
+pub(super) struct Shot {
+    pub(super) dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
-    bits: *const u32,
-    w: i32,
-    h: i32,
+    pub(super) bits: *const u32,
+    pub(super) w: i32,
+    pub(super) h: i32,
 }
 
 impl Drop for Shot {
@@ -31,7 +31,7 @@ impl Drop for Shot {
 }
 
 /// Room for a picture.
-unsafe fn empty(w: i32, hh: i32) -> Option<Shot> {
+pub(super) unsafe fn empty(w: i32, hh: i32) -> Option<Shot> {
     if w <= 0 || hh <= 0 {
         return None;
     }
@@ -56,7 +56,7 @@ unsafe fn empty(w: i32, hh: i32) -> Option<Shot> {
 
 // ------------------------------------------------------------------ the animation
 
-unsafe fn ghost_window(r: RECT) -> HWND {
+pub(super) unsafe fn ghost_window(r: RECT) -> HWND {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     static REGISTER: std::sync::Once = std::sync::Once::new();
     let class: Vec<u16> = "DelfinFx".encode_utf16().chain(Some(0)).collect();
@@ -88,7 +88,7 @@ unsafe fn ghost_window(r: RECT) -> HWND {
 /// frame: on a full-screen menu that is two million pixels a frame, and the
 /// effect showed a handful of frames instead of sixty a second.) A picture
 /// that is scaled (grow, spring) is scaled into one bitmap made at the start.
-struct Painter {
+pub(super) struct Painter {
     ghost: HWND,
     /// The picture is in the ghost window at its own size.
     placed: bool,
@@ -118,18 +118,20 @@ impl Drop for Painter {
 }
 
 impl Painter {
-    fn new(ghost: HWND) -> Self {
+    pub(super) fn new(ghost: HWND) -> Self {
         Painter { ghost, placed: false, scratch: None }
     }
 
     /// Draw the picture at `dst` with `alpha`.
-    unsafe fn present(&mut self, s: &Shot, dst: RECT, alpha: u8) {
+    pub(super) unsafe fn present(&mut self, s: &Shot, dst: RECT, alpha: u8) {
         let (w, h) = ((dst.right - dst.left).max(1), (dst.bottom - dst.top).max(1));
         let pos = POINT { x: dst.left, y: dst.top };
         let src = POINT { x: 0, y: 0 };
         let blend = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: 1 /* AC_SRC_ALPHA */ };
         if w == s.w && h == s.h {
-            if self.placed {
+            // (Wine forgets how see-through it is without the picture.)
+            static WINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if self.placed && !*WINE.get_or_init(super::win::wine) {
                 // Only where and how see-through: the picture is there already.
                 UpdateLayeredWindow(self.ghost, null_mut(), &pos, null(), null_mut(), null(), 0, &blend, ULW_ALPHA);
             } else {

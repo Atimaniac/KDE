@@ -42,7 +42,10 @@ pub fn start(
         .name("delfin-keys".into())
         .spawn(move || {
             while let Ok(key) = rx.recv() {
-                let _ = slint::invoke_from_event_loop(move || handle(key));
+                let _ = slint::invoke_from_event_loop(move || {
+                    handle(key);
+                    win::pulse();
+                });
             }
         })
         .ok();

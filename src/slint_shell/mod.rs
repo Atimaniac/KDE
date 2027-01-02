@@ -34,7 +34,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 pub(crate) use cosmic::Key as CosmicKey;
@@ -48,12 +48,14 @@ pub(crate) fn panel_h() -> f32 {
 }
 
 /// Settings were changed (see `theme::notify_shell`).
-static LOOK_CHANGED: AtomicBool = AtomicBool::new(false);
+mod rounds;
+
+static LOOK_CHANGED: win::Signal = win::Signal::new(false);
 /// Someone asked the shell to end (see `theme::quit_shell`).
-static QUIT: AtomicBool = AtomicBool::new(false);
+static QUIT: win::Signal = win::Signal::new(false);
 
 /// Wait on a thread of its own for a named event, and raise a flag.
-fn watch_event(name: &'static str, flag: &'static AtomicBool) {
+fn watch_event(name: &'static str, flag: &'static win::Signal) {
     std::thread::spawn(move || unsafe {
         use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
         let ev = CreateEventW(std::ptr::null(), 0, 0, win::wide(crate::shell::own_name(name)).as_ptr());
@@ -75,7 +77,7 @@ pub(crate) fn tool_window(h: isize, still: bool) {
 const TITLE: &str = "Delfin Panel (Slint)";
 
 /// The tray thread sets this; the UI thread picks it up on its next tick.
-static TRAY_DIRTY: AtomicBool = AtomicBool::new(true);
+static TRAY_DIRTY: win::Signal = win::Signal::new(true);
 
 pub(crate) fn image_from_rgba(w: usize, h: usize, px: &[u8]) -> Option<Image> {
     if w == 0 || h == 0 || px.len() < w * h * 4 {
@@ -543,6 +545,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
         before(info);
     }));
     crate::glass::still();
+    // (So that the panel answers while the computer is busy.)
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
     sysevents::start();
     explorer_catch::start();
     vdesk::spawn_hotkeys();
@@ -635,7 +642,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     // ---------------------------------------------------------------- polling
 
-    let fast = Timer::default();
     {
         let st = state.clone();
         let menus = menus.clone();
@@ -643,11 +649,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let extra = extra.clone();
         let switch = switch.clone();
         let pick = pick.clone();
-        fast.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+        rounds::start(move || {
+            crate::laps::lap("");
             if QUIT.swap(false, Ordering::Relaxed) {
                 crate::shell::shell_log("asked to end");
                 let _ = slint::quit_event_loop();
-                return;
+                return false;
             }
             if LOOK_CHANGED.swap(false, Ordering::Relaxed) {
                 apply_look(&mut st.borrow_mut());
@@ -655,8 +662,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             // The keyboard hook leaves the volume, media and Windows keys to Explorer while it runs.
             win::EXPLORER_PRESENT.store(win::explorer_running(), Ordering::Relaxed);
+            crate::laps::lap("explorer?");
             switch.borrow_mut().tick();
             pick.borrow_mut().tick();
+            crate::laps::lap("switch,pick");
             let events = sysevents::take();
             if events & (sysevents::DISPLAY | sysevents::SESSION) != 0 {
                 let _ = rebuild_if_monitors_changed(&st, &menus, &fly, &extra);
@@ -674,11 +683,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 switch.borrow_mut().close();
                 workspaces::close();
                 applets::close();
-                return;
+                return false;
             }
             fly.borrow_mut().tick();
+            crate::laps::lap("events,fly");
             let news = menus.menu.borrow_mut().poll();
             menus.cosmic.borrow_mut().tick(news);
+            crate::laps::lap("menus");
             let mut s = st.borrow_mut();
             let own = s.own_pid;
             let mut work_area = false;
@@ -704,12 +715,17 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 }
             }
             cosmic::step(&mut s);
+            crate::laps::lap("step");
             take_shots(&mut s);
+            crate::laps::lap("shots");
             stackbars::sync(&mut s);
+            crate::laps::lap("stacks");
             cosmic::watch_mode(&mut s);
             s.desks.go_to_wanted();
             cosmic::show_numbers(&s);
+            crate::laps::lap("mode,desks");
             run_desktop_commands(&mut s);
+            crate::laps::lap("commands");
             if !s.desktop_started && !win::explorer_running() && crate::shell::takeover::ready() {
                 s.desktop_started = true;
                 start_desktop();
@@ -718,21 +734,30 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 refresh_tasks(&mut s);
                 tell_min_rects(&mut s);
             }
+            crate::laps::lap("tasks");
             adopt_tray(&mut s);
             if TRAY_DIRTY.swap(false, Ordering::Relaxed) {
                 refresh_tray(&mut s);
             }
+            crate::laps::lap("tray");
             keep_on_top(&mut s);
+            crate::laps::lap("on top");
             *crate::shell::slide::ABOVE.lock().unwrap_or_else(|p| p.into_inner()) =
                 s.panels.iter().flat_map(|p| [p.hwnd, p.dock.as_ref().map_or(0, |d| d.hwnd)]).filter(|h| *h != 0).collect();
             workspaces::tick(&mut s);
+            crate::laps::lap("workspaces");
             let balloons = std::mem::take(&mut s.balloons);
             let mut x = extra.borrow_mut();
             x.balloons(balloons, &s);
             x.tick(&s);
+            crate::laps::lap("extras");
             applets::tick(&s, &mut x);
+            crate::laps::lap("applets");
             show_loading(&s, &mut x);
             dockwings::show(&s);
+            crate::laps::lap("wings");
+            // Something is open or waits for its time: the next round comes soon.
+            [s.popup_open, x.busy(), s.mode != cosmic::Mode::None, switch.borrow().is_open(), pick.borrow().is_open(), s.big_icons.asked.len() > s.big_icons.map.len()].contains(&true)
         });
     }
 
@@ -744,11 +769,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
             if sysevents::locked() {
                 return;
             }
+            crate::laps::lap("");
             let now = chrono::Local::now();
             let long: SharedString = cosmic::clock(&now).into();
             let (short, name) = kbd::poll().map(|l| (l.short.to_lowercase(), l.name)).unwrap_or_default();
             let mut s = st.borrow_mut();
             s.seconds = s.seconds.wrapping_add(1);
+            crate::laps::lap("S clock,kbd");
             if s.seconds.is_multiple_of(10) || s.volume.is_none() {
                 s.volume = quick::Volume::open();
             }
@@ -759,12 +786,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 night_light(&s);
                 crate::wall::tick();
             }
+            crate::laps::lap("S vol,night");
             crate::shell::anim::tidy();
             if s.seconds.is_multiple_of(3) {
                 s.wired = quick::wired_name();
             }
+            crate::laps::lap("S wired");
             show_status(&s);
+            crate::laps::lap("S status");
             extra.borrow_mut().slow_tick(&s);
+            crate::laps::lap("S extras");
             for (i, p) in s.panels.iter().enumerate() {
                 if p.ui.get_clock_long() != long {
                     p.ui.set_clock_long(long.clone());
@@ -851,6 +882,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
     // (Not until the last window closes: some are always shown, out of sight.)
     let r = slint::run_event_loop_until_quit();
+    rounds::stop();
     {
         let mut s = state.borrow_mut();
         crate::shell::zoom::stop();
@@ -1988,8 +2020,11 @@ fn show_loading(s: &State, x: &mut extras::Extras) {
     let l = downloads::list();
     let running: Vec<downloads::Download> = l.iter().filter(|d| d.state != downloads::State::Done).cloned().collect();
     let part = if running.is_empty() { -1.0 } else { downloads::overall(&running).unwrap_or(2.0) };
-    if !running.is_empty() {
-        win::WINDOWS_DIRTY.store(true, Ordering::Relaxed); // the dock shows it as well
+    // The dock shows it as well (only when there is something new to show).
+    static SHOWN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1000);
+    let now = (part * 1000.0) as i32;
+    if SHOWN.swap(now, Ordering::Relaxed) != now {
+        win::WINDOWS_DIRTY.store(true, Ordering::Relaxed);
     }
     let d = devices::now();
     x.usb_drives = d.usb.iter().map(|u| u.drive.clone()).collect();

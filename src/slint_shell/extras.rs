@@ -9,6 +9,7 @@ use super::flyouts::Anchor;
 use super::{CosmicMode, CosmicOsd, CosmicToasts};
 use super::{image_from_rgba, NotifCard, Preview, PreviewTab, PreviewWindow, Slot, State, Tooltip};
 use crate::i18n::{tr, trf};
+use crate::shell::motion::{self, Edge};
 use crate::shell::{media, notify, quick, source, tabs, toast_activate, tray, usb, win};
 use slint::{ComponentHandle, Image, ModelRc, Timer, VecModel};
 use std::cell::RefCell;
@@ -65,6 +66,22 @@ impl Ghost {
                 super::tool_window(self.hwnd, true);
             }
         }
+    }
+
+    /// The same; when it wasn't there yet, it comes in from that side.
+    fn comes<T: ComponentHandle + 'static>(&mut self, ui: &T, w: f32, h: f32, pos: slint::PhysicalPosition, from: Edge) {
+        let new = !self.seen;
+        self.at(ui.window(), w, h, pos);
+        if new {
+            motion::appear(ui, self.hwnd, self.title, from);
+        }
+    }
+
+    fn goes(&mut self, window: &slint::Window, to: Edge) {
+        if self.seen {
+            motion::vanish(window, self.hwnd, to);
+        }
+        self.away(window);
     }
 
     fn at(&mut self, window: &slint::Window, w: f32, h: f32, pos: slint::PhysicalPosition) {
@@ -504,9 +521,10 @@ impl Extras {
         }
         if self.stacked.is_empty() {
             if self.stack_ghost.seen {
+                self.stack_ghost.goes(self.stack.window(), super::flyouts::from_bar());
                 self.stack_rows.set_vec(Vec::new());
             }
-            return self.stack_ghost.away(self.stack.window());
+            return;
         }
         if self.stack_rows.row_count() == self.stacked.len() && before == self.stacked.len() {
             return;
@@ -520,7 +538,7 @@ impl Extras {
         let h = self.stack.get_wanted_height();
         let mut pos = at.place(300.0, h, Some((at.monitor[0] + at.monitor[2]) / 2));
         pos.y += (4.0 * at.scale) as i32 * if super::cosmic::layout().bar.side == 0 { -1 } else { 1 };
-        self.stack_ghost.at(self.stack.window(), 300.0, h, pos);
+        self.stack_ghost.comes(&self.stack, 300.0, h, pos, super::flyouts::from_bar());
     }
 
     /// What Win+R and Win+X are for, over the window they are about.
@@ -535,7 +553,7 @@ impl Extras {
         }
         self.mode_shown = s.mode;
         let (h, words) = match s.mode {
-            Mode::None => return self.mode_ghost.away(self.mode_ui.window()),
+            Mode::None => return self.mode_ghost.goes(self.mode_ui.window(), Edge::Bottom),
             Mode::Resize(h, ..) => (h, ["Win + R:", tr("arrows enlarge the window"), "Win + Shift + R:", tr("arrows make it smaller")]),
             Mode::Swap(h) => (h, ["Win + X:", tr("go to another window to change places with it"), "", ""]),
         };
@@ -549,7 +567,7 @@ impl Extras {
         let _ = self.mode_ui.window().take_snapshot();
         let w = self.mode_ui.get_wanted_width();
         let pos = slint::PhysicalPosition::new((r[0] + r[2] - (w * scale) as i32) / 2, (r[1] + r[3] - (40.0 * scale) as i32) / 2);
-        self.mode_ghost.at(self.mode_ui.window(), w, 40.0, pos);
+        self.mode_ghost.comes(&self.mode_ui, w, 40.0, pos, Edge::Bottom);
     }
 
     // ------------------------------------------------------------- volume display
@@ -563,7 +581,7 @@ impl Extras {
         let px = |v: f32| (v * at.scale).round() as i32;
         let below = super::cosmic::layout().taken()[3] + 48.0;
         let pos = slint::PhysicalPosition::new((at.monitor[0] + at.monitor[2] - px(392.0)) / 2, at.monitor[3] - px(below + 52.0));
-        self.cosmic_osd_ghost.at(self.cosmic_osd.window(), 392.0, 52.0, pos);
+        self.cosmic_osd_ghost.comes(&self.cosmic_osd, 392.0, 52.0, pos, Edge::Bottom);
         self.osd_at = Some(Instant::now());
     }
 
@@ -593,6 +611,7 @@ impl Extras {
         if self.listed {
             return; // the list of an icon's windows is open
         }
+        win::pulse();
         let Some((id, text)) = what else {
             self.left = Some(Instant::now());
             return;
@@ -692,7 +711,7 @@ impl Extras {
                 self.tip.set_text(t.into());
                 let (w, h) = (self.tip.get_wanted_width(), self.tip.get_wanted_height());
                 let pos = at.place(w, h, Some(at.x));
-                self.tip_ghost.at(self.tip.window(), w, h, pos);
+                self.tip_ghost.comes(&self.tip, w, h, pos, Edge::Nowhere);
             }
             Over::Windows(list) => self.show_preview(s, &list, at),
         }
@@ -885,11 +904,16 @@ impl Extras {
         }
         if self.osd_at.is_some_and(|t| t.elapsed() > OSD_TIME) {
             self.osd_at = None;
-            self.cosmic_osd_ghost.away(self.cosmic_osd.window());
+            self.cosmic_osd_ghost.goes(self.cosmic_osd.window(), Edge::Bottom);
         }
         self.tick_toasts(s);
         self.show_mode(s);
         self.tick_hover(s);
+    }
+
+    /// Something is shown, or soon will be, that has its time.
+    pub fn busy(&self) -> bool {
+        self.over.is_some() || self.left.is_some() || self.osd_at.is_some() || !self.stacked.is_empty() || !self.queue.is_empty() || self.mode_ghost.seen
     }
 
     /// Once a second.

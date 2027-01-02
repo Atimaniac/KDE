@@ -83,6 +83,9 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
 - **Picture viewer** (`delfin.exe --view <picture>`): fit or actual size, zoom at the pointer, drag, turn,
   full screen, moving GIF and WebP, photos from phones the right way up, HEIC/AVIF/RAW through Windows'
   codecs, the next and previous picture of the folder, delete to the Recycle Bin, set as wallpaper.
+- **Animations** that don't slow anything down: pop-ups, notices, the launcher and the library fade and slide, another theme or wallpaper
+  fades in everywhere at once. Windows moves a picture of them; nothing is drawn again. They follow Windows' own *Animation effects*, can be turned off
+  (Settings › Personalization) and turn themselves off where they would stutter.
 - **Terminal** (`delfin.exe --term [-d folder] [command]`), as COSMIC's: tabs, windows divided to the right and
   downwards, the colours of the theme, 256 and true colours, search, links with Ctrl+click, 10,000 lines of history.
   It runs PowerShell, the Command Prompt, WSL or Git Bash. Shortcuts: Ctrl+Shift+T tab, +D and +R split, +arrows go to

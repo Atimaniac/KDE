@@ -17,6 +17,7 @@ use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMo
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 /// What every window is told.
@@ -28,6 +29,8 @@ struct Look {
     mono: slint::SharedString,
     frost: bool,
     strength: f32,
+    /// Things move.
+    moves: bool,
     picture: Option<Image>,
     /// Of the monitors with a wallpaper of their own.
     others: Vec<(String, Image)>,
@@ -90,6 +93,42 @@ pub fn reload() {
     tick(true);
 }
 
+/// Someone waits for changes of the settings.
+static WATCHED: AtomicBool = AtomicBool::new(false);
+
+/// Windows tells when a file in the folder of the settings changes: every Delfin
+/// window has the new colours at once, and none has to look for them.
+fn watch() {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
+    use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+    let Some(dir) = dirs::config_dir().map(|d| d.join("delfin")) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::thread::Builder::new().name("delfin-settings".into()).spawn(move || unsafe {
+        let h = FindFirstChangeNotificationW(crate::shell::win::wide(&dir).as_ptr(), 0, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
+        if h == INVALID_HANDLE_VALUE {
+            return;
+        }
+        WATCHED.store(true, Ordering::Relaxed);
+        let mut seen = frost::config_time();
+        while WaitForSingleObject(h, INFINITE) == 0 {
+            // (Until it is written to its end.)
+            std::thread::sleep(Duration::from_millis(15));
+            if FindNextChangeNotification(h) == 0 {
+                break;
+            }
+            let now = frost::config_time();
+            if now != seen {
+                seen = now;
+                if slint::invoke_from_event_loop(reload).is_err() {
+                    break;
+                }
+            }
+        }
+        WATCHED.store(false, Ordering::Relaxed);
+    });
+}
+
 /// This program calls `window_moved` itself: no need to look where its windows are.
 pub fn still() {
     HUB.with(|h| h.borrow_mut().still = true);
@@ -134,6 +173,7 @@ where
         theme.set_mono(look.mono.clone());
         theme.set_corners(look.corners as i32);
         theme.set_strength(look.strength);
+        theme.set_quick(if look.moves { 110 } else { 0 });
         // Without a picture yet the plain colour stays: nothing flashes.
         let glass = (look.frost || self.always) && look.picture.is_some();
         if let (true, Some(p)) = (glass, &look.picture) {
@@ -213,6 +253,7 @@ where
             t.start(TimerMode::Repeated, QUICK, || tick(false));
             h.timer = Some(t);
             h.quick = true;
+            watch();
             // (The first window of the program: winit has asked for raw input by now.)
             frost::stop_raw_input();
         }
@@ -232,13 +273,15 @@ fn tick(now: bool) {
                 h.config_time = time;
                 let c = Config::load();
                 let (colours, strength) = (c.palette(), c.frost_strength as f32 / 100.0);
-                changed |= h.look.colours != colours || h.look.corners != c.corners || h.look.font != c.font_name() || h.look.mono != c.mono_name() || h.look.frost != c.frost || h.look.strength != strength;
+                changed |= h.look.colours != colours || h.look.corners != c.corners || h.look.font != c.font_name() || h.look.mono != c.mono_name() || h.look.frost != c.frost || h.look.strength != strength || h.look.moves != c.animations;
                 h.look.colours = colours;
                 h.look.corners = c.corners;
                 h.look.font = c.font_name().into();
                 h.look.mono = c.mono_name().into();
                 h.look.frost = c.frost;
                 h.look.strength = strength;
+                h.look.moves = c.animations;
+                crate::shell::motion::set(c.animations);
             }
         }
         match h.pending.as_ref().map(|rx| rx.try_recv()) {
@@ -274,6 +317,11 @@ fn tick(now: bool) {
             }
         }
         let quick = h.pending.is_some() || (wanted && !h.still);
+        // Nothing to look at: the settings say themselves when they change.
+        let asleep = !wanted && !quick && WATCHED.load(Ordering::Relaxed);
+        if let Some(t) = h.timer.as_ref().filter(|t| t.running() == asleep) {
+            if asleep { t.stop() } else { t.restart() }
+        }
         if quick != h.quick {
             h.quick = quick;
             if let Some(t) = &h.timer {

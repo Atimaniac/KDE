@@ -147,6 +147,7 @@ fn worker(state: Arc<Mutex<State>>, rx: Receiver<Cmd>) {
                 let mut fresh = fresh;
                 fresh.sort_by_key(|t| t.time);
                 st.fresh.extend(fresh);
+                super::win::pulse();
             }
         }
         // Every second, or at once after a removal.

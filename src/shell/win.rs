@@ -1296,7 +1296,37 @@ pub fn spawn_hotkeys(tx: Sender<Hotkey>) {
 
 /// A window came, went, came to the front or changed its title since the panel
 /// last listed them. Windows tells the shell (`tray` has the window that hears it).
-pub static WINDOWS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub static WINDOWS_DIRTY: Signal = Signal::new(true);
+
+/// What the shell does when something happened (set once).
+pub static PULSE: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Something happened: the shell looks at once, not at its next round.
+pub fn pulse() {
+    if let Some(f) = PULSE.get() {
+        f();
+    }
+}
+
+/// A flag that wakes the shell when it is raised.
+pub struct Signal(std::sync::atomic::AtomicBool);
+
+impl Signal {
+    pub const fn new(on: bool) -> Self {
+        Signal(std::sync::atomic::AtomicBool::new(on))
+    }
+
+    pub fn store(&self, on: bool, order: std::sync::atomic::Ordering) {
+        self.0.store(on, order);
+        if on {
+            pulse();
+        }
+    }
+
+    pub fn swap(&self, on: bool, order: std::sync::atomic::Ordering) -> bool {
+        self.0.swap(on, order)
+    }
+}
 
 /// Windows that changed their title or icon, or flash, since the panel last
 /// looked (Windows tells the shell): only these are asked for their icon again.
@@ -1576,8 +1606,7 @@ pub fn package_key_of_aumid(aumid: &str) -> Option<String> {
     Some(format!("{name}|{publisher}"))
 }
 
-/// Under Wine, which lacks some of what the tests look at.
-#[cfg(test)]
+/// Under Wine, which lacks some of what Windows has.
 pub fn wine() -> bool {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     unsafe { GetProcAddress(GetModuleHandleW(wide("ntdll.dll").as_ptr()), c"wine_get_version".as_ptr() as *const u8) }.is_some()

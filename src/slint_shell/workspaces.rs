@@ -296,8 +296,9 @@ impl View {
         let w = self.ui.window();
         w.set_position(slint::PhysicalPosition::new(m.rect[0], m.rect[1]));
         w.set_size(slint::PhysicalSize::new((m.rect[2] - m.rect[0]) as u32, (m.rect[3] - m.rect[1]) as u32));
+        crate::shell::motion::cross(Some(m.rect), || ());
         let _ = self.ui.show();
-        self.fly.shown();
+        self.fly.shown_at_once();
         if self.fly.hwnd != 0 {
             super::cosmic::bare(self.fly.hwnd, [m.rect[0], m.rect[1], m.rect[2] - m.rect[0], m.rect[3] - m.rect[1]]);
         }
@@ -307,11 +308,14 @@ impl View {
     }
 
     fn close(&mut self) {
+        if let Some(r) = win::rect_of(self.fly.hwnd).filter(|_| self.fly.open) {
+            crate::shell::motion::cross(Some(r), || ());
+        }
         for t in self.thumbs.drain(..).flatten() {
             win::thumb_unregister(t);
         }
         if self.fly.open {
-            self.fly.closing();
+            self.fly.closing_at_once();
             let _ = self.ui.hide();
         }
         self.windows.clear();

@@ -37,6 +37,7 @@ component Applet inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
     out property <bool> hovered: ta.has-hover;
+    out property <bool> down: ta.pressed;
     callback left();
     callback middle();
     callback right();
@@ -67,6 +68,7 @@ component Applet inherits Rectangle {
         width: root.width + 2 * root.reach;
         border-radius: Math.min(self.width / 2, self.height / 2, Theme.r-xl);
         background: ta.pressed ? Theme.pressed : (ta.has-hover || root.selected) ? Theme.hover : transparent;
+        animate background { duration: Theme.quick; }
     }
     ta := TouchArea {
         clicked => {
@@ -792,8 +794,9 @@ component DockIcon inherits Applet {
     if root.has-icon: Image {
         x: root.mini && root.has-picture ? (parent.width + root.size) / 2 - self.width : (parent.width - self.width) / 2;
         y: root.mini && root.has-picture ? (parent.height + root.size) / 2 - self.height : (parent.height - self.height) / 2;
-        width: root.mini ? root.size * (root.has-picture ? 0.3333 : 0.5) : root.size;
+        width: (root.mini ? root.size * (root.has-picture ? 0.3333 : 0.5) : root.size) * (root.down ? 0.86 : 1);
         height: self.width;
+        animate width { duration: Theme.quick; easing: ease-out; }
         source: root.icon;
         image-rendering: smooth;
     }
@@ -825,6 +828,8 @@ component DockIcon inherits Applet {
         height: root.side == 1 || root.side == 2 ? root.mark : root.dot;
         border-radius: root.dot / 2;
         background: root.selected ? Theme.accent : Theme.text;
+        animate background { duration: Theme.quick; }
+        animate width, height { duration: Theme.quick * 1.6; easing: ease-out; }
     }
 }
 

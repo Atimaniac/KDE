@@ -7,6 +7,7 @@
 use super::{apps, vdesk, MenuEntry, PanelMenu, Slot, State};
 use crate::i18n::{tr, trf};
 use crate::shell::startmenu::{self, Launch};
+use crate::shell::motion::{self, Edge};
 use crate::shell::{pins, win};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -32,6 +33,11 @@ pub enum Cmd {
     MoveToDesk(isize, usize),
 }
 
+/// Pop-ups come from where the panel is.
+pub fn from_bar() -> Edge {
+    if super::cosmic::layout().bar.side == 0 { Edge::Bottom } else { Edge::Top }
+}
+
 /// One window above the panel.
 pub struct Fly {
     title: &'static str,
@@ -40,18 +46,31 @@ pub struct Fly {
     pub shown_at: Instant,
     /// It was the window in front since it opened.
     had_focus: bool,
+    /// Where it came from, and goes to.
+    edge: Edge,
 }
 
 impl Fly {
     pub fn new(title: &'static str) -> Self {
-        Fly { title, hwnd: 0, open: false, shown_at: Instant::now(), had_focus: false }
+        Fly { title, hwnd: 0, open: false, shown_at: Instant::now(), had_focus: false, edge: Edge::Nowhere }
     }
 
     /// After `show()`: find the window, keep it off the taskbar, bring it to the front.
-    pub fn shown(&mut self) {
+    pub fn shown<T: ComponentHandle + 'static>(&mut self, ui: &T, edge: Edge) {
+        self.edge = edge;
+        self.shown_at_once();
+        motion::appear(ui, self.hwnd, self.title, edge);
+    }
+
+    /// The same without any movement.
+    pub fn shown_at_once(&mut self) {
         self.open = true;
         self.shown_at = Instant::now();
         // (Every time: its styles don't survive being hidden.)
+        self.settle();
+    }
+
+    fn settle(&mut self) {
         self.hwnd = win::find_window(self.title).filter(|&h| win::pid_of(h) == std::process::id()).unwrap_or(0);
         if self.hwnd != 0 {
             super::tool_window(self.hwnd, false);
@@ -62,13 +81,23 @@ impl Fly {
     }
 
     /// Before `hide()`.
-    pub fn closing(&mut self) {
+    pub fn closing(&mut self, window: &slint::Window) {
+        self.open = false;
+        motion::vanish(window, self.hwnd, self.edge);
+    }
+
+    /// The same without any movement.
+    pub fn closing_at_once(&mut self) {
         self.open = false;
     }
 
     /// Another window came to the front. A window Windows never let to the
     /// front stays (and asks again): it must not vanish as soon as it opens.
     pub fn lost_focus(&mut self) -> bool {
+        // (The first time Windows has it only now.)
+        if self.open && self.hwnd == 0 {
+            self.settle();
+        }
         if !self.open || self.hwnd == 0 || self.shown_at.elapsed() < Duration::from_millis(400) {
             return false;
         }
@@ -196,7 +225,7 @@ impl Flyouts {
 
     pub fn close_menu(&mut self) {
         if self.menu_fly.open {
-            self.menu_fly.closing();
+            self.menu_fly.closing(self.menu.window());
             let _ = self.menu.hide();
         }
     }
@@ -234,7 +263,7 @@ impl Flyouts {
         window.set_size(slint::LogicalSize::new(MENU_W, h));
         window.set_position(at.place(MENU_W, h, Some(at.x)));
         let _ = self.menu.show();
-        self.menu_fly.shown();
+        self.menu_fly.shown(&self.menu, Edge::Nowhere);
         self.menu.invoke_focus_keys();
     }
 

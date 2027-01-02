@@ -451,7 +451,7 @@ impl Applet {
         self.height = 0.0;
         self.show(&s, &mut x);
         let _ = self.ui.show();
-        self.fly.shown();
+        self.fly.shown(&self.ui, super::flyouts::from_bar());
         self.ui.invoke_focus_keys();
         // (Texts are only measured once it has a window.)
         self.fit();
@@ -461,7 +461,7 @@ impl Applet {
         if self.fly.open {
             bt::look(false);
             devices::WATCHED.store(false, std::sync::atomic::Ordering::Relaxed);
-            self.fly.closing();
+            self.fly.closing(self.ui.window());
             let _ = self.ui.hide();
             if let Some(s) = self.state.upgrade() {
                 if let Ok(s) = s.try_borrow() {

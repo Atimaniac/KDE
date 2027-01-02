@@ -212,6 +212,7 @@ component ToolButton inherits Rectangle {
     height: 30px;
     border-radius: 4px;
     background: !root.enabled ? transparent : ta.pressed ? Theme.pressed : root.on ? Theme.selected.with-alpha(0.45) : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
     opacity: root.enabled ? 1 : 0.4;
     accessible-role: button;
     accessible-label: root.tip;

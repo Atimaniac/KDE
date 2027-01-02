@@ -139,6 +139,19 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
   wywołań paska, a `asks()` mówi okienkom, że mają się otworzyć przy doku. Nowy aplet: także w `cells` i `acted`.
 - `dock_wings=` w `panel.ini` (przed programami; za programami). Ten sam aplet może być na pasku i na doku.
 
+## Ruch i oszczędność (runda 15)
+
+- Pomiar (`DELFIN_BENCH=1`, test `bench`): Slint rysuje cały dok w 0,1 ms, menedżer plików w 2,5 ms, ze szronem 5,8 ms. To nie on był wolny,
+  tylko odpytywanie: krok powłoki co 250 ms. Dlatego renderer programowy zostaje (GPU to sterownik w każdym procesie i dłuższy start).
+- `slint_shell/rounds.rs`: krok po sygnale (`win::pulse`, `win::Signal`), sam z siebie co 1 s, co 250 ms tylko gdy coś jest otwarte.
+  Nowe źródło zdarzeń musi wołać `win::pulse()`, inaczej czeka do sekundy.
+- `glass::watch`: okna same dowiadują się o zmianie `config.ini`; bez szronu ich zegar stoi.
+- `shell/motion.rs`: rusza się *obraz* okna (UpdateLayeredWindow, tylko miejsce i przezroczystość), nie okno. `appear`, `vanish`, `cross`
+  (przenikanie ekranu: motyw, tapeta, obszary). Po trzech zacinających się animacjach wyłącza się do restartu.
+- `DELFIN_SLOW=10` zwalnia animacje (do zdjęć), `DELFIN_LAPS=1` w kompilacji testowej pisze, ile trwają kroki. Przezroczystość widać pod Wine
+  tylko z `picom --backend xrender`. Pasek tytułu winecfg bywa pod oknem: to kolejność X11, dla Wine jest na wierzchu.
+- **Niesprawdzone na Windows:** ukrywanie przez DWMWA_CLOAK w czasie animacji, płynność, starszy komputer.
+
 ## Terminal i ostatnie pliki (runda 14)
 
 - `src/term/`: `vt.rs` (emulator xterm, testy z losowymi bajtami), `pty.rs` (ConPTY, wątki), `draw.rs` (GDI do własnego obrazu; linie i bloki

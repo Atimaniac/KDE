@@ -38,6 +38,7 @@ pub fn locked() -> bool {
 
 fn raise(bit: u32) {
     EVENTS.fetch_or(bit, Ordering::Relaxed);
+    super::win::pulse();
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

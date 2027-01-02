@@ -755,7 +755,7 @@ impl Settings {
     }
 
     fn use_wallpaper(&mut self, p: PathBuf) {
-        if sys::set_wallpaper(&p) {
+        if crate::shell::motion::cross(None, || sys::set_wallpaper(&p)) {
             self.wallpaper = Some(p);
             self.load_wallpaper();
             std::thread::spawn(crate::wall::tell_explorer);
@@ -825,6 +825,22 @@ impl Settings {
 
     /// Change the look in the settings file (as it is now) and tell the shell.
     fn change_look(&mut self, f: impl FnOnce(&mut Config)) {
+        let mut c = Config::load();
+        let before = c.clone();
+        f(&mut c);
+        let other = before.palette() != c.palette() || (before.corners, before.icons, &before.font, before.frost) != (c.corners, c.icons, &c.font, c.frost);
+        let save = || {
+            c.save();
+            crate::theme::notify_shell();
+            crate::glass::reload();
+        };
+        // The old colours fade away over the new ones, everywhere at once.
+        if other { crate::shell::motion::cross(None, save) } else { save() }
+        self.cached.look = c;
+    }
+
+    /// The same at once: while a colour or a slider is dragged.
+    fn change_look_now(&mut self, f: impl FnOnce(&mut Config)) {
         let mut c = Config::load();
         f(&mut c);
         c.save();
@@ -1859,6 +1875,7 @@ impl Settings {
             s.change_look(|c| c.dark = dark);
             sys::set_windows_light(!dark);
         });
+        b.switch(ico::SLIDERS, tr("Animations"), tr("Pop-ups, themes and workspaces come and go softly. Turned off by itself where it would stutter"), look.animations, |s, on| s.change_look(|c| c.animations = on));
         b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
         self.float_rows(b);
         let panel = &self.cached.panel;
@@ -1904,7 +1921,7 @@ impl Settings {
             b.slider(ico::SLIDERS, tr("Opacity"), tr("How much colour covers the glass"), look.frost_strength as i32, (0, 100), "%", |s, v, done| {
                 // Saved when the slider is let go, not on every step.
                 if done {
-                    s.change_look(|c| c.frost_strength = v as u8);
+                    s.change_look_now(|c| c.frost_strength = v as u8);
                 }
             });
         }

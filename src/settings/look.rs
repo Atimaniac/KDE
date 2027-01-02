@@ -264,7 +264,7 @@ impl Settings {
                 ..Default::default()
             };
             b.push(r, move |s, e| {
-                let set = |s: &mut Settings, v: Option<u32>| s.change_look(|c| *get(&mut c.own[c.dark as usize]) = v);
+                let set = |s: &mut Settings, v: Option<u32>| s.change_look_now(|c| *get(&mut c.own[c.dark as usize]) = v);
                 match e {
                     Ev::Click => s.look.open = if s.look.open == i + 1 { 0 } else { i + 1 },
                     Ev::Colour(v) => set(s, Some(v)),

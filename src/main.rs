@@ -3,6 +3,8 @@
 
 #[cfg(windows)]
 mod archive;
+#[cfg(all(test, windows))]
+mod bench;
 #[cfg(windows)]
 mod calc;
 mod config;
@@ -19,6 +21,8 @@ mod fast;
 mod filetypes;
 mod fsops;
 mod i18n;
+#[cfg(windows)]
+mod laps;
 mod fileicons;
 #[cfg(windows)]
 mod frost;

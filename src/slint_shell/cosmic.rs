@@ -753,11 +753,11 @@ impl Menus {
 
     pub fn close(&mut self) {
         if self.fly.open {
-            self.fly.closing();
+            self.fly.closing(self.launcher.window());
             let _ = self.launcher.hide();
         }
         if self.lib_fly.open {
-            self.lib_fly.closing();
+            self.lib_fly.closing(self.library.window());
             let _ = self.library.hide();
         }
     }
@@ -803,7 +803,7 @@ impl Menus {
         w.set_position(pos);
         w.set_size(size);
         let _ = self.launcher.show();
-        self.fly.shown();
+        self.fly.shown(&self.launcher, super::flyouts::from_bar());
         self.launcher.invoke_focus_search();
     }
 
@@ -825,7 +825,7 @@ impl Menus {
         w.set_position(pos);
         w.set_size(size);
         let _ = self.library.show();
-        self.lib_fly.shown();
+        self.lib_fly.shown(&self.library, super::flyouts::from_bar());
         self.library.invoke_focus_search();
     }
 

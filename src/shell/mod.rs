@@ -3,6 +3,7 @@
 //! looks is in `slint_shell`.
 
 pub(crate) mod anim;
+pub(crate) mod motion;
 pub(crate) mod appfolders;
 pub(crate) mod audio;
 pub(crate) mod bt;
