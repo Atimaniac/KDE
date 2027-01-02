@@ -707,6 +707,7 @@ fn sampler(out: Arc<Mutex<Snapshot>>) {
         };
         *out.lock().unwrap_or_else(|p| p.into_inner()) = snap;
         SNAPSHOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::pace::nudge();
         first = false;
         // Wait in short steps so a new update speed (or un-pausing) applies at once.
         let waited = Instant::now();

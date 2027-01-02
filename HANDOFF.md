@@ -139,6 +139,15 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
   wywołań paska, a `asks()` mówi okienkom, że mają się otworzyć przy doku. Nowy aplet: także w `cells` i `acted`.
 - `dock_wings=` w `panel.ini` (przed programami; za programami). Ten sam aplet może być na pasku i na doku.
 
+## Przegląd (runda 16)
+
+- Ustawienia zapisuje `config::write_whole` (plik obok i zamiana nazwy). Wcześniej program czytający w trakcie zapisu dostawał pusty plik,
+  brał wartości domyślne i mógł je zapisać. Nie używać `fs::write` dla plików, które czyta inny proces.
+- `pace.rs`: zegary okien zwalniają, gdy nic się nie dzieje; wątek, który coś skończył, woła `pace::nudge()`.
+- `plug.rs`: o podłączeniu urządzenia mówi Windows (`CM_Register_Notification`). Menedżer plików pytał co 3 s wszystkie dyski (budził uśpione).
+- Terminal: dwa obrazy na zmianę, przerysowane tylko zmienione wiersze (`DELFIN_BENCH=1`, test `speed`).
+- **Niesprawdzone na Windows:** powiadomienia o urządzeniach (Wine ich nie daje, tam jest odpytywanie co 6 s).
+
 ## Ruch i oszczędność (runda 15)
 
 - Pomiar (`DELFIN_BENCH=1`, test `bench`): Slint rysuje cały dok w 0,1 ms, menedżer plików w 2,5 ms, ze szronem 5,8 ms. To nie on był wolny,

@@ -125,7 +125,7 @@ pub fn save(pins: &[Pin]) {
             Launch::Cmd(c) => format!("C\t{}\t{}\n", p.name, c),
         })
         .collect();
-    let _ = std::fs::write(f, text);
+    let _ = crate::config::write_whole(&f, text.as_bytes());
 }
 
 /// Add a program to the pins file from outside the shell (file manager).

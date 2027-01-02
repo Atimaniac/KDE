@@ -337,7 +337,7 @@ fn save_positions(st: &mut State) {
         let _ = std::fs::create_dir_all(d);
     }
     let text: String = st.items.iter().zip(&st.cells).map(|(it, (c, r))| format!("{c}\t{r}\t{}\n", key_of(it))).collect();
-    let _ = std::fs::write(f, text);
+    let _ = crate::config::write_whole(&f, text.as_bytes());
 }
 
 /// Give every item a cell: its remembered one when that is on the screen and

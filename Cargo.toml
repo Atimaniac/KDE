@@ -1,6 +1,6 @@
 [package]
 name = "delfin"
-version = "0.15.0"
+version = "0.15.1"
 edition = "2021"
 description = "The COSMIC desktop for Windows: shell, file manager and settings, written in Rust"
 
@@ -88,7 +88,9 @@ windows-sys = { version = "0.59", features = [
 ] }
 
 [profile.release]
-opt-level = 3
+# Measured (src/bench.rs): as quick as 3, and the file is a fifth smaller, since most of it is
+# the windows, which run once. What they are drawn with stays at 3.
+opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
@@ -100,3 +102,6 @@ opt-level = 2
 [build-dependencies]
 winresource = "0.1"
 slint-build = "1.19"
+
+[profile.release.package."*"]
+opt-level = 3

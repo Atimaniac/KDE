@@ -112,7 +112,7 @@ impl Walls {
     pub fn save(&self) {
         if let Some(f) = Self::file() {
             let _ = f.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(f, self.write());
+            let _ = crate::config::write_whole(&f, self.write().as_bytes());
         }
     }
 

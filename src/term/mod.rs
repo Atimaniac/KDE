@@ -405,7 +405,10 @@ impl App {
         for (i, (n, r)) in panes.into_iter().enumerate() {
             if i < self.rows.row_count() {
                 let row = self.row(n, r);
-                self.rows.set_row_data(i, row);
+                // (Nothing new to see: the window isn't drawn again.)
+                if self.rows.row_data(i).as_ref() != Some(&row) {
+                    self.rows.set_row_data(i, row);
+                }
             }
         }
         // Those that aren't seen: nothing to draw, but what comes next is told again.

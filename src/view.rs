@@ -8,7 +8,7 @@
 
 use crate::i18n::{tr, trf};
 use crate::ui::{Viewer, ViewerText};
-use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
+use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer, Timer};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -247,6 +247,7 @@ impl View {
         std::thread::spawn(move || {
             let r = read(&p);
             let _ = tx.send((p, r));
+            crate::pace::nudge();
         });
     }
 
@@ -478,10 +479,9 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
         }
     });
 
-    let poll = Timer::default();
     let v = view.clone();
-    poll.start(TimerMode::Repeated, Duration::from_millis(15), move || {
-        let mut v = v.borrow_mut();
+    let poll = crate::pace::start(15, 150, move || {
+        let Ok(mut v) = v.try_borrow_mut() else { return true };
         let mut any = false;
         while let Ok((p, r)) = rx.try_recv() {
             v.asked.retain(|q| *q != p);
@@ -496,6 +496,8 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
             v.note_until = None;
             v.ui.set_note("".into());
         }
+        // (A moving picture.)
+        v.next_frame.is_some()
     });
 
     view.borrow_mut().go(at);

@@ -106,15 +106,13 @@ fn phones_now() -> Vec<Phone> {
 
 pub fn start() {
     let _ = std::thread::Builder::new().name("delfin-devices".into()).spawn(|| {
+        let mut plugs = crate::plug::Plugs::new();
         let mut first = true;
-        let mut mask = 0;
         let mut asked: Option<Instant> = None;
         // (Windows says more than once that something changed, and too early.)
         let mut again: Option<Instant> = None;
         loop {
-            let m = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
-            if usb::CHANGED.swap(false, Ordering::Relaxed) || m != mask {
-                mask = m;
+            if usb::CHANGED.swap(false, Ordering::Relaxed) {
                 again = Some(Instant::now() + Duration::from_secs(4));
                 asked = None;
             }
@@ -142,7 +140,9 @@ pub fn start() {
                 drop(n);
                 first = false;
             }
-            std::thread::sleep(Duration::from_millis(700));
+            if plugs.wait(Duration::from_millis(1500)) {
+                asked = None;
+            }
         }
     });
 }

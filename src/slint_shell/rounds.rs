@@ -45,7 +45,7 @@ fn pulse() {
         return WITHIN.set((true, true));
     }
     if !ASKED.swap(true, Ordering::AcqRel) {
-        let _ = slint::invoke_from_event_loop(|| {
+        let told = slint::invoke_from_event_loop(|| {
             let t = ROUNDS.with(|r| r.try_borrow_mut().ok()?.as_mut().map(|r| {
                 r.burst = if r.told.elapsed() > Duration::from_secs(1) { 0 } else { r.burst + 1 };
                 r.told = Instant::now();
@@ -53,6 +53,9 @@ fn pulse() {
             }));
             Timer::single_shot(t.unwrap_or(SOON), round);
         });
+        if told.is_err() {
+            ASKED.store(false, Ordering::Release);
+        }
     }
 }
 

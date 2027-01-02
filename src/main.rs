@@ -36,6 +36,8 @@ mod props;
 mod pick;
 mod platform;
 #[cfg(windows)]
+mod plug;
+#[cfg(windows)]
 mod popup;
 #[cfg(windows)]
 mod recent;
@@ -66,6 +68,7 @@ mod dragdrop;
 mod nativemenu;
 #[cfg(windows)]
 mod paint;
+mod pace;
 mod palette;
 #[cfg(windows)]
 mod themes;

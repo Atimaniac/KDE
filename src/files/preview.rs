@@ -41,6 +41,7 @@ impl Previews {
             std::thread::spawn(move || {
                 let i = look(&p);
                 let _ = tx.send((p, i));
+                crate::pace::nudge();
             });
         }
         true
@@ -58,9 +59,26 @@ impl Previews {
     }
 }
 
+#[cfg(windows)]
+fn in_the_cloud(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
+    m.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+
+#[cfg(not(windows))]
+fn in_the_cloud(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 fn look(p: &Path) -> Inside {
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let size = std::fs::metadata(p).map_or(0, |m| m.len());
+    let m = std::fs::metadata(p).ok();
+    // (Only in the cloud so far: to look at it would be to download it.)
+    if m.as_ref().is_some_and(in_the_cloud) {
+        return Inside::Nothing;
+    }
+    let size = m.map_or(0, |m| m.len());
     if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "jfif" | "gif" | "bmp" | "webp" | "ico" | "tif" | "tiff") {
         let small = (size < 60 << 20).then(|| crate::settings::sys::load_image(p, 480)).flatten();
         return small.map_or(Inside::Nothing, |(w, h, px)| Inside::Picture(w, h, px));

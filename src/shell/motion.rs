@@ -89,6 +89,9 @@ struct Running {
     ghost: HWND,
     start: Instant,
     frames: u32,
+    /// How well it is seen now, 0 to 1.
+    seen: f32,
+    at_start: f32,
 }
 
 /// Fast at first, then it settles: 0 to 1.
@@ -100,6 +103,11 @@ fn ease(t: f32) -> f32 {
 fn step(comes: bool, off: i32, t: f32) -> (i32, u8) {
     let e = if comes { ease(t) } else { 1.0 - ease(t) };
     ((off as f32 * (1.0 - e)).round() as i32, (e * 255.0).round() as u8)
+}
+
+/// The other way round: after what part of its time is it seen so well?
+fn when(comes: bool, seen: f32) -> f32 {
+    1.0 - (if comes { 1.0 - seen } else { seen }).clamp(0.0, 1.0).cbrt()
 }
 
 fn engine() -> &'static Sender<Move> {
@@ -119,14 +127,16 @@ unsafe fn run(rx: Receiver<Move>) {
         // Asleep until there is something to move.
         if all.is_empty() {
             let Ok(m) = rx.recv() else { return };
-            all.extend(begin(m));
+            all.extend(begin(m, None));
         }
         loop {
             match rx.try_recv() {
                 Ok(m) => {
                     // The same window again, or the screen: only the new picture counts.
                     let (of, old) = (m.of, all.len());
-                    all.extend(begin(m));
+                    // (A pop-up that turns round halfway goes on from there.)
+                    let seen = all.iter().find(|r| of != 0 && r.m.of == of).map(|r| r.seen);
+                    all.extend(begin(m, seen));
                     let mut i = 0;
                     all.retain(|r| {
                         i += 1;
@@ -149,7 +159,7 @@ unsafe fn run(rx: Receiver<Move>) {
             if t < 1.0 {
                 if gone >= r.m.wait || r.m.of == 0 {
                     frame(r, t.max(0.0));
-                    r.frames += 1;
+                    r.frames += (gone >= r.m.wait) as u32;
                 }
                 i += 1;
                 continue;
@@ -165,9 +175,12 @@ unsafe fn run(rx: Receiver<Move>) {
             }
             DestroyWindow(r.ghost);
             // Fewer than 24 a second isn't movement.
-            let poor = r.frames as f32 / r.m.time.as_secs_f32() < 24.0 && slow() == 1;
+            let whole = r.at_start == 0.0;
+            let poor = whole && r.frames as f32 / r.m.time.as_secs_f32() < 24.0 && slow() == 1;
             let n = POOR.load(Ordering::Relaxed);
-            POOR.store(if poor { n.saturating_add(1) } else { 0 }, Ordering::Relaxed);
+            if whole {
+                POOR.store(if poor { n.saturating_add(1) } else { 0 }, Ordering::Relaxed);
+            }
             if poor && n == 2 {
                 super::shell_log("animations stutter here: no more of them until the next start");
             }
@@ -190,25 +203,29 @@ unsafe fn wait_frame() {
     }
 }
 
-unsafe fn begin(m: Move) -> Option<Running> {
+unsafe fn begin(m: Move, seen: Option<f32>) -> Option<Running> {
     let s = &m.shot.0;
     let ghost = ghost_window(RECT { left: m.at[0], top: m.at[1], right: m.at[0] + s.w, bottom: m.at[1] + s.h });
     if ghost.is_null() {
         veil(m.of, false);
         return None;
     }
-    let mut r = Running { painter: Painter::new(ghost), ghost, m, start: Instant::now(), frames: 0 };
-    frame(&mut r, 0.0);
+    let mut r = Running { painter: Painter::new(ghost), ghost, m, start: Instant::now(), frames: 0, seen: 0.0, at_start: 0.0 };
+    let from = seen.map_or(0.0, |s| when(r.m.comes, s));
+    r.at_start = from;
+    frame(&mut r, from);
     ShowWindow(ghost, SW_SHOWNOACTIVATE);
     if let Some(tx) = r.m.ready.take() {
         let _ = tx.send(());
     }
-    r.start = Instant::now();
+    let now = Instant::now();
+    r.start = now.checked_sub(r.m.time.mul_f32(from)).unwrap_or(now);
     Some(r)
 }
 
 unsafe fn frame(r: &mut Running, t: f32) {
     let (off, alpha) = step(r.m.comes, r.m.off, t);
+    r.seen = alpha as f32 / 255.0;
     let (s, [x, y]) = (&r.m.shot.0, r.m.at);
     // (The panel and others put themselves on top when they change: not over this.)
     if r.m.of == 0 && !GetWindow(r.ghost, GW_HWNDPREV).is_null() {
@@ -342,6 +359,11 @@ mod tests {
     fn comes_and_goes() {
         assert_eq!((step(true, -10, 0.0), step(true, -10, 1.0)), ((-10, 0), (0, 255)));
         assert_eq!((step(false, 10, 0.0), step(false, 10, 1.0)), ((0, 255), (10, 0)));
+        for comes in [true, false] {
+            for s in [0.0, 0.3, 0.8, 1.0] {
+                assert!((step(comes, 0, when(comes, s)).1 as f32 / 255.0 - s).abs() < 0.01);
+            }
+        }
         let mut last = 0;
         for i in 0..=20 {
             let a = step(true, 0, i as f32 / 20.0).1;

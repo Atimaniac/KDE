@@ -44,6 +44,7 @@ impl Icons {
                     if tx.send((key, px)).is_err() {
                         break;
                     }
+                    crate::pace::nudge();
                 }
             })
             .ok();

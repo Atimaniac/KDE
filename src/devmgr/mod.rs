@@ -7,7 +7,7 @@ pub(crate) mod sys;
 
 use crate::i18n::{tr, trf};
 use crate::ui::{DevRow, DevText, DeviceManager, Info};
-use slint::{ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -161,6 +161,7 @@ impl DevMgr {
                 s.busy = false;
                 s.result = Some((ok, msg));
             }
+            crate::pace::nudge();
             let _ = refresh.send(all);
         });
     }
@@ -434,6 +435,7 @@ fn spawn_reader(shared: Arc<Mutex<Shared>>) -> Sender<bool> {
                     if first || key != last_key {
                         last_key = key;
                         st.version += 1;
+                        crate::pace::nudge();
                     }
                 }
                 match rx.recv_timeout(Duration::from_secs(4)) {
@@ -592,9 +594,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let tick = Timer::default();
     let d = dm.clone();
-    tick.start(TimerMode::Repeated, Duration::from_millis(200), move || d.borrow_mut().tick());
+    let tick = crate::pace::start(200, 500, move || {
+        if let Ok(mut d) = d.try_borrow_mut() {
+            d.tick();
+        }
+        false
+    });
 
     ui.window().set_size(slint::LogicalSize::new(1040.0, 680.0));
     crate::ui::centre(ui.window(), 1040.0, 680.0);

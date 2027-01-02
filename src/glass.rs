@@ -98,7 +98,7 @@ static WATCHED: AtomicBool = AtomicBool::new(false);
 
 /// Windows tells when a file in the folder of the settings changes: every Delfin
 /// window has the new colours at once, and none has to look for them.
-fn watch() {
+fn watch(mut seen: Option<SystemTime>) {
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
     use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
@@ -110,22 +110,22 @@ fn watch() {
             return;
         }
         WATCHED.store(true, Ordering::Relaxed);
-        let mut seen = frost::config_time();
-        while WaitForSingleObject(h, INFINITE) == 0 {
-            // (Until it is written to its end.)
-            std::thread::sleep(Duration::from_millis(15));
-            if FindNextChangeNotification(h) == 0 {
-                break;
-            }
+        // (Once before the first wait: it may have changed since it was read.)
+        loop {
             let now = frost::config_time();
             if now != seen {
                 seen = now;
-                if slint::invoke_from_event_loop(reload).is_err() {
-                    break;
-                }
+                let _ = slint::invoke_from_event_loop(reload);
             }
+            if WaitForSingleObject(h, INFINITE) != 0 || FindNextChangeNotification(h) == 0 {
+                break;
+            }
+            // (A save is more than one change.)
+            std::thread::sleep(Duration::from_millis(5));
         }
+        // Then the windows look for themselves again.
         WATCHED.store(false, Ordering::Relaxed);
+        let _ = slint::invoke_from_event_loop(reload);
     });
 }
 
@@ -253,7 +253,7 @@ where
             t.start(TimerMode::Repeated, QUICK, || tick(false));
             h.timer = Some(t);
             h.quick = true;
-            watch();
+            watch(h.config_time);
             // (The first window of the program: winit has asked for raw input by now.)
             frost::stop_raw_input();
         }
@@ -272,16 +272,17 @@ fn tick(now: bool) {
             if h.config_time != time || h.config_time.is_none() {
                 h.config_time = time;
                 let c = Config::load();
+                crate::shell::motion::set(c.animations);
+                let moves = crate::shell::motion::on();
                 let (colours, strength) = (c.palette(), c.frost_strength as f32 / 100.0);
-                changed |= h.look.colours != colours || h.look.corners != c.corners || h.look.font != c.font_name() || h.look.mono != c.mono_name() || h.look.frost != c.frost || h.look.strength != strength || h.look.moves != c.animations;
+                changed |= h.look.colours != colours || h.look.corners != c.corners || h.look.font != c.font_name() || h.look.mono != c.mono_name() || h.look.frost != c.frost || h.look.strength != strength || h.look.moves != moves;
                 h.look.colours = colours;
                 h.look.corners = c.corners;
                 h.look.font = c.font_name().into();
                 h.look.mono = c.mono_name().into();
                 h.look.frost = c.frost;
                 h.look.strength = strength;
-                h.look.moves = c.animations;
-                crate::shell::motion::set(c.animations);
+                h.look.moves = moves;
             }
         }
         match h.pending.as_ref().map(|rx| rx.try_recv()) {

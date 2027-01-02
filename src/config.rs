@@ -256,8 +256,31 @@ impl Config {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let _ = fs::write(path, s);
+        let _ = write_whole(&path, s.as_bytes());
     }
+}
+
+/// Write a file so that whoever reads it meanwhile gets the old one or the new one,
+/// never half of it: a program that read half would take the rest for the usual settings
+/// and, when it saved next, write them over yours.
+pub fn write_whole(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}-{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let tmp = path.with_file_name(name);
+    let mut done = fs::write(&tmp, data);
+    if done.is_ok() {
+        // (A virus scanner may hold the old one for a moment.)
+        for _ in 0..8 {
+            done = fs::rename(&tmp, path);
+            if done.is_ok() {
+                return done;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    done.or_else(|_| fs::write(path, data))
 }
 
 /// COSMIC's accent colours: what they are called, in dark mode, in light mode.

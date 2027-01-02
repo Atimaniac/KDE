@@ -22,7 +22,7 @@ use crate::shell::quick;
 use crate::taskmgr::sys::{fmt_bytes, StartupItem};
 use crate::ui::{SetPicture, SetRow, SetText, SettingsWindow, SideRow};
 use rows::{as_text, Act, Ev, Lists, Rows};
-use slint::{Color, ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel};
+use slint::{Color, ComponentHandle, Image, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -45,6 +45,7 @@ fn spawn<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Slot<T> {
         unsafe { windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0x2) };
         let v = f();
         *s.lock().unwrap_or_else(|p| p.into_inner()) = Some(v);
+        crate::pace::nudge();
     });
     slot
 }
@@ -785,6 +786,8 @@ impl Settings {
                 }
                 Err(e) => w.error = Some(e),
             }
+            drop(w);
+            crate::pace::nudge();
         });
     }
 
@@ -806,7 +809,9 @@ impl Settings {
                 Err(u32::MAX) => (tr("Administrator rights are needed.").to_string(), true),
                 Err(c) => (trf("Some updates could not be installed (code {}).", &[&c]), true),
             };
+            drop(w);
             toasts.lock().unwrap_or_else(|p| p.into_inner()).push(msg);
+            crate::pace::nudge();
         });
     }
 
@@ -820,6 +825,7 @@ impl Settings {
                 toasts.lock().unwrap_or_else(|p| p.into_inner()).push((msg, bad));
             }
             reload.lock().unwrap_or_else(|p| p.into_inner()).insert(page);
+            crate::pace::nudge();
         });
     }
 
@@ -2437,9 +2443,15 @@ pub fn run(page: Option<String>) -> Result<(), slint::PlatformError> {
     ui.on_to_parent(move || act(&s, |s| s.go(s.page.parent())));
 
     // What changes by itself: background work, the clock, sound, countdowns.
-    let tick = Timer::default();
+    // (Once a second; when something is done in the background, at once.)
     let s = set.clone();
-    tick.start(TimerMode::Repeated, Duration::from_millis(250), move || act(&s, |_| ()));
+    let tick = crate::pace::start(250, 1000, move || {
+        // (Nobody sees it.)
+        if !s.try_borrow().is_ok_and(|s| s.ui.window().is_minimized()) {
+            act(&s, |_| ());
+        }
+        false
+    });
 
     ui.window().set_size(slint::LogicalSize::new(1120.0, 760.0));
     crate::ui::centre(ui.window(), 1120.0, 760.0);

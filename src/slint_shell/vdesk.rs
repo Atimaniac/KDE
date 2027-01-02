@@ -188,7 +188,7 @@ impl Desks {
             let _ = std::fs::create_dir_all(d);
         }
         let text: Vec<String> = self.hidden.iter().map(|h| h.to_string()).collect();
-        let _ = std::fs::write(f, text.join("\n"));
+        let _ = crate::config::write_whole(&f, text.join("\n").as_bytes());
     }
 
     /// New windows go to the desktop you are on; closed ones are forgotten.

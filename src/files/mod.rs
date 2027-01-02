@@ -19,7 +19,7 @@ use crate::{dragdrop, filetypes, nativemenu, shellops};
 use look::Icons;
 use pane::{Grid, Pane};
 use slint::platform::Key;
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -224,6 +224,7 @@ fn watch_plugs() -> std::sync::mpsc::Receiver<Vec<(String, PathBuf)>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut last: Option<(Vec<PathBuf>, Vec<(String, PathBuf)>)> = None;
+        let mut plugs = crate::plug::Plugs::new();
         loop {
             let drives: Vec<PathBuf> = platform::drives().into_iter().map(|d| d.root).collect();
             let now = (drives, crate::device::portable());
@@ -232,8 +233,9 @@ fn watch_plugs() -> std::sync::mpsc::Receiver<Vec<(String, PathBuf)>> {
                     return;
                 }
                 last = Some(now);
+                crate::pace::nudge();
             }
-            std::thread::sleep(Duration::from_secs(3));
+            while !plugs.wait(Duration::from_secs(3)) {}
         }
     });
     rx
@@ -393,6 +395,7 @@ impl Files {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(f());
+            crate::pace::nudge();
         });
     }
 
@@ -1428,7 +1431,12 @@ impl Files {
 
     // ------------------------------------------------------------- showing
 
-    /// Every 60 ms: what finished on other threads, and what runs out with time.
+    /// Something goes on that is looked at often.
+    fn busy(&self) -> bool {
+        self.jobs > 0 || self.cfg != self.saved_cfg || !self.dnd_ready || self.tabs[self.cur].panes.iter().any(|p| p.loading.is_some())
+    }
+
+    /// Every 60 ms (four times a second while nothing goes on): what finished on other threads, and what runs out with time.
     /// True when something to show changed.
     fn tick(&mut self) -> bool {
         let mut changed = self.icons.poll();
@@ -2048,13 +2056,13 @@ pub fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     });
 
     act(&files, |_| ());
-    let tick = Timer::default();
     let f = files.clone();
-    tick.start(TimerMode::Repeated, Duration::from_millis(60), move || {
-        let changed = f.try_borrow_mut().is_ok_and(|mut s| s.tick());
+    let tick = crate::pace::start(60, 250, move || {
+        let Some((changed, busy)) = f.try_borrow_mut().ok().map(|mut s| (s.tick(), s.busy())) else { return true };
         if changed {
             act(&f, |_| ());
         }
+        changed || busy
     });
 
     ui.window().set_size(slint::LogicalSize::new(1180.0, 740.0));

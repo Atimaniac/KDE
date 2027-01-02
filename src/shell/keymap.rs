@@ -244,7 +244,7 @@ impl Shortcuts {
         if let Some(d) = f.parent() {
             std::fs::create_dir_all(d)?;
         }
-        std::fs::write(f, self.write())
+        crate::config::write_whole(&f, self.write().as_bytes())
     }
 
     pub fn keys(&self, a: &Action) -> Vec<Chord> {

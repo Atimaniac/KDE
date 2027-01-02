@@ -6,7 +6,7 @@ pub(crate) mod sys;
 
 use crate::i18n::{tr, trf};
 use crate::ui::{Info, PerfTile, StartupRow, TableCol, TableRow, TaskManager, TmText};
-use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{Color, ComponentHandle, Image, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -1103,9 +1103,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let t = tm.clone();
     ui.on_run_answered(move |ok| t.borrow_mut().run_answered(ok));
 
-    let tick = Timer::default();
     let t = tm.clone();
-    tick.start(TimerMode::Repeated, Duration::from_millis(100), move || t.borrow_mut().tick());
+    let tick = crate::pace::start(100, 500, move || {
+        if let Ok(mut t) = t.try_borrow_mut() {
+            t.tick();
+        }
+        false
+    });
 
     ui.window().set_size(slint::LogicalSize::new(1080.0, 720.0));
     crate::ui::centre(ui.window(), 1080.0, 720.0);

@@ -74,6 +74,7 @@ impl Settings {
                 std::thread::spawn(move || {
                     let r = winget::work(what, &p);
                     *done.lock().unwrap_or_else(|x| x.into_inner()) = Some(r);
+                    crate::pace::nudge();
                 });
             }
         }

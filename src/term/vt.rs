@@ -13,7 +13,8 @@ pub enum Ink {
     Usual,
     /// One of the 16 of the theme, or of xterm's 256.
     Number(u8),
-    Rgb(u32),
+    /// (Three bytes, not one number: a cell is a third smaller, and there are a million of them.)
+    Rgb([u8; 3]),
 }
 
 pub const BOLD: u8 = 1;
@@ -250,7 +251,13 @@ impl Term {
         self.tabs = stops(w);
     }
 
-    fn remember(&mut self, l: Line) {
+    fn remember(&mut self, mut l: Line) {
+        // (Its empty end isn't kept: ten thousand lines would be thirty megabytes of nothing.)
+        if !l.goes_on {
+            let n = l.cells.iter().rposition(|c| *c != Cell::default()).map_or(0, |i| i + 1);
+            l.cells.truncate(n);
+            l.cells.shrink_to_fit();
+        }
         if self.history.len() == HISTORY {
             self.history.pop_front();
             self.dropped += 1;
@@ -815,7 +822,7 @@ fn colour(v: &[u32], subs: &[bool]) -> (Option<Ink>, usize) {
         Some(2) => {
             // (With colons there may be the number of a colour space first.)
             let from = if subs.get(1) == Some(&true) && subs.iter().skip(1).take_while(|s| **s).count() >= 4 { 2 } else { 1 };
-            let c = v.get(from..from + 3).map(|c| Ink::Rgb(byte(c[0]) << 16 | byte(c[1]) << 8 | byte(c[2])));
+            let c = v.get(from..from + 3).map(|c| Ink::Rgb([c[0], c[1], c[2]].map(|n| byte(n) as u8)));
             (c, from + 3)
         }
         _ => (None, 0),
@@ -885,6 +892,8 @@ mod tests {
         assert_eq!((rows(&t), t.cursor(), t.past()), (vec!["3".to_string(), "4".to_string()], (1, 1), 2));
         t.feed(b"\x1b[3J");
         assert_eq!((t.past(), t.dropped), (0, 2));
+        let t = term(200, 1, "abc\r\n\x1b[41m \x1b[m\r\n");
+        assert_eq!((t.history[0].cells.len(), t.history[1].cells.len()), (3, 1), "only what is in it");
     }
 
     #[test]
@@ -916,8 +925,8 @@ mod tests {
         let t = term(20, 1, "\x1b[1;31ma\x1b[38;5;200mb\x1b[38;2;1;2;3mc\x1b[48:2::4:5:6md\x1b[0;4:3me\x1b[24;7mf\x1b[mg\x1b[97;102mh");
         let c = &t.screen[0].cells;
         assert_eq!((c[0].fg, c[0].look), (Ink::Number(1), BOLD));
-        assert_eq!((c[1].fg, c[2].fg), (Ink::Number(200), Ink::Rgb(0x010203)));
-        assert_eq!((c[3].bg, c[3].look), (Ink::Rgb(0x040506), BOLD));
+        assert_eq!((c[1].fg, c[2].fg), (Ink::Number(200), Ink::Rgb([1, 2, 3])));
+        assert_eq!((c[3].bg, c[3].look), (Ink::Rgb([4, 5, 6]), BOLD));
         assert_eq!((c[4].look, c[5].look, c[4].bg), (UNDER, INVERSE, Ink::Usual));
         assert_eq!(c[6], Cell { c: 'g', ..Cell::default() });
         assert_eq!((c[7].fg, c[7].bg), (Ink::Number(15), Ink::Number(10)));

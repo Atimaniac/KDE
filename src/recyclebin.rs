@@ -4,13 +4,12 @@
 
 use crate::i18n::{tr, trf};
 use crate::ui::{BinRow, BinText, RecycleBin};
-use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Duration;
 use trash::TrashItem;
 
 struct Row {
@@ -88,6 +87,7 @@ impl Bin {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Listed(list()));
+            crate::pace::nudge();
         });
     }
 
@@ -97,7 +97,9 @@ impl Bin {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Done(f()));
+            crate::pace::nudge();
             let _ = tx.send(Msg::Listed(list()));
+            crate::pace::nudge();
         });
     }
 
@@ -333,12 +335,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
     });
 
     // What the worker threads finished.
-    let poll = Timer::default();
     let b = bin.clone();
-    poll.start(TimerMode::Repeated, Duration::from_millis(80), move || {
+    let poll = crate::pace::start(100, 500, move || {
         while let Ok(m) = rx.try_recv() {
             b.borrow_mut().receive(m);
         }
+        false
     });
 
     bin.borrow_mut().reload();

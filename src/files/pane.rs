@@ -170,12 +170,15 @@ impl Pane {
                 let part = tx.clone();
                 let entries = crate::device::list_with(&dir, &mut |found| {
                     let _ = part.send(Loaded { seq, entries: Ok(found.to_vec()), space: None });
+                    crate::pace::nudge();
                 });
                 let _ = tx.send(Loaded { seq, entries, space: None });
+                crate::pace::nudge();
                 return;
             }
             if crate::recent::is_root(&dir) {
                 let _ = tx.send(Loaded { seq, entries: Ok(crate::recent::list()), space: None });
+                crate::pace::nudge();
                 return;
             }
             // An archive, or a folder in one.
@@ -186,6 +189,7 @@ impl Pane {
                 None => fsops::list_dir(&dir).map_err(|e| e.to_string()),
             };
             let _ = tx.send(Loaded { seq, entries, space });
+            crate::pace::nudge();
         });
         let deadline = Instant::now() + LOAD_WAIT;
         loop {

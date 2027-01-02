@@ -49,7 +49,7 @@ impl Colours {
         let pick = |i: Ink, usual: u32| match i {
             Ink::Usual => usual,
             Ink::Number(n) => self.of(n),
-            Ink::Rgb(c) => c,
+            Ink::Rgb([r, g, b]) => (r as u32) << 16 | (g as u32) << 8 | b as u32,
         };
         let (mut fg, mut bg) = (pick(c.fg, self.text), pick(c.bg, self.bg));
         // White on the light theme, black on the dark one: programs don't know which it is.
@@ -146,6 +146,10 @@ pub struct Canvas {
     /// What is on it.
     rows: Vec<(Vec<Spot>, Option<Here>)>,
     clean: bool,
+    /// The same for the window: the one it has and the one before, which is free again,
+    /// each with the lines (of pixels) that are out of date in it.
+    pictures: [(slint::SharedPixelBuffer<slint::Rgb8Pixel>, Vec<(usize, usize)>); 2],
+    now: usize,
 }
 
 impl Canvas {
@@ -160,7 +164,7 @@ impl Canvas {
             let old = SelectObject(dc, bitmap as _);
             SetBkMode(dc, TRANSPARENT as _);
             SetTextAlign(dc, TA_BASELINE);
-            Canvas { dc, bitmap, old, bits: bits as *mut u32, w, h, rows: Vec::new(), clean: false }
+            Canvas { dc, bitmap, old, bits: bits as *mut u32, w, h, rows: Vec::new(), clean: false, pictures: [(); 2].map(|_| (slint::SharedPixelBuffer::new(w as u32, h as u32), vec![(0, h)])), now: 0 }
         }
     }
 
@@ -182,6 +186,17 @@ impl Canvas {
         }
     }
 
+    fn out_of_date(&mut self, from: usize, to: usize) {
+        let all = self.h;
+        for p in &mut self.pictures {
+            // (One that isn't asked for keeps no endless list.)
+            if p.1.len() > 200 {
+                p.1 = vec![(0, all)];
+            }
+            p.1.push((from, to));
+        }
+    }
+
     /// Everything is drawn anew next time (another font, other colours).
     pub fn forget(&mut self) {
         self.rows.clear();
@@ -194,6 +209,7 @@ impl Canvas {
         if !self.clean {
             self.fill(0, 0, self.w, self.h, c.bg);
             self.clean = true;
+            self.out_of_date(0, self.h);
         }
         let (cx, cy) = t.cursor();
         let blank = (Vec::new(), None);
@@ -238,6 +254,7 @@ impl Canvas {
             if self.rows[y].0 != spots || self.rows[y].1 != here {
                 self.row(y, &spots, here, f, c);
                 self.rows[y] = (spots, here);
+                self.out_of_date(y * f.h, (y + 1) * f.h);
                 any = true;
             }
         }
@@ -455,11 +472,21 @@ impl Canvas {
 
     /// The picture for the window.
     pub fn image(&mut self) -> slint::Image {
-        let mut b = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(self.w as u32, self.h as u32);
-        for (to, p) in b.make_mut_slice().iter_mut().zip(self.pixels().iter()) {
-            *to = slint::Rgb8Pixel { r: (p >> 16) as u8, g: (p >> 8) as u8, b: *p as u8 };
+        let (w, h) = (self.w, self.h);
+        if !self.pictures[self.now].1.is_empty() && !self.bits.is_null() {
+            self.now ^= 1;
+            let from = unsafe { std::slice::from_raw_parts(self.bits, w * h) };
+            let (picture, lines) = &mut self.pictures[self.now];
+            let lines = std::mem::take(lines);
+            let to = picture.make_mut_slice();
+            for (a, b) in lines {
+                let part = a.min(h) * w..b.min(h) * w;
+                for (to, p) in to[part.clone()].iter_mut().zip(&from[part]) {
+                    *to = slint::Rgb8Pixel { r: (p >> 16) as u8, g: (p >> 8) as u8, b: *p as u8 };
+                }
+            }
         }
-        slint::Image::from_rgb8(b)
+        slint::Image::from_rgb8(self.pictures[self.now].0.clone())
     }
 }
 
@@ -532,6 +559,23 @@ mod tests {
         assert_eq!((together('e', '\u{301}'), together('x', '\u{301}'), together('a', '\0')), (('é', '\0'), ('x', '\u{301}'), ('a', '\0')));
     }
 
+    /// The two pictures that take turns are both right.
+    #[test]
+    fn pictures_keep_up() {
+        let f = Font::new("DejaVu Sans Mono", 12.0);
+        let c = Colours::new(&Palette::new(true, 0x63d0df, Default::default()));
+        let (mut t, no) = (Term::new(12, 4), |_: usize, _: usize| false);
+        let mut p = Canvas::new(12 * f.w, 4 * f.h);
+        for i in 0..9 {
+            t.feed(format!("\x1b[{};1H\x1b[4{}mab{i}", i % 4 + 1, i % 8).as_bytes());
+            p.draw(&t, &f, &c, &View { top: 0, chosen: &no, found: &|_, _| 0, link: &no, active: i % 2 == 0 });
+            let b = p.image().to_rgb8().unwrap();
+            let same = b.as_slice().iter().zip(p.pixels().iter()).all(|(a, p)| (a.r as u32) << 16 | (a.g as u32) << 8 | a.b as u32 == p & 0xff_ffff);
+            assert!(same, "picture {i}");
+            assert!(p.image() == p.image(), "nothing new: the same picture");
+        }
+    }
+
     #[test]
     fn colours_can_be_read() {
         for dark in [true, false] {
@@ -569,5 +613,41 @@ mod tests {
         let mut b = format!("P6 {} {} 255\n", p.w, p.h).into_bytes();
         p.pixels().iter().for_each(|v| b.extend([(v >> 16) as u8, (v >> 8) as u8, *v as u8]));
         std::fs::write(out, b).unwrap();
+    }
+
+    /// What much output costs: `DELFIN_BENCH=1 cargo test --release speed -- --nocapture`.
+    #[test]
+    fn speed() {
+        if std::env::var_os("DELFIN_BENCH").is_none() {
+            return;
+        }
+        let c = Colours::new(&Palette::new(true, 0x63d0df, Default::default()));
+        let f = Font::new("DejaVu Sans Mono", 15.0);
+        let mut t = Term::new(200, 50);
+        let line = "\x1b[32mdrwxr-xr-x\x1b[0m  1 user group   4096 Jan  2 06:10 \x1b[1;34msome-folder-with-a-name\x1b[0m zażółć\r\n";
+        let all = line.repeat(8 * 1024 * 1024 / line.len());
+        let now = std::time::Instant::now();
+        t.feed(all.as_bytes());
+        println!("feed: {:.0} MB/s", all.len() as f64 / 1048576.0 / now.elapsed().as_secs_f64());
+        let bytes: usize = t.history.iter().map(|l| l.cells.capacity() * std::mem::size_of::<Cell>()).sum();
+        println!("history: {:.1} MB, a cell {}", bytes as f64 / 1048576.0, std::mem::size_of::<Cell>());
+        let mut p = Canvas::new(200 * f.w, 50 * f.h);
+        let no = |_: usize, _: usize| false;
+        let draw = |t: &Term, p: &mut Canvas| {
+            let now = std::time::Instant::now();
+            p.draw(t, &f, &c, &View { top: t.past(), chosen: &no, found: &|_, _| 0, link: &no, active: true });
+            let a = now.elapsed();
+            let i = p.image();
+            let b = now.elapsed();
+            drop(i);
+            (a.as_secs_f64() * 1000.0, b.as_secs_f64() * 1000.0)
+        };
+        let whole = draw(&t, &mut p);
+        t.feed(b"x");
+        draw(&t, &mut p);
+        t.feed(b"y");
+        let one = draw(&t, &mut p);
+        let none = draw(&t, &mut p);
+        println!("all drawn {:.2} ms, with picture {:.2}; one letter {:.2}, {:.2}; nothing {:.2}, {:.2}", whole.0, whole.1, one.0, one.1, none.0, none.1);
     }
 }

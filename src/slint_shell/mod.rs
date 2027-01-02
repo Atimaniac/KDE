@@ -463,7 +463,7 @@ fn shelved_file() -> PathBuf {
 
 fn save_shelved(list: &[isize]) {
     let text: Vec<String> = list.iter().map(|h| h.to_string()).collect();
-    let _ = std::fs::write(shelved_file(), text.join("\n"));
+    let _ = crate::config::write_whole(&shelved_file(), text.join("\n").as_bytes());
 }
 
 fn restore_leftover_shelved() {
