@@ -91,6 +91,16 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
   It runs PowerShell, the Command Prompt, WSL or Git Bash. Shortcuts: Ctrl+Shift+T tab, +D and +R split, +arrows go to
   another part, +W close, +C and +V, +F find; Ctrl++ and Ctrl+- the size of the text. Settings › Delfin can go back
   to Windows Terminal.
+  Profiles (a program with its own folder and colours), colour schemes (eight, or `.ron` files of COSMIC's
+  terminal) and every shortcut: Settings › Delfin › Terminal
+- **On-screen keyboard** (`--osk`, Win+Ctrl+O, or its button on the panel): the letters of the layout in use,
+  also with Shift and AltGr; it types into the window in front
+- **First steps** (`--welcome`): language, colours, bars and habits; comes up once on a new PC
+- **Accessibility, notifications, default apps**: their own pages in the settings. Shaken, the pointer grows
+  for a moment; over a full-screen window it hides when it rests
+- **Undo** in the file manager and on the desktop (Ctrl+Z): moving, copying, renaming, new things, the Recycle Bin.
+  Also *Copy to…*, *Move to…*, checksums, and opening with one click
+- **Task manager**: an overview with every graph and what uses the most
 - **Text editor** (`delfin.exe --edit [file]`): find and replace (`:120` goes to line 120), undo, wrapping,
   keeps the file's encoding (UTF-8, with or without BOM, UTF-16, ANSI) and line ends, asks before closing
   with unsaved changes. Very large files are shown to read only.
@@ -298,6 +308,7 @@ then run `%LOCALAPPDATA%\Programs\Delfin\delfin.exe --uninstall-shell`.
 | Ctrl+T / Ctrl+W / Ctrl+PgUp/PgDn | New tab / Close tab / Switch tab |
 | Ctrl+L / Ctrl+F | Edit location / Filter |
 | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V | Select all, copy, cut, paste |
+| Ctrl+Z | Undo |
 | Ctrl+D | Duplicate |
 | Letters | Jump to the file that starts with them |
 | Del / Shift+Del | Trash / Delete permanently |

@@ -20,6 +20,8 @@ export { SetupWindow, SetupOption } from "setup.slint";
 export { Viewer, ViewerText } from "viewer.slint";
 export { Editor, EditorText } from "editor.slint";
 export { Terminal, TermPane, TermBar, TermText } from "terminal.slint";
+export { OnScreenKeyboard, OskKey } from "osk.slint";
+export { Welcome, WelcomeText } from "welcome.slint";
 export { Calculator, CalcKey, CalcLine } from "calc.slint";
 export { PickList, EmojiPicker } from "pickers.slint";
 export { NotifCard, Tooltip, Preview, PreviewWindow, PreviewTab } from "quick.slint";
@@ -44,6 +46,7 @@ export component Panel inherits Window {
     in property <string> workspaces-text;
     in property <string> launcher-text;
     in property <string> access-text;
+    in property <string> keys-text;
     in property <[string]> wing-start;
     in property <[string]> wing-middle;
     in property <[string]> wing-end;
@@ -54,6 +57,7 @@ export component Panel inherits Window {
     callback applet-dropped(string, length);
     callback applet-placed(string, length, length);
     callback access-left();
+    callback keys-left();
     callback number-left(int);
     callback number-wheel(int);
     in property <string> apps-text;
@@ -125,6 +129,7 @@ export component Panel inherits Window {
         end: root.wing-end;
         launcher-text: root.launcher-text;
         access-text: root.access-text;
+        keys-text: root.keys-text;
         numbers: root.numbers;
         number: root.number;
         configure(n) => { root.configure(n); }
@@ -133,6 +138,7 @@ export component Panel inherits Window {
         placed(n, x, w) => { root.applet-placed(n, x, w); }
         launcher => { root.launcher(); }
         access-left => { root.access-left(); }
+        keys-left => { root.keys-left(); }
         number-left(i) => { root.number-left(i); }
         number-wheel(d) => { root.number-wheel(d); }
         workspaces-text: root.workspaces-text;

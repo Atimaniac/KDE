@@ -23,6 +23,19 @@ Całość jest w Slint (renderer programowy), egui zostało usunięte. Wyjątek:
   `delfin.exe --settings-do <argumenty w hex>` (tylko znane polecenia).
 - Testy na osobnym, ukrytym pulpicie Windows; powłoka testowa zawsze z `--apart`.
 
+## Domknięcie braków (runda 18, 0.17.0)
+
+- Terminal: `term/prefs.rs` trzyma `terminal.ini` (schematy, profile, skróty), strona `settings/terminal.rs`. Skróty są
+  listą `BINDS`; `prefs::chord` zamienia klawisz Slinta na kod Windows. Otwarte okno czyta plik ponownie, gdy wraca na wierzch.
+  Domyślna powłoka może być profilem: `term_shell=profile:Nazwa`.
+- Klawiatura: `osk.rs`. Nie może być aktywna (`WM_MOUSEACTIVATE`), a winit daje oknom `WS_EX_APPWINDOW`, które trzeba zdjąć,
+  inaczej okno stoi w doku. Podpisy z `ToUnicodeEx` z układu okna na wierzchu.
+- Pierwsze kroki: `welcome.rs`; powłoka pokazuje je, gdy nie ma ani `panel.ini`, ani `config.ini`, ani pliku `welcomed`.
+- Cofanie: `undo.rs`; każde okno (proces) pamięta swoje, pulpit osobno. Kosza Wine nie ma, więc przywracanie z niego jest **niesprawdzone**.
+- Wskaźnik: `shell/pointer.rs`. `SetSystemCursor` jest w Wine atrapą: samo potrząśnięcie jest wykrywane, powiększenie **niesprawdzone**.
+- `settings/ease.rs`: dostępność, powiadomienia, domyślne aplikacje, wybór karty graficznej (`UserGpuPreferences`).
+  Niesprawdzone: lupa i filtry kolorów, `SHOpenWithDialog`, karta graficzna, balans, wielkość wskaźnika.
+
 ## COSMIC (jedyny wygląd; gałąź `cosmic` scalona z `main` 1 stycznia 2027)
 
 - Wygląd KDE usunięty: ostatnia wersja z nim to tag `v0.10.8`, ostatni stan z obydwoma to commit `d4fb3aec`. Kafelkowanie: `tiling` w `panel.ini`.

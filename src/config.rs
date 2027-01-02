@@ -61,6 +61,10 @@ pub struct Config {
     /// COSMIC's accent colour (see `ACCENTS`) and corners: 0 round, 1 slightly, 2 square.
     pub accent: u8,
     pub corners: u8,
+    /// How much room there is around rows: 0 as usual, 1 less, 2 more.
+    pub density: u8,
+    /// One click opens files (two: as usual).
+    pub one_click: bool,
     /// Colours instead of COSMIC's own: in the light mode, in the dark one.
     pub own: [Own; 2],
     /// The font of everything Delfin draws, and that of the text editor ("": the usual one).
@@ -101,6 +105,8 @@ impl Default for Config {
             own_terminal: true,
             accent: 0,
             corners: 0,
+            density: 0,
+            one_click: false,
             own: [Own::default(); 2],
             font: String::new(),
             mono: String::new(),
@@ -168,6 +174,8 @@ impl Config {
                 "chrome" => c.chrome = v == "1",
                 "accent" => c.accent = v.parse().ok().filter(|a| (*a as usize) < ACCENTS.len()).unwrap_or(0),
                 "corners" => c.corners = v.parse().ok().filter(|a| *a < 3).unwrap_or(0),
+                "density" => c.density = v.parse().ok().filter(|a| *a < 3).unwrap_or(0),
+                "one_click" => c.one_click = v == "1",
                 // (Before 0.12: only these or the usual ones.)
                 "soft_icons" if v == "1" => c.icons = 1,
                 "icons" => c.icons = v.parse().ok().filter(|a| (*a as usize) < ICONS.len()).unwrap_or(0),
@@ -206,6 +214,7 @@ impl Config {
         c.sort = self.sort;
         c.sort_asc = self.sort_asc;
         c.folders_first = self.folders_first;
+        c.one_click = self.one_click;
         c.places = self.places.clone();
         c.save();
     }
@@ -245,7 +254,7 @@ impl Config {
         s += &format!("tm_update_ms={}\n", self.tm_update_ms);
         s += &format!("frost={}\nfrost_strength={}\n", b(self.frost), self.frost_strength);
         s += &format!("chrome={}\nicons={}\n", b(self.chrome), self.icons);
-        s += &format!("accent={}\ncorners={}\n", self.accent, self.corners);
+        s += &format!("accent={}\ncorners={}\ndensity={}\none_click={}\n", self.accent, self.corners, self.density, b(self.one_click));
         s += &format!("own_light={}\nown_dark={}\nfont={}\nmono={}\n", self.own[0].write(), self.own[1].write(), self.font, self.mono);
         s += &format!("eco_games={}\nanimations={}\n", b(self.eco_games), b(self.animations));
         s += &format!("own_viewers={}\nedit_wrap={}\nedit_size={}\n", b(self.own_viewers), b(self.edit_wrap), self.edit_size);
@@ -298,6 +307,9 @@ pub const ACCENTS: [(&str, u32, u32); 9] = [
 
 /// What the icons of the file manager can look like.
 pub const ICONS: [&str; 4] = ["Delfin's", "Soft colours", "In the accent colour", "Windows' own"];
+
+/// How much higher each row is, with each density.
+pub const AIR: [f32; 3] = [0.0, -4.0, 8.0];
 
 /// The fonts that come along: COSMIC's, and the one of the text editor.
 pub const FONT: &str = "Open Sans";

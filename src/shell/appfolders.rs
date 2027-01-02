@@ -19,9 +19,11 @@ pub struct Folder {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Folders(pub Vec<Folder>);
 
-const KINDS: [(&str, Category); 6] = [
+/// (The first three are there from the beginning, as on COSMIC; the others were until 0.16.)
+const KINDS: [(&str, Category); 7] = [
     ("Office", Category::Office),
     ("System", Category::System),
+    ("Utilities", Category::Utilities),
     ("Internet", Category::Internet),
     ("Graphics", Category::Graphics),
     ("Games", Category::Games),
@@ -51,7 +53,7 @@ impl Folder {
 
 impl Default for Folders {
     fn default() -> Self {
-        Folders(KINDS.iter().map(|(n, k)| Folder { name: n.to_string(), kind: Some(*k), put_in: Vec::new(), taken_out: Vec::new() }).collect())
+        Folders(KINDS[..3].iter().map(|(n, k)| Folder { name: n.to_string(), kind: Some(*k), put_in: Vec::new(), taken_out: Vec::new() }).collect())
     }
 }
 
@@ -208,8 +210,8 @@ mod tests {
     fn written_and_read() {
         let mut f = Folders::default();
         f.add("Zażółć");
-        f.put(WORD.0, Some(6));
-        f.reorder(6, 0);
+        f.put(WORD.0, Some(3));
+        f.reorder(3, 0);
         assert_eq!(f.0[0].name, "Zażółć");
         f.reorder(0, 3);
         assert_eq!(f.0[2].name, "Zażółć");

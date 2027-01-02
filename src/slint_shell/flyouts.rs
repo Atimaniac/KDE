@@ -26,6 +26,8 @@ pub enum Cmd {
     Props(PathBuf),
     /// The folder that holds a file, in Delfin.
     Location(PathBuf),
+    /// The graphics card a program gets.
+    Card(PathBuf, u8),
     Close(Vec<isize>),
     Minimize(isize),
     Restore(isize),
@@ -324,6 +326,9 @@ pub fn task_menu(s: &State, slot: &Slot, title: &str, apps: &apps::Menu) -> (Str
             items.push((tr("Remove from the dock").to_string(), Cmd::Unpin(pin.target.clone())));
             if let Some(f) = real_file(&pin.target) {
                 items.push((tr("Open file location").to_string(), Cmd::Location(f.clone())));
+                if let Some((text, exe, card)) = crate::settings::ease::card_entry(&f) {
+                    items.push((text.to_string(), Cmd::Card(exe, card)));
+                }
                 items.push((tr("Properties").to_string(), Cmd::Props(f)));
             }
             if let [h] = windows.as_slice() {
@@ -402,6 +407,9 @@ fn run(s: &mut State, cmd: Cmd) {
             }
         }
         Cmd::Location(p) => win::spawn_self(p.parent()),
+        Cmd::Card(exe, card) => {
+            crate::settings::ease::set_card(&exe, card);
+        }
         Cmd::Close(ws) => {
             for h in ws {
                 win::close(h);

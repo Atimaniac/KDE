@@ -33,6 +33,8 @@ mod inside;
 #[cfg(windows)]
 mod props;
 #[cfg(windows)]
+mod osk;
+#[cfg(windows)]
 mod pick;
 mod platform;
 #[cfg(windows)]
@@ -50,6 +52,8 @@ mod shellops;
 mod screenshot;
 #[cfg(windows)]
 mod taskbutton;
+#[cfg(windows)]
+mod welcome;
 #[cfg(windows)]
 mod shoot;
 #[cfg(windows)]
@@ -87,6 +91,8 @@ mod viewers;
 mod taskmgr;
 #[cfg(windows)]
 mod term;
+#[cfg(windows)]
+mod undo;
 #[cfg(windows)]
 mod update;
 
@@ -199,6 +205,12 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         if has("--calc") {
             if let Err(e) = calc::run() {
+                platform::message("Delfin", &e.to_string());
+            }
+            return Ok(());
+        }
+        if has("--osk") || has("--welcome") {
+            if let Err(e) = if has("--osk") { osk::run() } else { welcome::run() } {
                 platform::message("Delfin", &e.to_string());
             }
             return Ok(());

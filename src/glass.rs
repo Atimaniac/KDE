@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 struct Look {
     colours: Palette,
     corners: u8,
+    density: u8,
     font: slint::SharedString,
     mono: slint::SharedString,
     frost: bool,
@@ -172,6 +173,7 @@ where
         theme.set_font(look.font.clone());
         theme.set_mono(look.mono.clone());
         theme.set_corners(look.corners as i32);
+        theme.set_air(crate::config::AIR[look.density as usize % 3]);
         theme.set_strength(look.strength);
         theme.set_quick(if look.moves { 110 * crate::shell::motion::slow() as i64 } else { 0 });
         // Without a picture yet the plain colour stays: nothing flashes.
@@ -275,9 +277,10 @@ fn tick(now: bool) {
                 crate::shell::motion::set(c.animations);
                 let moves = crate::shell::motion::on();
                 let (colours, strength) = (c.palette(), c.frost_strength as f32 / 100.0);
-                changed |= h.look.colours != colours || h.look.corners != c.corners || h.look.font != c.font_name() || h.look.mono != c.mono_name() || h.look.frost != c.frost || h.look.strength != strength || h.look.moves != moves;
+                changed |= h.look.colours != colours || h.look.corners != c.corners || h.look.density != c.density || h.look.font != c.font_name() || h.look.mono != c.mono_name() || h.look.frost != c.frost || h.look.strength != strength || h.look.moves != moves;
                 h.look.colours = colours;
                 h.look.corners = c.corners;
+                h.look.density = c.density;
                 h.look.font = c.font_name().into();
                 h.look.mono = c.mono_name().into();
                 h.look.frost = c.frost;

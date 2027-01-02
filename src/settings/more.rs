@@ -596,7 +596,7 @@ pub struct More {
     search_v: Option<(bool, Option<crate::search::Info>)>,
     search_at: Option<std::time::Instant>,
     /// What is being typed, by field.
-    form: HashMap<&'static str, String>,
+    pub(super) form: HashMap<&'static str, String>,
     /// What is open for changing: a variable ("u:PATH"), an adapter, the clock.
     open: Option<String>,
     repeat: (u32, u32),
@@ -619,7 +619,7 @@ pub struct More {
 }
 
 impl More {
-    fn field(&self, k: &'static str) -> String {
+    pub(super) fn field(&self, k: &'static str) -> String {
         self.form.get(k).cloned().unwrap_or_default()
     }
 

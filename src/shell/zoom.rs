@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 static LEVEL: AtomicI32 = AtomicI32::new(100);
 const STEP: i32 = 50;
 const MOST: i32 = 1000;
-/// 0 none, 1 inverted, 2 grey.
+/// 0 none, 1 inverted, 2 grey; for eyes that see 3 green, 4 red, 5 blue less.
 static EFFECT: AtomicU8 = AtomicU8::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -76,6 +76,22 @@ fn matrix(effect: u8) -> [f32; 25] {
             m[20 + i] = 1.0;
         }),
         2 => [0.299, 0.587, 0.114].iter().enumerate().for_each(|(i, v)| m[i * 5..i * 5 + 3].fill(*v)),
+        // What such eyes don't tell apart is moved to the colours they see
+        // (after Fidaner, Lin and Ozguven; rounded).
+        3 | 4 => {
+            m[0] = if effect == 4 { 1.0 } else { 0.7 };
+            m[1] = if effect == 4 { 0.57 } else { 0.0 };
+            m[2] = if effect == 4 { 0.56 } else { 0.3 };
+            m[5] = if effect == 4 { 0.0 } else { 0.3 };
+            m[6] = if effect == 4 { 0.43 } else { 1.0 };
+            m[7] = if effect == 4 { -0.56 } else { -0.3 };
+        }
+        5 => {
+            m[5] = 0.3;
+            m[6] = 0.7;
+            m[10] = -0.3;
+            m[11] = 0.3;
+        }
         _ => {}
     }
     m
@@ -173,6 +189,11 @@ mod tests {
         let out = |m: [f32; 25], c: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| (0..3).map(|k| c[k] * m[k * 5 + i]).sum::<f32>() + m[20 + i]) };
         assert_eq!(out(matrix(0), [0.2, 0.5, 1.0]), [0.2, 0.5, 1.0]);
         assert_eq!(out(matrix(1), [0.0, 0.5, 1.0]), [1.0, 0.5, 0.0]);
+        // White and black stay what they are with every filter for weak colours.
+        for e in 3..6 {
+            assert!(out(matrix(e), [1.0, 1.0, 1.0]).iter().all(|v| (v - 1.0).abs() < 0.02), "{e}: {:?}", out(matrix(e), [1.0; 3]));
+            assert!(out(matrix(e), [0.0; 3]).iter().all(|v| v.abs() < 0.02));
+        }
         let g = out(matrix(2), [1.0, 0.0, 0.0]);
         assert!(g[0] == g[1] && g[1] == g[2] && (g[0] - 0.299).abs() < 1e-6);
     }

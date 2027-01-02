@@ -168,6 +168,7 @@ pub enum Category {
     Multimedia,
     System,
     Games,
+    Utilities,
 }
 
 const KEYWORDS: &[(Category, &[&str])] = &[
@@ -195,20 +196,29 @@ const KEYWORDS: &[(Category, &[&str])] = &[
         "impress", "notion", "obsidian", "acrobat", "pdf", "calendar", "kalendarz", "access",
         "publisher", "wps", "document", "dokument", "spreadsheet", "arkusz",
     ]),
+    (Category::Utilities, &[
+        "calculator", "kalkulator", "7-zip", "winrar", "peazip", "character map", "tablica znak", "sound recorder", "rejestrator", "clock", "zegar",
+        "everything", "greenshot", "sharex", "keepass", "bitwarden", "1password", "utility", "accessor", "akcesor",
+    ]),
     (Category::System, &[
         "terminal", "powershell", "command prompt", "wiersz polece", "task manager",
         "menedżer zadań", "device manager", "menedżer urządzeń", "control panel", "panel sterowania", "settings", "ustawienia",
         "regedit", "registry", "administrative", "windows tools", "narzędzia", "system",
-        "notepad", "calculator", "kalkulator", "delfin", "explorer", "visual studio", "code",
-        "git", "python", "node", "java", "driver", "nvidia", "amd", "intel", "backup", "7-zip",
-        "winrar", "accessor", "akcesor", "utility", "tool",
+        "notepad", "delfin", "explorer", "visual studio", "code",
+        "git", "python", "node", "java", "driver", "nvidia", "amd", "intel", "backup",
+        "tool",
     ]),
 ];
 
 /// Best-guess category of an app, or `None` (it is still in All Applications).
 pub fn category_of(app: &AppEntry) -> Option<Category> {
     if app.built_in() {
-        return Some(Category::System); // built-ins
+        // (As COSMIC has them: what one works with is at home.)
+        return match &app.target {
+            Launch::Cmd(c) if c == "delfin --calc" => Some(Category::Utilities),
+            Launch::Cmd(c) if ["delfin", "delfin --edit", "ms-settings:", "wt.exe"].contains(&c.as_str()) => None,
+            _ => Some(Category::System),
+        };
     }
     let target = match &app.target {
         Launch::Path(p) => p.to_string_lossy().to_lowercase(),

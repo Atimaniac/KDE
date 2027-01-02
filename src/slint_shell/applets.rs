@@ -261,7 +261,6 @@ fn make(state: &Rc<RefCell<State>>, extra: &Rc<RefCell<Extras>>) -> Result<Rc<Re
     crate::glass::dress(&ui);
     let rows = Rc::new(VecModel::<AppletRow>::default());
     ui.set_rows(ModelRc::from(rows.clone()));
-    ui.set_weekdays(crate::ui::list((0..7).map(|d| crate::i18n::weekday_short(d).into()).collect()));
     ui.set_password_label(tr("Enter the password or encryption key").into());
     ui.set_cancel_text(tr("Cancel").into());
     ui.set_connect_text(tr("Connect").into());
@@ -517,7 +516,7 @@ impl Applet {
             Kind::Notifications => self.notifications(x),
             Kind::Tiling => self.tiling(s),
             Kind::Session => self.session(),
-            Kind::Calendar => self.calendar(),
+            Kind::Calendar => self.calendar(s),
             Kind::Access => self.access(&slow),
             Kind::Downloads => self.downloads(),
             Kind::Devices => self.devices(),
@@ -969,10 +968,20 @@ impl Applet {
         ]
     }
 
-    fn calendar(&mut self) -> Vec<AppletRow> {
-        let today = chrono::Local::now().date_naive();
+    /// The first day shown: that of the week the month begins in.
+    fn first_shown(&self, from: u8) -> chrono::NaiveDate {
         let first = self.day.with_day(1).unwrap_or(self.day);
-        let start = first - chrono::Duration::days(first.weekday().num_days_from_monday() as i64);
+        first - chrono::Duration::days((first.weekday().num_days_from_monday() as i64 - from as i64).rem_euclid(7))
+    }
+
+    fn calendar(&mut self, s: &State) -> Vec<AppletRow> {
+        let from = s.look.week_from;
+        let names: Vec<slint::SharedString> = (0..7).map(|d| crate::i18n::weekday_short(d + from as u32).into()).collect();
+        if self.ui.get_weekdays().iter().ne(names.iter().cloned()) {
+            self.ui.set_weekdays(crate::ui::list(names));
+        }
+        let today = chrono::Local::now().date_naive();
+        let start = self.first_shown(from);
         let days: Vec<AppletDay> = (0..42)
             .map(|i| start + chrono::Duration::days(i))
             .map(|d| AppletDay { day: d.day() as i32, other: d.month() != self.day.month(), today: d == today, chosen: d == self.day })
@@ -1174,6 +1183,7 @@ impl Applet {
             RADIO => radio(self.slow.clone(), on),
             DND => {
                 x.dnd = on;
+                crate::shell::panelcfg::PanelCfg::change(|c| c.dnd = on);
                 x.show_bell(s);
             }
             READER | CONTRAST => {
@@ -1185,8 +1195,8 @@ impl Applet {
                 std::thread::spawn(move || if id == READER { access::set_reader(on) } else { access::set_contrast(on) });
             }
             LENS => crate::shell::zoom::set(if on { 150 } else { 100 }),
-            INVERT => crate::shell::zoom::set_effect(on as u8),
-            GREY => crate::shell::zoom::set_effect(2 * on as u8),
+            INVERT => crate::shell::panelcfg::PanelCfg::change(|c| c.effect = on as u8),
+            GREY => crate::shell::panelcfg::PanelCfg::change(|c| c.effect = 2 * on as u8),
             NIGHT => {
                 let mut c = crate::shell::panelcfg::PanelCfg::load();
                 c.night = on as u8;
@@ -1260,9 +1270,7 @@ impl Applet {
             }
             ENDING => self.ending = Some((k as usize + 1, Instant::now())),
             0 if k >= 100 => {
-                let first = self.day.with_day(1).unwrap_or(self.day);
-                let start = first - chrono::Duration::days(first.weekday().num_days_from_monday() as i64);
-                self.day = start + chrono::Duration::days((k - 100) as i64);
+                self.day = self.first_shown(s.look.week_from) + chrono::Duration::days((k - 100) as i64);
             }
             0 => {
                 let m = chrono::Months::new(1);

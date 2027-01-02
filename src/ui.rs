@@ -112,6 +112,11 @@ extern "system" {
     fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
 }
 
+thread_local! {
+    /// Tells the title bar whether its window is the one in front. (One window in each program.)
+    static ACTIVE: std::cell::RefCell<Option<Box<dyn Fn(bool)>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// The caption becomes part of the client area (our `TitleBar` is drawn
 /// there); the frame stays, so resizing, the shadow and snapping work as ever.
 unsafe extern "system" fn bar_proc(
@@ -129,6 +134,14 @@ unsafe extern "system" fn bar_proc(
             let r = DefSubclassProc(h, msg, wp, lp);
             crate::glass::window_moved();
             r
+        }
+        WM_ACTIVATE => {
+            ACTIVE.with(|a| {
+                if let Some(f) = &*a.borrow() {
+                    f(wp & 0xffff != 0);
+                }
+            });
+            DefSubclassProc(h, msg, wp, lp)
         }
         WM_NCCALCSIZE if wp != 0 => {
             let p = &mut *(lp as *mut NCCALCSIZE_PARAMS);
@@ -208,6 +221,21 @@ where
             GetWindowRect(h as _, &mut r);
             SetWindowPos(h as _, std::ptr::null_mut(), 0, 0, r.right - r.left, r.bottom - r.top - more, keep);
         }
+    }
+    {
+        let weak = ui.as_weak();
+        ACTIVE.with(|a| {
+            *a.borrow_mut() = Some(Box::new(move |on| {
+                // (Not from within a message: Slint may be at work.)
+                let weak = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.global::<Chrome>().set_active(on);
+                    }
+                });
+            }));
+        });
+        ui.global::<Chrome>().set_active(unsafe { GetForegroundWindow() } as isize == h);
     }
     ui.global::<Chrome>().on_command(move |what| unsafe {
         match what {

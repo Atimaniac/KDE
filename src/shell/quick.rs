@@ -93,6 +93,29 @@ impl Volume {
         }
     }
 
+    /// -1 left only … 1 right only. None: not two channels.
+    pub fn balance(&self) -> Option<f32> {
+        unsafe {
+            let count: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 = vfn(self.0, 5);
+            let get: unsafe extern "system" fn(*mut c_void, u32, *mut f32) -> i32 = vfn(self.0, 13);
+            let (mut n, mut l, mut r) = (0, 0.0f32, 0.0f32);
+            if count(self.0, &mut n) < 0 || n != 2 || get(self.0, 0, &mut l) < 0 || get(self.0, 1, &mut r) < 0 {
+                return None;
+            }
+            let most = l.max(r);
+            Some(if most <= 0.0 { 0.0 } else { (r - l) / most })
+        }
+    }
+
+    pub fn set_balance(&self, b: f32) {
+        unsafe {
+            let set: unsafe extern "system" fn(*mut c_void, u32, f32, *const GUID) -> i32 = vfn(self.0, 11);
+            let v = self.level();
+            set(self.0, 0, v * (1.0 - b.max(0.0)), null());
+            set(self.0, 1, v * (1.0 + b.min(0.0)), null());
+        }
+    }
+
     pub fn muted(&self) -> bool {
         let mut m = 0i32;
         unsafe {

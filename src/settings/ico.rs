@@ -36,3 +36,5 @@ pub const PLUS: &str = "M5 12 H19 M12 5 V19";
 pub const RESTART: &str = "M15.8 4.9 A8 8 0 1 0 20 12 M15.8 4.9 L11.5 4 M15.8 4.9 L15 9.3";
 pub const GLASS: &str = "M3 5 H21 V19 H3 Z M3 13 L8 5 M6 19 L15 5 M13 19 L21 7";
 pub const LOCK: &str = "M6 11 H18 V20 H6 Z M8.5 11 V8 A3.5 3.5 0 0 1 15.5 8 V11";
+pub const BELL: &str = "M5 17 H19 L17.5 14.5 V10 A5.5 5.5 0 0 0 6.5 10 V14.5 Z M10 20 H14 M12 3 V4.5";
+pub const EASE: &str = "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 7 V7.4 M7.5 10 L12 11 L16.5 10 M12 11 V13.5 L9.5 18 M12 13.5 L14.5 18";

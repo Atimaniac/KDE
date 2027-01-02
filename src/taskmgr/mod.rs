@@ -86,11 +86,13 @@ enum Page {
     Details = 3,
     Services = 4,
     Settings = 5,
+    /// Every graph at once, and what uses the most.
+    Overview = 6,
 }
 
 impl Page {
     fn from(i: i32) -> Page {
-        [Page::Processes, Page::Performance, Page::Startup, Page::Details, Page::Services, Page::Settings][(i.max(0) as usize).min(5)]
+        [Page::Processes, Page::Performance, Page::Startup, Page::Details, Page::Services, Page::Settings, Page::Overview][(i.max(0) as usize).min(6)]
     }
 }
 
@@ -183,11 +185,12 @@ struct TaskMgr {
     devices: Vec<PerfItem>,
 }
 
-/// `--page performance|startup|details|services|settings` opens on that page.
+/// `--page overview|performance|startup|details|services|settings` opens on that page.
 fn start_page() -> Page {
     let args: Vec<String> = std::env::args().collect();
     let p = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).map(|s| s.to_lowercase());
     match p.as_deref() {
+        Some("overview") => Page::Overview,
         Some("performance") => Page::Performance,
         Some("startup") => Page::Startup,
         Some("details") => Page::Details,
@@ -357,7 +360,7 @@ impl TaskMgr {
     fn set_page(&mut self, page: Page) {
         self.page = page;
         self.ui.set_page(page as i32);
-        sys::WANT_GPU_TEMP.store(page == Page::Performance, Relaxed);
+        sys::WANT_GPU_TEMP.store(matches!(page, Page::Performance | Page::Overview), Relaxed);
         if page == Page::Startup {
             self.load_startup();
         }
@@ -373,6 +376,7 @@ impl TaskMgr {
         self.ui.set_paused(if sys::UPDATE_MS.load(Relaxed) == 0 { tr("Updates paused").into() } else { "".into() });
         match self.page {
             Page::Processes => self.show_processes(),
+            Page::Overview => self.show_overview(),
             Page::Performance => self.show_performance(),
             Page::Details => self.show_details(),
             Page::Services => self.show_services(),
@@ -442,6 +446,21 @@ impl TaskMgr {
             ink: d.ink,
             selected: self.perf == d.item,
         }
+    }
+
+    fn show_overview(&mut self) {
+        let devices = self.devices();
+        self.devices = devices.iter().map(|d| d.item).collect();
+        let tiles = devices.iter().map(|d| PerfTile { selected: false, ..self.tile(d) }).collect();
+        crate::ui::sync_rows(&self.tiles, tiles);
+        let groups = self.groups();
+        let most = |by: &dyn Fn(&Group) -> f64, said: &dyn Fn(&Group) -> String| {
+            let mut v: Vec<(f64, &Group)> = groups.iter().map(|g| (by(g), g)).filter(|g| g.0 > 0.0).collect();
+            v.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+            crate::ui::list(v.into_iter().take(5).map(|(_, g)| Info { label: g.name.as_str().into(), value: said(g).into() }).collect())
+        };
+        self.ui.set_most_cpu(most(&|g| shown(g.cpu) as f64, &|g| fmt_pct(g.cpu)));
+        self.ui.set_most_memory(most(&|g| g.mem as f64, &|g| fmt_bytes(g.mem as f64)));
     }
 
     fn show_processes(&mut self) {
@@ -948,6 +967,9 @@ fn texts() -> TmText {
         search: t("Search for a process, app or service…  (Ctrl+F)"),
         pages: names(&["Processes", "Performance", "Startup apps", "Details", "Services"]),
         settings: t("Settings"),
+        overview: t("Overview"),
+        most_cpu: t("Most processor time"),
+        most_memory: t("Most memory"),
         end_task: t("End task"),
         run_task: t("Run new task"),
         refresh: t("Refresh"),
@@ -1073,7 +1095,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let mut t = t.borrow_mut();
         if let Some(&d) = t.devices.get(at(i)) {
             t.perf = d;
-            t.show();
+            if t.page == Page::Overview {
+                t.set_page(Page::Performance);
+            } else {
+                t.show();
+            }
         }
     });
     let t = tm.clone();

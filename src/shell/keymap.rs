@@ -49,6 +49,9 @@ pub const GROUPS: [(&str, &[Action]); 6] = {
         ]),
         ("Manage windows", &[
             a("close", "Close window", C(K::Close), "Win+Q"),
+            // (Without keys on COSMIC, too: there for those who want some.)
+            a("minimize", "Minimize window", C(K::Minimize), ""),
+            a("sticky", "Window on all workspaces", C(K::Sticky), ""),
             a("maximize", "Maximize window", C(K::Maximize), "Win+M"),
             a("fullscreen", "Full screen", C(K::FullScreen), "Win+F11"),
             a("window_menu", "Window menu", Hotkey::WindowMenu(0), "Alt+Space"),
@@ -554,7 +557,7 @@ mod tests {
             let keys = read_list(a.usual);
             assert_eq!(write_list(&keys).replace("Win+Alt+Shift", "").len(), a.usual.replace("Win+Alt+Shift", "").len(), "{}", a.id);
             assert_eq!(read_list(&write_list(&keys)), keys);
-            assert!(!keys.is_empty() && keys.iter().all(|k| k.usable()), "{}", a.id);
+            assert!((!keys.is_empty() || ["minimize", "sticky"].contains(&a.id)) && keys.iter().all(|k| k.usable()), "{}", a.id);
         }
         // Each key does one thing.
         let all: Vec<Chord> = actions().flat_map(|a| read_list(a.usual)).collect();

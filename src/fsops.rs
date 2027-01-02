@@ -317,7 +317,8 @@ pub fn paste(paths: &[PathBuf], dest: &Path, cut: bool) -> Result<String, String
         progress::expect(tree.iter().flatten().map(|i| i.size).sum());
         trees.push(tree);
     }
-    let mut n = 0;
+    let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut all = Ok(());
     for (src, tree) in paths.iter().zip(trees) {
         let Some(name) = src.file_name() else {
             continue;
@@ -334,13 +335,18 @@ pub fn paste(paths: &[PathBuf], dest: &Path, cut: bool) -> Result<String, String
                 if cut { crate::fast::remove_copied(&t) } else { Ok(()) }
             }),
         };
-        r.map_err(|e| e.to_string())?;
-        n += 1;
+        if let Err(e) = r {
+            all = Err(e.to_string());
+            break;
+        }
+        done.push((src.clone(), target));
     }
-    Ok(format!(
-        "{} {n} item(s)",
-        if cut { crate::i18n::tr("Moved") } else { crate::i18n::tr("Copied") }
-    ))
+    // (What was done before it went wrong can be taken back, too.)
+    let n = done.len();
+    #[cfg(windows)]
+    crate::undo::note(if cut { crate::undo::Done::Moved(done) } else { crate::undo::Done::Made(done.into_iter().map(|d| d.1).collect()) });
+    all?;
+    Ok(crate::i18n::trf(if cut { "Moved: {}" } else { "Copied: {}" }, &[&n]))
 }
 
 pub fn delete_permanently(paths: &[PathBuf]) -> Result<String, String> {

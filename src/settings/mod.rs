@@ -8,11 +8,13 @@
 //! values in `Settings`; the window (`ui/settings.slint`) shows any such list.
 
 pub(crate) mod ico;
+pub(crate) mod ease;
 mod keys;
 mod look;
 mod more;
 mod rows;
 mod software;
+mod terminal;
 pub(crate) mod sys;
 
 use crate::config::Config;
@@ -79,12 +81,20 @@ pub enum Page {
     Time,
     Update,
     Delfin,
+    Access,
+    Notices,
+    Defaults,
+    Terminal,
 }
 
-const TOP: [Page; 9] =
-    [Page::System, Page::Devices, Page::Network, Page::Personalization, Page::Apps, Page::Accounts, Page::Time, Page::Update, Page::Delfin];
+const TOP: [Page; 10] =
+    [Page::System, Page::Devices, Page::Network, Page::Personalization, Page::Apps, Page::Accounts, Page::Time, Page::Access, Page::Update, Page::Delfin];
 
-const ALL: [Page; 25] = [
+const ALL: [Page; 29] = [
+    Page::Terminal,
+    Page::Access,
+    Page::Notices,
+    Page::Defaults,
     Page::System,
     Page::Display,
     Page::Sound,
@@ -115,11 +125,12 @@ const ALL: [Page; 25] = [
 impl Page {
     fn parent(self) -> Page {
         match self {
-            Page::Display | Page::Sound | Page::Power | Page::Storage | Page::About => Page::System,
+            Page::Display | Page::Sound | Page::Power | Page::Storage | Page::About | Page::Notices => Page::System,
             Page::Mouse | Page::Keyboard | Page::Shortcuts | Page::Printers => Page::Devices,
             Page::Look | Page::Applets => Page::Personalization,
+            Page::Terminal => Page::Delfin,
             Page::Passwords | Page::Variables => Page::Accounts,
-            Page::Installed | Page::Software | Page::Startup => Page::Apps,
+            Page::Installed | Page::Software | Page::Startup | Page::Defaults => Page::Apps,
             p => p,
         }
     }
@@ -151,6 +162,10 @@ impl Page {
             Page::Time => tr("Time & language"),
             Page::Update => "Windows Update",
             Page::Delfin => "Delfin",
+            Page::Access => tr("Accessibility"),
+            Page::Notices => tr("Notifications"),
+            Page::Defaults => tr("Default apps"),
+            Page::Terminal => tr("Terminal"),
         }
     }
 
@@ -178,6 +193,10 @@ impl Page {
             Page::Time => ico::CLOCK,
             Page::Update => ico::UPDATE,
             Page::Delfin => ico::DELFIN,
+            Page::Access => ico::EASE,
+            Page::Notices => ico::BELL,
+            Page::Defaults => ico::LIST,
+            Page::Terminal => ico::TERMINAL,
         }
     }
 
@@ -193,6 +212,7 @@ impl Page {
             Page::Accounts => hex(0x4fc47b),
             Page::Time => hex(0x2fb8c6),
             Page::Update => hex(0x3d8bfd),
+            Page::Access => hex(0x6f9df5),
             _ => hex(0x3daee9),
         }
     }
@@ -224,6 +244,10 @@ impl Page {
             Page::Time => "time",
             Page::Update => "update",
             Page::Delfin => "delfin",
+            Page::Access => "accessibility",
+            Page::Notices => "notifications",
+            Page::Defaults => "defaults",
+            Page::Terminal => "terminal",
         }
     }
 }
@@ -258,7 +282,10 @@ pub fn page_for(uri: &str) -> Option<Page> {
         }
         _ if starts("personalization") => Page::Personalization,
         _ if starts("appsfeatures") || starts("optionalfeatures") => Page::Installed,
-        _ if starts("apps") || starts("defaultapps") => Page::Apps,
+        _ if starts("defaultapps") => Page::Defaults,
+        _ if starts("easeofaccess") => Page::Access,
+        _ if starts("notifications") || starts("quiethours") => Page::Notices,
+        _ if starts("apps") => Page::Apps,
         _ if starts("yourinfo") || starts("accounts") || starts("emailandaccounts") || starts("otherusers") || starts("signinoptions") => {
             Page::Accounts
         }
@@ -270,6 +297,24 @@ pub fn page_for(uri: &str) -> Option<Page> {
 
 /// Things the search box finds (English; shown translated).
 const SEARCH: &[(&str, Page)] = &[
+    ("Screen reader", Page::Access),
+    ("Magnifier", Page::Access),
+    ("High contrast", Page::Access),
+    ("Colour filter", Page::Access),
+    ("Pointer size", Page::Access),
+    ("Shake the pointer to find it", Page::Access),
+    ("Mono sound", Page::Access),
+    ("On-screen keyboard", Page::Access),
+    ("Sticky keys", Page::Access),
+    ("Notifications", Page::Notices),
+    ("Do not disturb", Page::Notices),
+    ("Default apps", Page::Defaults),
+    ("Web browser", Page::Defaults),
+    ("Terminal", Page::Terminal),
+    ("Profiles", Page::Terminal),
+    ("Interface density", Page::Personalization),
+    ("Clock of the panel", Page::Time),
+    ("Balance", Page::Sound),
     ("Brightness", Page::Display),
     ("Resolution", Page::Display),
     ("Refresh rate", Page::Display),
@@ -536,6 +581,8 @@ pub struct Settings {
     app_sort: usize,
     startup: Vec<StartupItem>,
     more: more::More,
+    ease: ease::Ease,
+    terminal: terminal::Terminal,
     zones: Vec<(String, String)>,
     zone: String,
     wu: Arc<Mutex<Wu>>,
@@ -640,6 +687,11 @@ impl Settings {
         }
         self.page = page;
         self.more.enter(page);
+        self.read_ease(page);
+        if page == Page::Terminal {
+            self.terminal.draft = None;
+            self.read_terminal();
+        }
         match page {
             Page::Software => self.software_enter(),
             Page::Shortcuts => {
@@ -1001,6 +1053,10 @@ impl Settings {
             Page::Time => self.time_page(&mut b),
             Page::Update => self.update_page(&mut b),
             Page::Delfin => self.delfin_page(&mut b),
+            Page::Access => self.access_page(&mut b),
+            Page::Notices => self.notices_page(&mut b),
+            Page::Defaults => self.defaults_page(&mut b),
+            Page::Terminal => self.terminal_page(&mut b),
         }
         self.acts = b.acts;
         if self.shown == Some(self.page) {
@@ -1086,6 +1142,7 @@ impl Settings {
         let items = [
             (Page::Display, tr("Monitors, brightness, resolution, orientation")),
             (Page::Sound, tr("Volume levels, output, input, sound devices")),
+            (Page::Notices, tr("Do not disturb, where and how long they come up, of which programs")),
             (Page::Power, tr("Sleep, battery usage, power plan")),
             (Page::Storage, tr("Storage space, drives, cleanup")),
             (Page::About, tr("Device specifications, rename PC, Windows specifications")),
@@ -1243,6 +1300,14 @@ impl Settings {
                 });
             }
             None => b.plain(ico::SPEAKER, tr("No output device found"), ""),
+        }
+        if let Some(now) = self.qp().vol.as_ref().and_then(|v| v.balance()) {
+            b.slider(ico::SLIDERS, tr("Balance"), tr("Left  ·  middle: 0  ·  right"), (now * 100.0).round() as i32, (-100, 100), "", |s, v, _| {
+                if let Some(vol) = &s.qp().vol {
+                    // (The middle is easy to hit.)
+                    vol.set_balance(if v.abs() < 6 { 0.0 } else { v as f32 / 100.0 });
+                }
+            });
         }
         // Output and input devices: pick the default one here.
         for (output, title, icon) in [(true, tr("Choose where to play sound"), ico::SPEAKER), (false, tr("Choose a device for speaking or recording"), ico::MIC)] {
@@ -1881,6 +1946,13 @@ impl Settings {
             s.change_look(|c| c.dark = dark);
             sys::set_windows_light(!dark);
         });
+        b.switch(ico::CLOCK, tr("Light by day, dark at night"), tr("What you choose by hand in between stays until the next change"), panel.auto_dark, |s, on| s.change_panel(|p| p.auto_dark = on));
+        if panel.auto_dark {
+            let hours: Vec<String> = (0..24).map(|h| format!("{h}:00")).collect();
+            b.choice(ico::CLOCK, tr("Dark from"), "", hours.clone(), panel.dark_hours[0] as usize, true, |s, i| s.change_panel(|p| p.dark_hours[0] = i as u8));
+            b.choice(ico::CLOCK, tr("Light from"), "", hours, panel.dark_hours[1] as usize, true, |s, i| s.change_panel(|p| p.dark_hours[1] = i as u8));
+        }
+        b.choice(ico::LIST, tr("Interface density"), tr("How much room there is around rows and cards"), ["Comfortable", "Compact", "Spacious"].map(|t| tr(t).to_string()).to_vec(), look.density as usize, true, |s, i| s.change_look(|c| c.density = i as u8));
         b.switch(ico::SLIDERS, tr("Animations"), tr("Pop-ups, themes and workspaces come and go softly. Turned off by itself where it would stutter"), look.animations, |s, on| s.change_look(|c| c.animations = on));
         b.switch(ico::MONITOR, tr("Tile windows automatically"), tr("Windows share the screen side by side (Win+Y)"), panel.tiling, |s, on| s.change_panel(|p| p.tiling = on));
         self.float_rows(b);
@@ -1917,6 +1989,7 @@ impl Settings {
             }
         });
         b.switch(ico::MONITOR, tr("Workspaces go around"), tr("After the last one comes the first"), panel.wrap, |s, on| s.change_panel(|p| p.wrap = on));
+        b.choice(ico::KEYBOARD, tr("Typing in the overview of workspaces"), "", ["Opens the launcher", "Opens the library", "Does nothing"].map(|t| tr(t).to_string()).to_vec(), panel.typing as usize, true, |s, i| s.change_panel(|p| p.typing = i as u8));
         b.switch(ico::MOUSE, tr("Focus follows cursor"), tr("The window under the pointer becomes the active one, without a click"), sys::focus_follows(), |_, on| sys::set_focus_follows(on));
         b.switch(ico::MOUSE, tr("Cursor follows focus"), tr("Going to another window with the keyboard takes the pointer there"), panel.pointer_along, |s, on| s.change_panel(|p| p.pointer_along = on));
         b.link(ico::APPS, tr("Applets"), tr("What is on the panel and on the dock"), |s| s.go(Page::Applets));
@@ -1954,6 +2027,7 @@ impl Settings {
     fn apps_page(&mut self, b: &mut Rows) {
         b.link(ico::UPDATE, tr("Software"), tr("Find, install and update programs from one place"), |s| s.go(Page::Software));
         b.link(ico::LIST, tr("Installed apps"), tr("Uninstall and modify your apps"), |s| s.go(Page::Installed));
+        b.link(ico::IMAGE, tr("Default apps"), tr("What opens web pages, music, pictures and texts"), |s| s.go(Page::Defaults));
         b.link(ico::START, tr("Startup"), tr("Apps that start automatically when you sign in"), |s| s.go(Page::Startup));
         b.outside(ico::PLUS, tr("Optional features"), tr("Turn Windows features on or off"), |_| sys::start("optionalfeatures.exe"));
     }
@@ -2116,6 +2190,13 @@ impl Settings {
             });
         }
         self.clock_rows(b);
+        b.section(tr("Clock of the panel"));
+        let p = self.cached.panel.clone();
+        b.switch(ico::CLOCK, tr("Twelve hours"), tr("3:00 PM instead of 15:00"), p.clock_12, |s, on| s.change_panel(|p| p.clock_12 = on));
+        b.switch(ico::CLOCK, tr("Seconds"), "", p.clock_seconds, |s, on| s.change_panel(|p| p.clock_seconds = on));
+        b.switch(ico::CLOCK, tr("Day of the week"), "", p.clock_day, |s, on| s.change_panel(|p| p.clock_day = on));
+        let days: Vec<String> = (0..7).map(|d| crate::i18n::weekday_name(d).to_string()).collect();
+        b.choice(ico::CLOCK, tr("The week begins on"), tr("In the calendar"), days, p.week_from as usize, true, |s, i| s.change_panel(|p| p.week_from = i as u8));
         b.section(tr("Language & region"));
         self.language(b, tr("Delfin display language"));
         self.format_rows(b);
@@ -2255,9 +2336,11 @@ impl Settings {
         }
         b.section(tr("Language"));
         self.language(b, tr("Language"));
+        b.link(ico::START, tr("First steps"), tr("The questions of the first start once more"), |_| spawn_self(&["--welcome"]));
         b.section(tr("Files"));
         b.switch(ico::IMAGE, tr("Open pictures, texts and archives in Delfin"), tr("From the file manager and the desktop"), self.cached.look.own_viewers, |s, on| s.change_look(|c| c.own_viewers = on));
         b.switch(ico::TERMINAL, tr("Delfin's own terminal"), tr("Tabs, divided windows and the colours of the theme; otherwise Windows Terminal opens"), self.cached.look.own_terminal, |s, on| s.change_look(|c| c.own_terminal = on));
+        b.link(ico::TERMINAL, tr("Terminal"), tr("Profiles, colours and keys"), |s| s.go(Page::Terminal));
         b.section(tr("Shell"));
         b.switch(ico::CHIP, tr("Efficient cores during games"), tr("While a game or video fills the screen, Delfin runs slower on the efficient cores of the processor"), self.cached.look.eco_games, |s, on| s.change_look(|c| c.eco_games = on));
         b.switch(
@@ -2367,6 +2450,8 @@ pub fn run(page: Option<String>) -> Result<(), slint::PlatformError> {
         app_sort: 0,
         startup: Vec::new(),
         more: Default::default(),
+        ease: Default::default(),
+        terminal: Default::default(),
         keys: Default::default(),
         soft: Default::default(),
         zones: Vec::new(),

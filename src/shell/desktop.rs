@@ -1300,6 +1300,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         crate::shellops::set_files(&paths, wp as u16 == 0x58);
                     }
                 }
+                0x5A if ctrl => {
+                    std::thread::spawn(|| {
+                        if crate::undo::next().is_some() {
+                            if let Err(e) = crate::undo::undo() {
+                                crate::platform::message("Delfin", &e);
+                            }
+                            refresh();
+                        }
+                    });
+                }
                 0x56 if ctrl => {
                     if let Some(d) = dirs::desktop_dir() {
                         paste_job(d);

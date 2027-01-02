@@ -807,7 +807,7 @@ export component FileManager inherits Window {
                         spacing: 1px;
                         alignment: start;
                         for p[i] in root.places: Rectangle {
-                            height: p.section ? 26px : p.has-bar ? 34px : 27px;
+                            height: (p.section ? 26px : p.has-bar ? 34px : 27px) + Theme.air / 2;
                             border-radius: 4px;
                             background: p.active ? Theme.selected.with-alpha(0.45) : !p.section && place-area.has-hover ? Theme.hover : transparent;
                             if p.section: Text {

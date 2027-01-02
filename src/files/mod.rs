@@ -75,6 +75,11 @@ enum Action {
     FolderHandler(bool),
     /// Unpack the selected archives: here (true) or each into its own folder.
     Extract(bool),
+    Undo,
+    /// Copy or (true) move the selection to a folder that is chosen.
+    SendTo(bool),
+    Checksum(PathBuf, &'static str),
+    OneClick,
     /// Pack the selection into an archive of this type ("zip", "7z").
     Compress(&'static str),
     OpenIn7Zip(PathBuf),
@@ -114,6 +119,8 @@ enum Modal {
     PlaceMenu(usize),
     /// Drag these items out to another program (Windows' drag and drop).
     DragOut(Vec<PathBuf>),
+    /// Choose a folder for the selection to be copied or (true) moved to.
+    SendTo(bool),
     /// Explorer's full right-click menu of the selection ("Show more options").
     Native,
     /// Explorer's right-click menu of this folder's empty space.
@@ -537,6 +544,8 @@ impl Files {
                 | Action::Shortcut(_)
                 | Action::Wallpaper(_)
                 | Action::Compress(_)
+                | Action::SendTo(_)
+                | Action::Checksum(..)
                 | Action::Pin(..)
                 | Action::RunAsAdmin(_)
                 | Action::OpenWith(_)
@@ -604,6 +613,8 @@ impl Files {
                 | Action::Shortcut(_)
                 | Action::Wallpaper(_)
                 | Action::Compress(_)
+                | Action::SendTo(_)
+                | Action::Checksum(..)
                 | Action::Pin(..)
                 | Action::RunAsAdmin(_)
                 | Action::OpenWith(_)
@@ -659,7 +670,7 @@ impl Files {
                 let sel = self.pane().selected_paths();
                 if !sel.is_empty() {
                     let n = sel.len();
-                    self.spawn(move || trash::delete_all(&sel).map(|_| trf("Moved {} item(s) to Trash", &[&n])).map_err(|e| e.to_string()));
+                    self.spawn(move || crate::undo::bin(&sel).map(|_| trf("Moved {} item(s) to Trash", &[&n])));
                 }
             }
             Action::Delete => {
@@ -668,6 +679,31 @@ impl Files {
                     self.ask(Dialog::Delete(paths));
                 }
             }
+            Action::Undo => {
+                if crate::undo::next().is_some() {
+                    self.spawn(crate::undo::undo);
+                } else {
+                    self.info(tr("There is nothing to undo"));
+                }
+            }
+            Action::SendTo(cut) => self.modal = Some(Modal::SendTo(cut)),
+            Action::Checksum(p, kind) => {
+                // (Is it the one that was copied from a page?)
+                let other = shellops::get_text().map(|t| t.trim().to_lowercase()).filter(|t| t.len() >= 32 && t.len() <= 128 && t.chars().all(|c| c.is_ascii_hexdigit()));
+                self.info(tr("Working…"));
+                self.spawn(move || {
+                    let sum = crate::undo::checksum(&p, kind).map_err(|e| e.to_string())?;
+                    Ok(match other {
+                        Some(o) if o.len() == sum.len() && o == sum => trf("{}: the same as on the clipboard", &[&kind]),
+                        Some(o) if o.len() == sum.len() => trf("{}: NOT the one on the clipboard", &[&kind]),
+                        _ => {
+                            shellops::set_text(&sum);
+                            trf("{} copied: {}", &[&kind, &sum])
+                        }
+                    })
+                });
+            }
+            Action::OneClick => self.cfg.one_click = !self.cfg.one_click,
             Action::NewFolder => self.ask(Dialog::NewFolder(self.pane().cwd.clone())),
             Action::CopyPath => {
                 let sel = self.pane().selected_paths();
@@ -756,7 +792,8 @@ impl Files {
                 if let (false, Some(dir)) = (paths.is_empty(), dir) {
                     self.spawn(move || {
                         for p in &paths {
-                            shellops::create_shortcut(p, &dir).map_err(|e| trf("Cannot create shortcut: {}", &[&e]))?;
+                            let made = shellops::create_shortcut(p, &dir).map_err(|e| trf("Cannot create shortcut: {}", &[&e]))?;
+                            crate::undo::note(crate::undo::Done::Made(vec![made]));
                         }
                         Ok(tr("Shortcut created").to_string())
                     });
@@ -771,6 +808,7 @@ impl Files {
             }
             Action::NewTextFile => match shellops::new_text_file(&self.pane().cwd) {
                 Ok(path) => {
+                    crate::undo::note(crate::undo::Done::Made(vec![path.clone()]));
                     self.reload_all();
                     self.with_pane(|p, _| p.select_when_loaded(&path));
                     // Straight to its name, like in Windows.
@@ -813,7 +851,10 @@ impl Files {
                     let name = display_name(&target);
                     self.spawn(move || {
                         crate::archive::compress(&paths, &target)
-                            .map(|_| trf("Created {}", &[&name]))
+                            .map(|_| {
+                                crate::undo::note(crate::undo::Done::Made(vec![target.clone()]));
+                                trf("Created {}", &[&name])
+                            })
                             .map_err(|e| trf("Cannot create {}: {}", &[&name, &e]))
                     });
                 }
@@ -914,6 +955,7 @@ impl Files {
                 }
                 match std::fs::rename(&path, &new) {
                     Ok(()) => {
+                        crate::undo::note(crate::undo::Done::Moved(vec![(path.clone(), new.clone())]));
                         self.reload_all();
                         self.with_pane(|p, _| p.select_when_loaded(&new));
                     }
@@ -927,6 +969,7 @@ impl Files {
                 let target = dir.join(&name);
                 match std::fs::create_dir(&target) {
                     Ok(()) => {
+                        crate::undo::note(crate::undo::Done::Made(vec![target.clone()]));
                         self.reload_all();
                         self.with_pane(|p, _| p.select_when_loaded(&target));
                     }
@@ -1006,6 +1049,7 @@ impl Files {
                 'x' => Action::Cut,
                 'v' => Action::Paste,
                 'd' => Action::Duplicate,
+                'z' if !shift => Action::Undo,
                 '1' => Action::View(ViewMode::Icons),
                 '2' => Action::View(ViewMode::Compact),
                 '3' => Action::View(ViewMode::Details),
@@ -1100,7 +1144,9 @@ impl Files {
     }
 
     fn grid(&self, pane: usize) -> Grid {
-        Grid::new(self.cfg.view, self.cfg.icon_size, self.area(pane)[2])
+        let mut g = Grid::new(self.cfg.view, self.cfg.icon_size, self.area(pane)[2]);
+        g.cell_h += crate::config::AIR[self.cfg.density as usize];
+        g
     }
 
     /// The mouse over folder view `i`: `what` and `button` as in `ui/files.slint`.
@@ -1191,6 +1237,12 @@ impl Files {
                     if press.select_on_release && press.pane == i && press.item < p.visible.len() {
                         p.select_only(press.item);
                     }
+                    // (Ctrl and Shift only choose, as ever.)
+                    if self.cfg.one_click && !ctrl && !shift && press.pane == i && press.item < p.visible.len() {
+                        let (path, is_dir) = (p.ent(press.item).path.clone(), p.ent(press.item).is_dir);
+                        self.last_click = None;
+                        return self.open(path, is_dir);
+                    }
                 }
             }
             _ => {}
@@ -1267,6 +1319,8 @@ impl Files {
         if is_dir && one && (self.can_paste()) {
             v.push(item(tr("Paste Into Folder"), "", Action::PasteInto(path.clone())));
         }
+        v.push(item(tr("Copy to…"), "", Action::SendTo(false)));
+        v.push(item(tr("Move to…"), "", Action::SendTo(true)));
         v.push(item(tr("Duplicate"), "Ctrl+D", Action::Duplicate));
         v.push(Entry::Sub(tr("Copy to Clipboard").into(), vec![item(tr("Copy Location"), "", Action::CopyPath), item(tr("Copy Name"), "", Action::CopyName)]));
 
@@ -1301,6 +1355,9 @@ impl Files {
         ));
         if is_dir && one {
             v.push(item(tr("Add to Places"), "", Action::AddPlace(path.clone())));
+        }
+        if !is_dir && one {
+            v.push(Entry::Sub(tr("Checksum").into(), crate::undo::KINDS.iter().map(|k| item(k, "", Action::Checksum(path.clone(), k))).collect()));
         }
         if one && ["exe", "lnk", "url", "appref-ms"].contains(&ext.as_str()) {
             // Programs and shortcuts can go on the Delfin panel.
@@ -1358,6 +1415,7 @@ impl Files {
         vec![
             Entry::Sub(tr("Create New").into(), vec![item(tr("Folder…"), "Ctrl+Shift+N", Action::NewFolder), item(tr("Text Document"), "", Action::NewTextFile)]),
             paste,
+            self.undo_entry(),
             Entry::Line,
             Entry::Sub(tr("View Mode").into(), views),
             Entry::Sub(tr("Sort By").into(), self.sort_entries()),
@@ -1375,6 +1433,15 @@ impl Files {
         ]
     }
 
+    fn undo_entry(&self) -> Entry<Action> {
+        let next = crate::undo::next();
+        let text = next.clone().unwrap_or_else(|| tr("Undo").to_string());
+        match item(&text, "Ctrl+Z", Action::Undo) {
+            Entry::Item { text, act, checked, .. } => Entry::Item { text, act, checked, enabled: next.is_some() },
+            e => e,
+        }
+    }
+
     fn main_menu(&self) -> Vec<Entry<Action>> {
         let cwd = self.pane().cwd.clone();
         let handler = platform::folder_handler_set();
@@ -1386,7 +1453,9 @@ impl Files {
             item(tr("Open Terminal Here"), "F4", Action::Terminal(cwd.clone())),
             item(tr("Add Folder to Places"), "", Action::AddPlace(cwd)),
             item(tr("Refresh"), "F5", Action::Refresh),
+            self.undo_entry(),
             Entry::Line,
+            check(tr("One click opens"), "", self.cfg.one_click, Action::OneClick),
             check(tr("Show Hidden Files"), "Ctrl+H", self.cfg.show_hidden, Action::ToggleHidden),
             check(tr("Folders first"), "", self.cfg.folders_first, Action::ToggleFoldersFirst),
             check(tr("Places panel"), "F9", self.cfg.places_panel, Action::TogglePlaces),
@@ -1845,6 +1914,16 @@ fn run_modal(files: &Shared, m: Modal) {
         }
         Modal::DragOut(paths) => {
             dragdrop::drag_out(&paths);
+            None
+        }
+        Modal::SendTo(cut) => {
+            let (paths, from) = {
+                let s = files.borrow();
+                (s.pane().selected_paths(), s.pane().cwd.clone())
+            };
+            if let Some(to) = crate::pick::open_folder(owner, Some(&from)).filter(|to| !paths.is_empty() && !(cut && *to == from)) {
+                act(files, move |s| s.spawn(move || fsops::paste(&paths, &to, cut)));
+            }
             None
         }
         Modal::Native | Modal::NativeBackground(_) => {

@@ -229,8 +229,8 @@ export component CosmicApplet inherits Window {
                         HorizontalLayout {
                             padding-left: 24px;
                             padding-right: 20px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
+                            padding-top: 8px + Theme.air / 2;
+                            padding-bottom: 8px + Theme.air / 2;
                             spacing: 12px;
                             VerticalLayout { alignment: center; Sign { name: r.sign; size: 24px; ink: Theme.text; } }
                             VerticalLayout {
@@ -247,8 +247,8 @@ export component CosmicApplet inherits Window {
                     if r.kind == 3: HorizontalLayout {
                         padding-left: 24px;
                         padding-right: 24px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
+                        padding-top: 8px + Theme.air / 2;
+                        padding-bottom: 8px + Theme.air / 2;
                         spacing: 12px;
                         Round { sign: r.sign; icon: 24px; clicked => { root.clicked(r.id); } }
                         VerticalLayout {
@@ -328,8 +328,8 @@ export component CosmicApplet inherits Window {
                     if r.kind == 7: VerticalLayout {
                         padding-left: 24px;
                         padding-right: 24px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
+                        padding-top: 8px + Theme.air / 2;
+                        padding-bottom: 8px + Theme.air / 2;
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 12px;
@@ -395,8 +395,8 @@ export component CosmicApplet inherits Window {
                         }
                     }
                     if r.kind == 9: VerticalLayout {
-                        padding-top: 8px;
-                        padding-bottom: 8px;
+                        padding-top: 8px + Theme.air / 2;
+                        padding-bottom: 8px + Theme.air / 2;
                         spacing: 8px;
                         Rectangle { height: r.sign-size; Sign { name: r.sign; size: r.sign-size; ink: Theme.text; } }
                         HorizontalLayout { padding-left: 24px; padding-right: 24px; Text { horizontal-stretch: 1; text: r.text; color: Theme.text; wrap: word-wrap; horizontal-alignment: center; } }
@@ -460,8 +460,8 @@ export component CosmicApplet inherits Window {
                     if r.kind == 13: HorizontalLayout {
                         padding-left: 24px;
                         padding-right: 24px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
+                        padding-top: 8px + Theme.air / 2;
+                        padding-bottom: 8px + Theme.air / 2;
                         spacing: 8px;
                         Pill { horizontal-stretch: 1; text: r.actions[0]; clicked => { root.part(r.id, 0); } }
                         Pill { horizontal-stretch: 1; text: r.actions[1]; main: true; clicked => { root.part(r.id, 1); } }
@@ -469,8 +469,8 @@ export component CosmicApplet inherits Window {
                     if r.kind == 14: VerticalLayout {
                         padding-left: 24px;
                         padding-right: 24px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
+                        padding-top: 8px + Theme.air / 2;
+                        padding-bottom: 8px + Theme.air / 2;
                         spacing: 4px;
                         Text { text: r.text; color: Theme.text; }
                         Rectangle {

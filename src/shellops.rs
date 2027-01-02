@@ -372,12 +372,15 @@ pub fn new_folder(dir: &Path) -> std::io::Result<PathBuf> {
 
 /// A copy next to the original: "name (2).ext".
 pub fn duplicate(paths: &[PathBuf]) -> Result<String, String> {
-    let mut n = 0;
+    let mut made = Vec::new();
     for src in paths {
         let (Some(dir), Some(name)) = (src.parent(), src.file_name()) else { continue };
         let target = crate::fsops::unique_dest(dir, name);
         crate::fsops::copy_recursive(src, &target).map_err(|e| format!("{}: {e}", src.display()))?;
-        n += 1;
+        made.push(target);
     }
+    let n = made.len();
+    #[cfg(windows)]
+    crate::undo::note(crate::undo::Done::Made(made));
     Ok(crate::i18n::trf("Duplicated {} item(s)", &[&n]))
 }

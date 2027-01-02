@@ -356,6 +356,8 @@ export component Tabs inherits HorizontalLayout {
 // What the buttons of a window's own title bar ask for: 0 close, 1 minimise,
 // 2 maximise or restore. The Rust side (`ui::own_title_bar`) carries it out.
 export global Chrome {
+    // The window is the one in front: its buttons are in the accent colour, as COSMIC's.
+    in-out property <bool> active: true;
     callback command(int);
 }
 
@@ -370,7 +372,7 @@ component BarButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.sign;
     area := TouchArea { clicked => { root.clicked(); } }
-    Sign { name: root.sign; ink: Theme.text; }
+    Sign { name: root.sign; ink: Chrome.active ? Theme.accent : Theme.dim; }
 }
 
 // Delfin's own title bar, as COSMIC's: the title in the middle, the buttons
@@ -389,7 +391,7 @@ export component TitleBar inherits Rectangle {
         x: root.taken;
         width: parent.width - 2 * root.taken;
         text: root.title;
-        color: Theme.text;
+        color: Chrome.active ? Theme.text : Theme.dim;
         font-size: 14px;
         font-weight: 600;
         horizontal-alignment: center;

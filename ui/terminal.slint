@@ -20,6 +20,7 @@ export struct TermPane {
     bar-long: float,
     on: bool,
     hand: bool,         // a link is under the mouse
+    paper: color,
 }
 
 export struct TermBar {
@@ -240,6 +241,7 @@ export component Terminal inherits Window {
                     y: p.y;
                     width: p.w;
                     height: p.h;
+                    background: p.paper;
                     Image {
                         x: p.inner-x;
                         y: p.inner-y;

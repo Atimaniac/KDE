@@ -527,7 +527,8 @@ unsafe fn body(d: &Drawn, scale: f32, n: i32) -> Option<Kept> {
     let (w, h) = d.size;
     let mut pic = Pic::new(w, h)?;
     let [bar, edge, text, dim, hover, pressed] = colours(&d.look.colours);
-    let ink = if d.active { text } else { dim };
+    // (The buttons of the window in front are in the accent colour, as COSMIC's.)
+    let (ink, sign) = if d.active { (text, d.look.colours.accent) } else { (dim, dim) };
     if d.bar > 0 {
         pic.px().fill(bar);
         // ---- the title, between the buttons, in the middle of the window
@@ -573,7 +574,7 @@ unsafe fn body(d: &Drawn, scale: f32, n: i32) -> Option<Kept> {
                     }
                     if n > 0 && iy + y >= 0 && iy + y < h {
                         let p = &mut px[((iy + y) * w + ix + x) as usize];
-                        *p = mix(*p, ink, n as f32 / 16.0);
+                        *p = mix(*p, sign, n as f32 / 16.0);
                     }
                 }
             }

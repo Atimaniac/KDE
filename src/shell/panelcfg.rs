@@ -36,6 +36,30 @@ pub struct PanelCfg {
     pub wings: [Vec<String>; 3],
     /// What is on the dock, before the programs and after them. (The same can be on the panel too.)
     pub dock_wings: [Vec<String>; 2],
+    /// The clock of the panel: twelve hours, seconds, the day of the week; the day a week begins with (0: Monday).
+    pub clock_12: bool,
+    pub clock_seconds: bool,
+    pub clock_day: bool,
+    pub week_from: u8,
+    /// The pointer grows when it is shaken, and goes away over a full-screen window.
+    pub shake: bool,
+    pub hide_pointer: bool,
+    /// What typing in the overview of the workspaces opens: 0 the launcher, 1 the library, 2 nothing.
+    pub typing: u8,
+    /// Notifications: where (0 top middle, 1 top right, 2 top left, 3 bottom right, 4 bottom left),
+    /// for how many seconds, how many at once, also over a full-screen window.
+    pub toast_at: u8,
+    pub toast_time: u8,
+    pub toast_many: u8,
+    pub toast_full: bool,
+    /// Notifications are kept but don't come up.
+    pub dnd: bool,
+    /// The magnifier from the start; the colour filter (see `zoom`).
+    pub lens: bool,
+    pub effect: u8,
+    /// Light by day and dark at night: on, dark from, light from.
+    pub auto_dark: bool,
+    pub dark_hours: [u8; 2],
     /// Screenshots: a part, a window or a screen (0..2); to the clipboard, Pictures or Documents (0..2).
     pub shot_mode: u8,
     pub shot_place: u8,
@@ -65,7 +89,7 @@ pub struct PanelCfg {
 }
 
 /// What can be on COSMIC's panel, by its name in panel.ini, and what it is called.
-pub const APPLETS: [(&str, &str); 17] = [
+pub const APPLETS: [(&str, &str); 18] = [
     ("Workspaces", "Workspaces button"),
     ("Apps", "Applications button"),
     ("Launcher", "Launcher button"),
@@ -73,6 +97,7 @@ pub const APPLETS: [(&str, &str); 17] = [
     ("Time", "Date, time and calendar"),
     ("Input", "Keyboard layout"),
     ("Access", "Accessibility"),
+    ("Keys", "On-screen keyboard"),
     ("Tray", "Notification area"),
     ("Downloads", "Downloads"),
     ("Devices", "USB drives and phones"),
@@ -245,7 +270,23 @@ impl Default for PanelCfg {
             gap: 8,
             hint: 3,
             pointer_along: false,
-            wrap: false,
+            wrap: true,
+            clock_12: false,
+            clock_seconds: false,
+            clock_day: false,
+            week_from: 0,
+            shake: true,
+            hide_pointer: true,
+            typing: 0,
+            toast_at: 0,
+            toast_time: 5,
+            toast_many: 3,
+            toast_full: false,
+            dnd: false,
+            lens: false,
+            effect: 0,
+            auto_dark: false,
+            dark_hours: [19, 7],
             pinned: 0,
             wings: usual_wings(),
             dock_wings: usual_dock(),
@@ -261,6 +302,14 @@ fn file() -> Option<PathBuf> {
 }
 
 impl PanelCfg {
+    /// Change one thing in the file, and tell the shell.
+    pub fn change(f: impl FnOnce(&mut PanelCfg)) {
+        let mut c = Self::load();
+        f(&mut c);
+        c.save();
+        crate::theme::notify_shell();
+    }
+
     pub fn load() -> Self {
         let mut c = Self::default();
         let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) else { return c };
@@ -290,6 +339,30 @@ impl PanelCfg {
                         (c.night, c.night_warm, c.night_hours) = (mode, warm, [from, to]);
                     }
                 }
+                Some(("clock", v)) => {
+                    let n: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if let [bits, from @ 0..=6] = n[..] {
+                        (c.clock_12, c.clock_seconds, c.clock_day, c.week_from) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, from);
+                    }
+                }
+                Some(("shake", v)) => c.shake = v.trim() != "0",
+                Some(("hide_pointer", v)) => c.hide_pointer = v.trim() != "0",
+                Some(("typing", v)) => c.typing = v.trim().parse().unwrap_or(0).min(2),
+                Some(("toasts", v)) => {
+                    let n: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if let [at @ 0..=4, time @ 2..=60, many @ 1..=6, full] = n[..] {
+                        (c.toast_at, c.toast_time, c.toast_many, c.toast_full) = (at, time, many, full != 0);
+                    }
+                }
+                Some(("dnd", v)) => c.dnd = v.trim() == "1",
+                Some(("lens", v)) => c.lens = v.trim() == "1",
+                Some(("effect", v)) => c.effect = v.trim().parse().unwrap_or(0).min(5),
+                Some(("auto_dark", v)) => {
+                    let n: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if let [on, dark @ 0..=23, light @ 0..=23] = n[..] {
+                        (c.auto_dark, c.dark_hours) = (on != 0, [dark, light]);
+                    }
+                }
                 Some(("look", v)) => look = v.trim().parse().unwrap_or(1),
                 Some(("frames", v)) => c.frames = v.trim() != "0",
                 Some(("headers", v)) => c.headers = v.trim() != "0",
@@ -317,6 +390,10 @@ impl PanelCfg {
         if look < 2 && c.dock.size == 2 {
             c.dock.size = 3;
         }
+        // (Workspaces go around on COSMIC; they didn't here at first.)
+        if look < 3 {
+            c.wrap = true;
+        }
         // What is new since the panel was arranged by hand: beside what it is beside usually.
         if c.wings != usual_wings() {
             let know = |n: &str| if knows.is_empty() { !matches!(n, "Downloads" | "Devices") } else { knows.iter().any(|k| k == n) };
@@ -334,7 +411,7 @@ impl PanelCfg {
 
     pub fn save(&self) {
         let Some(f) = file() else { return };
-        let mut s = format!("look=2\ntiling={}\n", self.tiling as u8);
+        let mut s = format!("look=3\ntiling={}\n", self.tiling as u8);
         s += &format!("gap={}\nhint={}\npointer_along={}\nwrap={}\npinned={}\n", self.gap, self.hint, self.pointer_along as u8, self.wrap as u8, self.pinned);
         s += &format!("shot_mode={}\nshot_place={}\n", self.shot_mode, self.shot_place);
         if self.shot_part != [0; 4] {
@@ -350,6 +427,11 @@ impl PanelCfg {
         for (name, b) in [("dock", self.dock), ("bar", self.bar)] {
             s += &format!("{name}={},{},{}\n", b.side, b.size, b.hide);
         }
+        let bits = self.clock_12 as u8 | (self.clock_seconds as u8) << 1 | (self.clock_day as u8) << 2;
+        s += &format!("clock={bits},{}\nshake={}\nhide_pointer={}\ntyping={}\n", self.week_from, self.shake as u8, self.hide_pointer as u8, self.typing);
+        s += &format!("toasts={},{},{},{}\n", self.toast_at, self.toast_time, self.toast_many, self.toast_full as u8);
+        s += &format!("dnd={}\nlens={}\neffect={}\n", self.dnd as u8, self.lens as u8, self.effect);
+        s += &format!("auto_dark={},{},{}\n", self.auto_dark as u8, self.dark_hours[0], self.dark_hours[1]);
         s += &format!("dock_grow={}\n", self.dock_grow as u8);
         s += &format!("dock_previews={}\nactive_hint={}\ndesk_slide={}\n", self.dock_previews as u8, self.active_hint as u8, self.desk_slide as u8);
         s += &format!("frames={}\nstore_apps={}\n", self.frames as u8, self.store_apps as u8);

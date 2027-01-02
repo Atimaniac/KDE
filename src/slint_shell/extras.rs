@@ -480,6 +480,11 @@ impl Extras {
     }
 
     fn tick_toasts(&mut self, s: &State) {
+        // (The settings can change it, too.)
+        if self.dnd != s.look.dnd {
+            self.dnd = s.look.dnd;
+            self.show_bell(s);
+        }
         let fresh = self.notifier.take_fresh();
         // (Next to Explorer, Windows shows them itself.)
         if !self.dnd && !win::EXPLORER_PRESENT.load(Ordering::Relaxed) {
@@ -496,9 +501,9 @@ impl Extras {
         Some(t)
     }
 
-    /// Three at once, two of a program, for five seconds.
+    /// A few at once, two of a program, for some seconds (as the settings say).
     fn tick_stack(&mut self, s: &State) {
-        const SHOWN: Duration = Duration::from_secs(5);
+        let shown = Duration::from_secs(s.look.toast_time as u64);
         #[cfg(debug_assertions)]
         if std::env::var("DELFIN_SAMPLE").is_ok_and(|v| v == "toasts") {
             std::env::set_var("DELFIN_SAMPLE", "1");
@@ -506,13 +511,13 @@ impl Extras {
             self.show_osd(s, super::applets::speaker_sign(40, false), 40, "");
         }
         let before = self.stacked.len();
-        for (t, _) in self.stacked.extract_if(.., |(_, since)| since.elapsed() > SHOWN) {
+        for (t, _) in self.stacked.extract_if(.., |(_, since)| since.elapsed() > shown) {
             if let Some(b) = &t.balloon {
                 tray::balloon_done(b, false);
             }
         }
-        let held = s.panels.first().is_some_and(|p| p.cover != 0);
-        while !held && self.stacked.len() < 3 {
+        let held = s.panels.first().is_some_and(|p| p.cover != 0) && !s.look.toast_full;
+        while !held && self.stacked.len() < s.look.toast_many as usize {
             let of = |app: &str| self.stacked.iter().filter(|(t, _)| t.app == app).count();
             let Some(i) = self.queue.iter().position(|t| of(&t.app) < 2) else { break };
             let Some(t) = self.queue.remove(i) else { break };
@@ -536,9 +541,18 @@ impl Extras {
         // (Laid out once out of sight: then its height is known.)
         let _ = self.stack.window().take_snapshot();
         let h = self.stack.get_wanted_height();
-        let mut pos = at.place(300.0, h, Some((at.monitor[0] + at.monitor[2]) / 2));
-        pos.y += (4.0 * at.scale) as i32 * if super::cosmic::layout().bar.side == 0 { -1 } else { 1 };
-        self.stack_ghost.comes(&self.stack, 300.0, h, pos, super::flyouts::from_bar());
+        let (pos, edge) = if s.look.toast_at == 0 {
+            let mut pos = at.place(300.0, h, Some((at.monitor[0] + at.monitor[2]) / 2));
+            pos.y += (4.0 * at.scale) as i32 * if super::cosmic::layout().bar.side == 0 { -1 } else { 1 };
+            (pos, super::flyouts::from_bar())
+        } else {
+            let px = |v: f32| (v * at.scale).round() as i32;
+            let [l, t, r, b] = super::cosmic::layout().taken().map(|v| px(v + 8.0));
+            let x = if s.look.toast_at % 2 == 1 { at.monitor[2] - r - px(300.0) } else { at.monitor[0] + l };
+            let (y, edge) = if s.look.toast_at < 3 { (at.monitor[1] + t, Edge::Top) } else { (at.monitor[3] - b - px(h), Edge::Bottom) };
+            (slint::PhysicalPosition::new(x, y), edge)
+        };
+        self.stack_ghost.comes(&self.stack, 300.0, h, pos, edge);
     }
 
     /// What Win+R and Win+X are for, over the window they are about.

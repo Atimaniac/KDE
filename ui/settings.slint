@@ -329,7 +329,7 @@ component RowView inherits Rectangle {
     property <bool> clickable: root.r.kind == 1 && (root.r.control == 1 || root.r.control == 2 || root.r.control == 7);
 
     height: root.r.kind == 0 ? 42px
-        : root.r.kind == 1 ? (root.r.sub == "" ? 56px : 68px) + 3px
+        : root.r.kind == 1 ? (root.r.sub == "" ? 56px : 68px) + 3px + Theme.air
         : root.r.kind == 2 ? facts.preferred-height + 3px
         : root.r.kind == 3 ? 112px
         : root.r.kind == 4 ? words.preferred-height + 14px

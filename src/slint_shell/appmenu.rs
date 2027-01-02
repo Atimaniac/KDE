@@ -13,6 +13,7 @@ enum Act {
     Pin(bool),
     Location(PathBuf),
     Props(PathBuf),
+    Card(PathBuf, u8),
     /// Out of its folder in COSMIC's library.
     Home,
 }
@@ -38,6 +39,9 @@ pub fn app_menu(owner: isize, name: &str, target: &Launch, in_folder: bool) -> C
         if p.is_file() {
             entries.push(item(tr("Open file location"), "", Act::Location(p.clone())));
             entries.push(item(tr("Properties"), "", Act::Props(p.clone())));
+            if let Some((text, exe, card)) = crate::settings::ease::card_entry(p) {
+                entries.push(item(text, "", Act::Card(exe, card)));
+            }
         }
     }
     if in_folder {
@@ -55,6 +59,10 @@ pub fn app_menu(owner: isize, name: &str, target: &Launch, in_folder: bool) -> C
             }
             pins::save(&all);
             Chosen::Pinned
+        }
+        Some(Act::Card(exe, card)) => {
+            crate::settings::ease::set_card(&exe, card);
+            Chosen::Nothing
         }
         Some(Act::Location(p)) => {
             win::spawn_self(p.parent());

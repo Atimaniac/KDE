@@ -1,0 +1,100 @@
+// `delfin.exe --osk`: a keyboard on the screen. Its keys say what the layout in
+// use gives (src/osk.rs).
+
+import { Theme } from "theme.slint";
+import { KeyboardIcon } from "cosmic/icons.slint";
+
+export struct OskKey {
+    x: float,           // in keys
+    y: float,
+    w: float,
+    h: float,
+    text: string,
+    alt: string,        // with AltGr
+    plain: bool,        // gives a character
+    on: bool,           // held for the next key
+}
+
+export component OnScreenKeyboard inherits Window {
+    in property <string> window-title;
+    in property <[OskKey]> keys;
+    in property <length> unit: 52px;
+    callback down(int);
+    callback up();
+    callback moved(length, length);
+    callback closed();
+
+    title: root.window-title;
+    icon: @image-url("../assets/settings.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Theme.font;
+    default-font-size: 11pt;
+
+    Rectangle {
+        border-radius: Theme.r-m;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.base;
+        // The bar it is moved by.
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 34px;
+            grip := TouchArea {
+                mouse-cursor: move;
+                moved => { root.moved(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
+            }
+            KeyboardIcon { x: 14px; y: 9px; ink: Theme.dim; }
+            Text { x: 40px; text: root.window-title; color: Theme.dim; font-size: 10pt; vertical-alignment: center; }
+            Rectangle {
+                x: parent.width - 34px;
+                y: 4px;
+                width: 26px;
+                height: 26px;
+                border-radius: 13px;
+                background: shut.has-hover ? Theme.hover : transparent;
+                shut := TouchArea { clicked => { root.closed(); } }
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: Theme.text;
+                    stroke-width: 1.4px;
+                    commands: "M0 0 L10 10 M10 0 L0 10";
+                }
+            }
+        }
+        for k[i] in root.keys: Rectangle {
+            x: 10px + k.x * root.unit;
+            y: 36px + k.y * root.unit;
+            width: k.w * root.unit - 4px;
+            height: k.h * root.unit - 4px;
+            border-radius: Theme.r-s;
+            background: k.on || ta.pressed ? Theme.accent : ta.has-hover ? Theme.chosen : k.plain ? Theme.card : Theme.card.mix(Theme.base, 0.5);
+            ta := TouchArea {
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left {
+                        if e.kind == PointerEventKind.down { root.down(i); }
+                        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { root.up(); }
+                    }
+                }
+            }
+            Text {
+                text: k.text;
+                color: k.on || ta.pressed ? Theme.on-accent : Theme.text;
+                font-size: k.plain ? root.unit * 0.33 : root.unit * 0.23;
+            }
+            if k.alt != "": Text {
+                x: parent.width - self.width - 6px;
+                y: 3px;
+                text: k.alt;
+                color: k.on || ta.pressed ? Theme.on-accent : Theme.dim;
+                font-size: root.unit * 0.22;
+            }
+        }
+    }
+}

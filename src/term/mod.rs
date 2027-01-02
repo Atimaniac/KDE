@@ -3,10 +3,11 @@
 
 mod draw;
 mod keys;
+pub(crate) mod prefs;
 mod pty;
 mod reflow;
 mod select;
-mod shells;
+pub(crate) mod shells;
 mod split;
 mod vt;
 
@@ -19,6 +20,7 @@ use pty::Pty;
 use select::{By, Chosen};
 use shells::Shell;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
+use prefs::{Do, Prefs};
 use split::{Bar, Node, Rect};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -49,11 +51,15 @@ struct Pane {
     held: bool,
     /// Wheel steps not used yet.
     rest: f32,
+    /// Of a profile with colours of its own.
+    colours: Option<Colours>,
 }
 
 struct Tab {
     root: Node,
     focus: u32,
+    /// Only the one in use is shown.
+    whole: bool,
 }
 
 struct App {
@@ -64,6 +70,10 @@ struct App {
     panes: HashMap<u32, Pane>,
     next: u32,
     shells: Vec<Shell>,
+    prefs: Prefs,
+    /// When its file was written.
+    read: Option<std::time::SystemTime>,
+    schemes: Vec<prefs::Scheme>,
     font: Font,
     /// The name, size and scale it was made with.
     made: (String, f32, f32),
@@ -125,6 +135,10 @@ enum Act {
     Tab(Option<Shell>),
     Window,
     Forget,
+    Whole,
+    /// In the light (0) or dark (1) mode these colours.
+    Scheme(usize, String),
+    Settings,
     ClosePane,
     Zoom(i32),
     Usual(String),
@@ -175,10 +189,11 @@ impl App {
             Ok(pty) => {
                 self.next += 1;
                 let canvas = Canvas::new(size.0 * self.font.w, size.1 * self.font.h);
+                let colours = self.scheme(&shell.scheme);
                 let now = Instant::now();
                 self.panes.insert(
                     self.next,
-                    Pane { pty, canvas, shell: shell.clone(), started: now, top: None, chosen: None, drags: false, told: None, press: (now, (0, 0), 0), last_cell: (0, 0), link: None, was_alt: false, held: false, rest: 0.0 },
+                    Pane { pty, canvas, shell: shell.clone(), started: now, top: None, chosen: None, drags: false, told: None, press: (now, (0, 0), 0), last_cell: (0, 0), link: None, was_alt: false, held: false, rest: 0.0, colours },
                 );
                 Some(self.next)
             }
@@ -197,17 +212,23 @@ impl App {
         (f.is_absolute() && f.is_dir()).then_some(f)
     }
 
+    /// The colours of a scheme with this name.
+    fn scheme(&self, name: &str) -> Option<Colours> {
+        let s = self.schemes.iter().find(|s| s.name == name)?;
+        Some(Colours::with(&crate::config::Config::load().palette(), s))
+    }
+
     fn usual(&self) -> Shell {
         shells::usual(&self.shells, &crate::config::Config::load().term_shell)
     }
 
     fn add_tab(&mut self, shell: Option<Shell>, folder: Option<PathBuf>) -> bool {
         let shell = shell.unwrap_or_else(|| self.usual());
-        let folder = folder.or_else(|| self.folder()).or_else(dirs::home_dir);
+        let folder = folder.or_else(|| shell.folder.clone()).or_else(|| self.folder()).or_else(dirs::home_dir);
         let size = self.fits(self.area());
         let Some(n) = self.start(&shell, folder.as_deref(), size) else { return false };
         let at = if self.tabs.is_empty() { 0 } else { self.tab + 1 };
-        self.tabs.insert(at, Tab { root: Node::One(n), focus: n });
+        self.tabs.insert(at, Tab { root: Node::One(n), focus: n, whole: false });
         self.go_to(at);
         true
     }
@@ -215,7 +236,7 @@ impl App {
     fn split(&mut self, beside: bool) {
         let old = self.focus();
         let Some(shell) = self.panes.get(&old).map(|p| p.shell.clone()) else { return };
-        let folder = self.folder().or_else(dirs::home_dir);
+        let folder = self.folder().or_else(|| shell.folder.clone()).or_else(dirs::home_dir);
         let Some(r) = self.placed().0.into_iter().find(|p| p.0 == old).map(|p| p.1) else { return };
         let half = if beside { [0, 0, (r[2] - self.gap()) / 2, r[3]] } else { [0, 0, r[2], (r[3] - self.gap()) / 2] };
         // (No use when nothing could be read in it.)
@@ -226,12 +247,13 @@ impl App {
         let Some(n) = self.start(&shell, folder.as_deref(), size) else { return };
         let t = &mut self.tabs[self.tab];
         t.root.split(old, n, beside);
+        t.whole = false;
         self.set_focus(n);
         self.lay_out();
     }
 
     fn placed(&self) -> (Vec<(u32, Rect)>, Vec<Bar>) {
-        self.tabs.get(self.tab).map_or_else(Default::default, |t| t.root.place(self.area(), self.gap()))
+        self.tabs.get(self.tab).map_or_else(Default::default, |t| if t.whole { (vec![(t.focus, self.area())], Vec::new()) } else { t.root.place(self.area(), self.gap()) })
     }
 
     fn go_to(&mut self, tab: usize) {
@@ -249,6 +271,12 @@ impl App {
     fn set_focus(&mut self, n: u32) {
         let old = self.focus();
         if old != n {
+            let whole = self.tabs.get(self.tab).is_some_and(|t| t.whole);
+            if whole {
+                Timer::single_shot(Duration::ZERO, || {
+                    with(App::lay_out);
+                });
+            }
             if let Some(t) = self.tabs.get_mut(self.tab) {
                 t.focus = n;
             }
@@ -273,12 +301,12 @@ impl App {
 
     fn close_pane(&mut self, n: u32) {
         let Some(i) = self.tabs.iter().position(|t| t.root.all().contains(&n)) else { return };
-        let Tab { root, focus } = self.tabs.remove(i);
+        let Tab { root, focus, .. } = self.tabs.remove(i);
         self.panes.remove(&n);
         match root.without(n) {
             Some(root) => {
                 let focus = if focus == n { root.all()[0] } else { focus };
-                self.tabs.insert(i, Tab { root, focus });
+                self.tabs.insert(i, Tab { root, focus, whole: false });
                 self.go_to(self.tab);
             }
             None => self.tab_gone(i),
@@ -382,11 +410,14 @@ impl App {
             link: &|l, x| link.as_ref().is_some_and(|k| (l + base, x) >= k.1 && (l + base, x) <= k.2),
             active,
         };
-        p.canvas.draw(&t, &self.font, &self.colours, &view);
+        p.canvas.draw(&t, &self.font, p.colours.as_ref().unwrap_or(&self.colours), &view);
         row.picture = p.canvas.image();
         row.inner_w = p.canvas.w as f32 / s;
         row.inner_h = p.canvas.h as f32 / s;
         row.hand = p.link.is_some();
+        if let Some(b) = p.colours.as_ref().map(|c| c.bg) {
+            row.paper = slint::Color::from_rgb_u8((b >> 16) as u8, (b >> 8) as u8, b as u8);
+        }
         if past > 0 {
             row.bar_at = top as f32 / past as f32;
             row.bar_long = t.h as f32 / t.len() as f32;
@@ -400,9 +431,9 @@ impl App {
         let ended: Vec<(u32, u32)> = self.panes.iter().filter(|(_, p)| !p.held).filter_map(|(n, p)| Some((*n, p.pty.ended()?))).collect();
         for (n, code) in ended {
             let Some(p) = self.panes.get_mut(&n) else { continue };
-            if code != 0 && p.started.elapsed() < Duration::from_secs(3) {
+            if p.shell.hold || code != 0 && p.started.elapsed() < Duration::from_secs(3) {
                 p.held = true;
-                let said = trf("Ended with error {}. Enter closes it.", &[&format!("{code:#x}")]);
+                let said = if code == 0 { tr("Ended. Enter closes it.").to_string() } else { trf("Ended with error {}. Enter closes it.", &[&format!("{code:#x}")]) };
                 lock(&p.pty.term).feed(format!("\x1b[0m\r\n\x1b[7m {said} \x1b[0m\x1b[?25l").as_bytes());
             } else {
                 self.close_pane(n);
@@ -462,8 +493,20 @@ impl App {
         }
     }
 
+    /// The window is in use again: were its settings changed meanwhile?
+    fn read_again(&mut self) {
+        let t = prefs::changed();
+        if t != self.read {
+            self.read = t;
+            self.shells = shells::all();
+            self.restyle();
+        }
+    }
+
     fn restyle(&mut self) {
-        let c = Colours::new(&crate::config::Config::load().palette());
+        let cfg = crate::config::Config::load();
+        (self.prefs, self.schemes) = (Prefs::load(), prefs::schemes());
+        let c = self.scheme(&self.prefs.schemes[cfg.dark as usize]).unwrap_or_else(|| Colours::new(&cfg.palette()));
         if c != self.colours {
             self.colours = c;
             self.panes.values_mut().for_each(|p| p.canvas.forget());
@@ -483,61 +526,72 @@ impl App {
 
     // ------------------------------------------------------------ keys
 
+    fn run(&mut self, d: Do) {
+        let n = self.tabs.len().max(1);
+        match d {
+            Do::Copy => self.copy(),
+            Do::Paste => self.paste(),
+            Do::All => self.all(),
+            Do::Find => self.open_find(),
+            Do::Right => self.split(true),
+            Do::Down => self.split(false),
+            Do::Tab => drop(self.add_tab(None, None)),
+            Do::Window => self.window(),
+            Do::Close => self.close_pane(self.focus()),
+            Do::Larger => self.zoom(1),
+            Do::Smaller => self.zoom(-1),
+            Do::Usual => self.zoom(0),
+            Do::Next => self.go_to((self.tab + 1) % n),
+            Do::Previous => self.go_to((self.tab + n - 1) % n),
+            Do::Go(x, y) => {
+                // (Also from the only one shown: then the next one is.)
+                let Some(t) = self.tabs.get(self.tab) else { return };
+                let all = t.root.place(self.area(), self.gap()).0;
+                if let Some(n) = split::next_to(&all, self.focus(), x, y) {
+                    self.set_focus(n);
+                }
+            }
+            Do::Shift(by) => {
+                let to = self.tab as i32 + by;
+                if to >= 0 && (to as usize) < self.tabs.len() {
+                    self.tabs.swap(self.tab, to as usize);
+                    self.tab = to as usize;
+                    self.show_names();
+                }
+            }
+            Do::Page(by) => {
+                let page = self.pane().map_or(1, |p| lock(&p.pty.term).h as i32 - 1).max(1);
+                self.scroll(self.focus(), by * page);
+            }
+            Do::Whole => {
+                if let Some(t) = self.tabs.get_mut(self.tab) {
+                    t.whole = !t.whole && t.root.all().len() > 1;
+                }
+                self.lay_out();
+            }
+            Do::Full => {
+                if self.hwnd != 0 {
+                    crate::shell::win::toggle_full_screen(self.hwnd);
+                }
+            }
+        }
+    }
+
     fn key(&mut self, text: &str, m: Mods) {
         use slint::platform::Key;
         let c = text.chars().next().unwrap_or_default();
         let is = |k: Key| char::from(k) == c;
         let low = c.to_lowercase().next().unwrap_or(c);
-        if m.ctrl && !m.alt {
-            if is(Key::Tab) || is(Key::Backtab) {
-                let n = self.tabs.len();
-                let back = m.shift || is(Key::Backtab);
-                return self.go_to((self.tab + if back { n - 1 } else { 1 }) % n.max(1));
-            }
-            if m.shift {
-                let arrows = [(Key::LeftArrow, -1, 0), (Key::RightArrow, 1, 0), (Key::UpArrow, 0, -1), (Key::DownArrow, 0, 1)];
-                if let Some((_, dx, dy)) = arrows.into_iter().find(|a| is(a.0)) {
-                    if let Some(n) = split::next_to(&self.placed().0, self.focus(), dx, dy) {
-                        self.set_focus(n);
-                    }
-                    return;
-                }
-                match low {
-                    't' => {
-                        self.add_tab(None, None);
-                        return;
-                    }
-                    'w' => return self.close_pane(self.focus()),
-                    'n' => return self.window(),
-                    'c' => return self.copy(),
-                    'v' => return self.paste(),
-                    'a' => return self.all(),
-                    'f' => return self.open_find(),
-                    'd' => return self.split(true),
-                    'r' => return self.split(false),
-                    _ => {}
-                }
-            }
-            match c {
-                '+' | '=' => return self.zoom(1),
-                '-' => return self.zoom(-1),
-                '0' => return self.zoom(0),
-                '1'..='9' if !m.shift => {
-                    let i = c as usize - '1' as usize;
-                    if i < self.tabs.len() {
-                        return self.go_to(i);
-                    }
-                }
-                _ => {}
+        // (AltGr comes as Ctrl and Alt together: that is a letter.)
+        if !(m.ctrl && m.alt && !is(Key::LeftArrow) && !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c)) {
+            if let Some(d) = prefs::chord(text, m.ctrl, m.shift, m.alt).and_then(|k| self.prefs.does(k)) {
+                return self.run(d);
             }
         }
-        if m.shift && !m.ctrl && !m.alt {
-            let page = self.pane().map_or(1, |p| lock(&p.pty.term).h as i32 - 1).max(1);
-            if is(Key::PageUp) || is(Key::PageDown) {
-                return self.scroll(self.focus(), if is(Key::PageUp) { -page } else { page });
-            }
-            if is(Key::Insert) {
-                return self.paste();
+        if m.ctrl && !m.alt && !m.shift && ('1'..='9').contains(&c) {
+            let i = c as usize - '1' as usize;
+            if i < self.tabs.len() {
+                return self.go_to(i);
             }
         }
         let Some(p) = self.pane() else { return };
@@ -819,33 +873,45 @@ impl App {
         let usual = self.usual();
         let several = self.panes.len() > 1;
         let chosen = self.pane().is_some_and(|p| p.chosen.is_some());
+        let prefs = self.prefs.clone();
+        let keys = |d: Do| prefs.shown(d);
         let mut v = Vec::new();
         if let Some(l) = at {
             v.extend([item(tr("Open link"), "Ctrl+Click", Act::Link(l)), Entry::Line]);
         }
         if chosen {
-            v.push(item(tr("Copy"), "Ctrl+Shift+C", Act::Copy));
+            v.push(item(tr("Copy"), &keys(Do::Copy), Act::Copy));
         }
-        v.push(item(tr("Paste"), "Ctrl+Shift+V", Act::Paste));
-        v.push(item(tr("Select All"), "Ctrl+Shift+A", Act::All));
-        v.push(item(tr("Find…"), "Ctrl+Shift+F", Act::Find));
+        v.push(item(tr("Paste"), &keys(Do::Paste), Act::Paste));
+        v.push(item(tr("Select All"), &keys(Do::All), Act::All));
+        v.push(item(tr("Find…"), &keys(Do::Find), Act::Find));
         v.push(Entry::Line);
-        v.push(item(tr("Split to the right"), "Ctrl+Shift+D", Act::Split(true)));
-        v.push(item(tr("Split downwards"), "Ctrl+Shift+R", Act::Split(false)));
+        v.push(item(tr("Split to the right"), &keys(Do::Right), Act::Split(true)));
+        v.push(item(tr("Split downwards"), &keys(Do::Down), Act::Split(false)));
         if several {
-            v.push(item(tr("Close"), "Ctrl+Shift+W", Act::ClosePane));
+            v.push(item(tr("Only this pane, or all of them"), &keys(Do::Whole), Act::Whole));
+            v.push(item(tr("Close"), &keys(Do::Close), Act::ClosePane));
         }
         v.push(Entry::Line);
-        v.push(item(tr("New tab"), "Ctrl+Shift+T", Act::Tab(None)));
+        v.push(item(tr("New tab"), &keys(Do::Tab), Act::Tab(None)));
         if self.shells.len() > 1 {
             v.push(Entry::Sub(tr("New tab with").into(), self.shells.iter().map(|s| item(&s.name, "", Act::Tab(Some(s.clone())))).collect()));
-            v.push(Entry::Sub(tr("Usually start").into(), self.shells.iter().map(|s| check(&s.name, "", *s == usual, Act::Usual(s.command.clone()))).collect()));
+            v.push(Entry::Sub(tr("Usually start").into(), self.shells.iter().map(|s| check(&s.name, "", *s == usual, Act::Usual(if s.own { format!("profile:{}", s.name) } else { s.command.clone() }))).collect()));
         }
-        v.push(item(tr("New window"), "Ctrl+Shift+N", Act::Window));
+        v.push(item(tr("New window"), &keys(Do::Window), Act::Window));
         v.push(Entry::Line);
-        v.push(item(tr("Larger text"), "Ctrl++", Act::Zoom(1)));
-        v.push(item(tr("Smaller text"), "Ctrl+-", Act::Zoom(-1)));
+        {
+            let dark = crate::config::Config::load().dark as usize;
+            let now = self.prefs.schemes[dark].clone();
+            let mut all = vec![check(tr("Of the theme"), "", now.is_empty(), Act::Scheme(dark, String::new()))];
+            all.extend(self.schemes.iter().map(|s| check(&s.name, "", s.name == now, Act::Scheme(dark, s.name.clone()))));
+            v.push(Entry::Sub(tr("Colours").into(), all));
+        }
+        v.push(item(tr("Larger text"), &keys(Do::Larger), Act::Zoom(1)));
+        v.push(item(tr("Smaller text"), &keys(Do::Smaller), Act::Zoom(-1)));
         v.push(item(tr("Clear the history"), "", Act::Forget));
+        v.push(Entry::Line);
+        v.push(item(tr("Profiles, colours and keys…"), "", Act::Settings));
         v
     }
 
@@ -867,6 +933,16 @@ impl App {
                 let mut c = crate::config::Config::load();
                 c.term_shell = s;
                 c.save();
+            }
+            Act::Whole => self.run(Do::Whole),
+            Act::Scheme(dark, name) => {
+                Prefs::change(|p| p.schemes[dark] = name);
+                self.restyle();
+            }
+            Act::Settings => {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).args(["--settings", "terminal"]).spawn();
+                }
             }
             Act::Forget => {
                 if let Some(p) = self.pane() {
@@ -926,6 +1002,9 @@ pub fn run(folder: Option<PathBuf>, command: Option<String>) -> Result<(), slint
         panes: HashMap::new(),
         next: 0,
         shells: shells::all(),
+        prefs: Prefs::load(),
+        read: prefs::changed(),
+        schemes: prefs::schemes(),
         font: Font::new(cfg.mono_name(), cfg.term_size),
         made: (cfg.mono_name().to_string(), cfg.term_size, 1.0),
         size: cfg.term_size,
@@ -958,6 +1037,9 @@ pub fn run(folder: Option<PathBuf>, command: Option<String>) -> Result<(), slint
                 a.active = true;
                 if on { a.told_focus(0, n) } else { a.told_focus(n, 0) }
                 a.active = on;
+                if on {
+                    a.read_again();
+                }
                 wake_later();
             }
         })
@@ -1017,8 +1099,8 @@ pub fn run(folder: Option<PathBuf>, command: Option<String>) -> Result<(), slint
     {
         let mut a = app.borrow_mut();
         a.restyle();
-        let shell = command.map(|c| Shell { name: c.split_whitespace().next().unwrap_or("").trim_matches('"').rsplit('\\').next().unwrap_or("").to_string(), command: c });
-        if !a.add_tab(shell, folder) && !a.add_tab(Some(Shell { name: tr("Command Prompt").into(), command: "cmd.exe".into() }), None) {
+        let shell = command.map(|c| Shell::new(c.split_whitespace().next().unwrap_or("").trim_matches('"').rsplit('\\').next().unwrap_or(""), &c));
+        if !a.add_tab(shell, folder) && !a.add_tab(Some(Shell::new(tr("Command Prompt"), "cmd.exe")), None) {
             return Ok(());
         }
     }

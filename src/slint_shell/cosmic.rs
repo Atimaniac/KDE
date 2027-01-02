@@ -116,6 +116,8 @@ pub enum Key {
     Swap,
     Close,
     Maximize,
+    Minimize,
+    Sticky,
     Library,
     Terminal,
     Browser,
@@ -140,12 +142,19 @@ pub fn bare(h: isize, at: [i32; 4]) {
 }
 
 /// The date and time as the panel shows them: "Jan 1, 12:00", "1 sty, 12:00".
-pub fn clock(now: &chrono::DateTime<chrono::Local>) -> String {
+pub fn clock(now: &chrono::DateTime<chrono::Local>, c: &super::PanelCfg) -> String {
     let month: String = month_in_date(now.month()).chars().take(3).collect();
-    let time = format!("{:02}:{:02}", now.hour(), now.minute());
+    let s = if c.clock_seconds { format!(":{:02}", now.second()) } else { String::new() };
+    let time = if c.clock_12 {
+        let (pm, h) = now.hour12();
+        format!("{h}:{:02}{s} {}", now.minute(), if pm { "PM" } else { "AM" })
+    } else {
+        format!("{:02}:{:02}{s}", now.hour(), now.minute())
+    };
+    let day = if c.clock_day { format!("{} ", crate::i18n::weekday_short(now.weekday().num_days_from_monday())) } else { String::new() };
     match lang() {
-        Lang::Pl => format!("{} {month}, {time}", now.day()),
-        Lang::En => format!("{month} {}, {time}", now.day()),
+        Lang::Pl => format!("{day}{} {month}, {time}", now.day()),
+        Lang::En => format!("{day}{month} {}, {time}", now.day()),
     }
 }
 
@@ -568,6 +577,7 @@ pub fn dress_wings(ui: &super::Panel, wings: &[Vec<String>; 3]) {
     let list = |w: &[String]| crate::ui::list(w.iter().map(Into::into).collect());
     ui.set_launcher_text(tr("Launcher").into());
     ui.set_access_text(tr("Accessibility").into());
+    ui.set_keys_text(tr("On-screen keyboard").into());
     ui.set_wing_start(list(&wings[0]));
     ui.set_wing_middle(list(&wings[1]));
     ui.set_wing_end(list(&wings[2]));
@@ -923,7 +933,11 @@ impl Menus {
     }
 
     /// Typed elsewhere already (over the workspaces): goes on from there.
-    pub fn look_for(&mut self, text: &str) {
+    pub fn look_for(&mut self, text: &str, library: bool) {
+        if library && self.lib_fly.open {
+            self.library.invoke_start_with(text.into());
+            return self.fill_library();
+        }
         if self.fly.open {
             self.launcher.invoke_start_with(text.into());
             self.typed();
@@ -1211,6 +1225,11 @@ pub fn key(s: &mut State, key: Key) {
             snap::to_monitor(if d == Dir::Left { snap::Dir::Left } else { snap::Dir::Right });
         }
         Key::FullScreen => win::toggle_full_screen(front),
+        Key::Minimize => win::minimize(front),
+        Key::Sticky => {
+            let on = !s.desks.is_sticky(front);
+            s.desks.set_sticky(front, on);
+        }
         Key::Focus(d) if matches!(s.mode, Mode::Resize(..)) => {
             if let Mode::Resize(h, larger, n) = s.mode {
                 // Faster the longer it is held, as there.

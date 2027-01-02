@@ -1080,7 +1080,7 @@ const WIN_KEYS: &[(i32, u32, u32, Hotkey)] = &[
     (54, 0, 0x20 /* Space */, Hotkey::NextLayout),
     (55, 0, 0xBB /* + */, Hotkey::Run("magnify.exe")),
     (56, 0, 0x6B /* + of the number pad */, Hotkey::Run("magnify.exe")),
-    (57, CTRL, b'O' as u32, Hotkey::Run("osk.exe")),
+    (57, CTRL, b'O' as u32, Hotkey::Run("delfin --osk")),
 ];
 
 /// The shortcuts of COSMIC that aren't Windows' too (those are given another

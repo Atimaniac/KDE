@@ -32,6 +32,12 @@ impl Colours {
         Colours { text: p.text, bg: p.bg, chosen: mix(p.bg, p.accent, 0.38), found: mix(p.bg, found, 0.45), accent: p.accent, bright: p.bright, named: if p.dark { DARK } else { LIGHT } }
     }
 
+    /// With a scheme of its own instead of the colours of the theme.
+    pub fn with(p: &Palette, s: &super::prefs::Scheme) -> Colours {
+        let found = if crate::palette::luminance(s.bg) < 0.3 { 0xe5b454 } else { 0xf0c040 };
+        Colours { text: s.text, bg: s.bg, chosen: mix(s.bg, p.accent, 0.38), found: mix(s.bg, found, 0.45), named: s.named, ..Colours::new(p) }
+    }
+
     fn of(&self, n: u8) -> u32 {
         match n {
             0..=15 => self.named[n as usize],

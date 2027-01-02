@@ -495,6 +495,9 @@ fn apply_look(s: &mut State) {
     crate::shell::keymap::reload();
     crate::shell::primary::set(s.look.middle_paste && !s.eco);
     night_light(s);
+    light_or_dark(s);
+    crate::shell::zoom::set_effect(s.look.effect);
+    crate::shell::pointer::set(s.look.shake, s.look.hide_pointer);
     s.frames = s.look.frames.then_some(crate::shell::frames::Look { colours: c.palette(), corners: c.corners });
     s.tiler.set_always(s.look.float.clone());
     cosmic::set_layout(cosmic::Layout { bar: s.look.bar, dock: s.look.dock });
@@ -540,6 +543,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     crate::shell::shell_log("started");
+    let first = crate::welcome::wanted();
     // A fault in the program ends the shell without a word (and Windows
     // starts Explorer): the log says what it was and where.
     let before = std::panic::take_hook();
@@ -620,6 +624,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         camera: Camera::new(),
     }));
     apply_look(&mut state.borrow_mut());
+    if state.borrow().look.lens {
+        crate::shell::zoom::set(150);
+    }
     FOR_FOREGROUND.with(|w| *w.borrow_mut() = Rc::downgrade(&state));
     let _ = win::FOREGROUND_CHANGED.set(foreground_changed);
 
@@ -634,6 +641,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let pick = pickers::setup()?;
     crate::shell::clip::start();
     keys::start(state.clone(), menus.clone(), fly.clone(), extra.clone(), switch.clone(), pick.clone());
+
+    // The first steps, once on a new PC.
+    if first {
+        Timer::single_shot(Duration::from_millis(1500), || {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--welcome").spawn();
+            }
+        });
+    }
+    crate::welcome::seen();
 
     // Startup apps, once per sign-in (Explorer does this, and we may be the shell).
     if crate::shell::install::shell_installed() && !win::explorer_running() && win::first_shell_start_this_session() {
@@ -775,9 +792,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             crate::laps::lap("");
             let now = chrono::Local::now();
-            let long: SharedString = cosmic::clock(&now).into();
             let (short, name) = kbd::poll().map(|l| (l.short.to_lowercase(), l.name)).unwrap_or_default();
             let mut s = st.borrow_mut();
+            let long: SharedString = cosmic::clock(&now, &s.look).into();
             s.seconds = s.seconds.wrapping_add(1);
             crate::laps::lap("S clock,kbd");
             if s.seconds.is_multiple_of(10) || s.volume.is_none() {
@@ -788,6 +805,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             if s.seconds.is_multiple_of(20) {
                 night_light(&s);
+                light_or_dark(&s);
                 crate::wall::tick();
             }
             crate::laps::lap("S vol,night");
@@ -931,7 +949,7 @@ fn build_panels(
         ui.set_tiling(state.borrow().tiler.is_on(state.borrow().desks.current));
         ui.set_workspaces_text(crate::i18n::tr("Workspaces").into());
         ui.set_apps_text(crate::i18n::tr("Applications").into());
-        ui.set_clock_long(cosmic::clock(&chrono::Local::now()).into());
+        ui.set_clock_long(cosmic::clock(&chrono::Local::now(), &state.borrow().look).into());
         crate::glass::dress(&ui);
         // The shell ends when it is asked to, not when something closes its panel.
         ui.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
@@ -1146,6 +1164,7 @@ fn wire_panel(
             applets::toggle(applets::Kind::Session, index, &st, &x);
         });
     }
+    ui.on_keys_left(crate::osk::toggle);
     {
         let st = state.clone();
         let x = extra.clone();
@@ -1170,6 +1189,8 @@ fn wire_panel(
         ui.on_bell_right(move || {
             let mut x = x.borrow_mut();
             x.dnd = !x.dnd;
+            let on = x.dnd;
+            PanelCfg::change(|c| c.dnd = on);
             x.slow_tick(&st.borrow());
         });
     }
@@ -1613,7 +1634,7 @@ fn start_desktop() {
                         let _ = crate::platform::open_terminal(&p);
                     }
                     A::Trash(p) => {
-                        let _ = trash::delete(&p);
+                        let _ = crate::undo::bin(&[p.clone()]);
                         desktop::refresh();
                     }
                     // The pins file is what counts: the panel reads it again when it changes.
@@ -1756,6 +1777,7 @@ pub(crate) fn launch(l: &Launch) {
     match l {
         Launch::Cmd(c) if c == "delfin" => win::spawn_self(None),
         Launch::Cmd(c) if c == "delfin --calc" => self_with("--calc"),
+        Launch::Cmd(c) if c == "delfin --osk" => self_with("--osk"),
         Launch::Cmd(c) if c == "delfin --edit" => self_with("--edit"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("devmgmt.msc") => self_with("--devmgr"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("shell:RecycleBinFolder") => self_with("--recyclebin"),
@@ -2056,6 +2078,33 @@ fn night_light(s: &State) {
     let [from, to] = s.look.night_hours.map(|h| h as u16 * 60);
     let on = s.look.night == 1 || s.look.night == 2 && crate::shell::night::is_night((now.hour() * 60 + now.minute()) as u16, from, to);
     crate::shell::night::set(if on { s.look.night_warm } else { 0 });
+}
+
+/// Light by day, dark at night: when that time comes, not all the while, so
+/// that what is chosen by hand in between stays until then.
+fn light_or_dark(s: &State) {
+    use chrono::Timelike;
+    use std::sync::atomic::AtomicU8;
+    static WAS: AtomicU8 = AtomicU8::new(2);
+    if !s.look.auto_dark {
+        return WAS.store(2, Ordering::Relaxed);
+    }
+    let now = chrono::Local::now();
+    let [from, to] = s.look.dark_hours.map(|h| h as u16 * 60);
+    let dark = crate::shell::night::is_night((now.hour() * 60 + now.minute()) as u16, from, to);
+    if WAS.swap(dark as u8, Ordering::Relaxed) == dark as u8 {
+        return;
+    }
+    let mut c = crate::config::Config::load();
+    if c.dark != dark {
+        c.dark = dark;
+        crate::shell::motion::cross(None, || {
+            c.save();
+            crate::theme::notify_shell();
+            crate::glass::reload();
+        });
+        crate::settings::sys::set_windows_light(!dark);
+    }
 }
 
 fn show_loading(s: &State, x: &mut extras::Extras) {

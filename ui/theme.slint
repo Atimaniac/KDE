@@ -56,6 +56,7 @@ export global Theme {
     // How round buttons and fields are.
     out property <length> round: root.r-m;
     out property <length> round-field: root.r-s;
+    in-out property <length> air: 0px;             // more or less room in every row (the density)
     in-out property <duration> quick: 110ms;        // how long small changes take; 0: nothing moves
     in-out property <string> font: "Open Sans";
     in-out property <string> mono: "Consolas";     // of the text editor

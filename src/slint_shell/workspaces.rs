@@ -207,10 +207,14 @@ fn make(state: &Rc<RefCell<State>>) -> Result<Rc<RefCell<View>>, slint::Platform
     {
         let weak = Rc::downgrade(&v);
         b.ui.on_typed(move |t| {
+            let what = crate::shell::panelcfg::PanelCfg::load().typing;
+            if what == 2 {
+                return;
+            }
             if let Some(Ok(mut x)) = weak.upgrade().as_ref().map(|x| x.try_borrow_mut()) {
                 x.close();
             }
-            super::keys::search(t.to_string());
+            super::keys::search(t.to_string(), what == 1);
         });
     }
     on!(on_picked, |x, s, i| {

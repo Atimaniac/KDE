@@ -79,7 +79,7 @@ export component Table inherits Rectangle {
         ListView {
             vertical-stretch: 1;
             for r[i] in root.rows: Rectangle {
-                height: r.section ? 30px : root.row-height;
+                height: (r.section ? 30px : root.row-height) + Theme.air;
                 background: r.selected ? Theme.selected : !r.section && ta.has-hover ? Theme.hover : transparent;
                 ta := TouchArea {
                     enabled: !r.section;

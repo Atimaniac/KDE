@@ -84,12 +84,12 @@ impl Ctx {
     }
 }
 
-/// The launcher, looking for this already.
-pub fn search(text: String) {
-    handle(Hotkey::Launcher);
+/// The launcher or the library, looking for this already.
+pub fn search(text: String, library: bool) {
+    handle(if library { Hotkey::Cosmic(super::cosmic::Key::Library) } else { Hotkey::Launcher });
     CTX.with(|c| {
         if let Ok(Some(c)) = c.try_borrow().as_deref() {
-            c.menus.cosmic.borrow_mut().look_for(&text);
+            c.menus.cosmic.borrow_mut().look_for(&text, library);
         }
     });
 }

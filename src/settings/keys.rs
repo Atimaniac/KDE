@@ -8,9 +8,11 @@ use crate::ui::SetRow;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// Which shortcut the keys that are pressed now are for.
-enum For {
+pub(super) enum For {
     Action(&'static keymap::Action),
     Command,
+    /// Of the terminal.
+    Term(&'static crate::term::prefs::Bind),
 }
 
 #[derive(Default)]
@@ -31,10 +33,20 @@ impl Settings {
         };
         let Some((_, what)) = self.keys.waiting.take() else { return };
         let Some(k) = heard else { return };
+        if let For::Term(b) = what {
+            let mut had = None;
+            crate::term::prefs::Prefs::change(|p| had = p.give(b, Some(k)));
+            self.read_terminal();
+            if let Some(h) = had {
+                self.say(trf("{} was “{}” until now. That one lost it.", &[&k.write(), &tr(h)]), false);
+            }
+            return;
+        }
         let command = self.keys.command.clone();
         let had = self.change_keys(|s| match what {
             For::Action(a) => s.give(a, Some(k)),
             For::Command => s.add_command(k, &command),
+            For::Term(_) => None,
         });
         if matches!(what, For::Command) {
             self.keys.command.clear();
@@ -55,11 +67,15 @@ impl Settings {
         r
     }
 
-    fn listen_for(&mut self, what: For) {
+    pub(super) fn listen_for(&mut self, what: For) {
         // (One at a time: the keys go to the one that listens.)
         if self.keys.waiting.is_none() {
             self.keys.waiting = Some((keymap::listen(), what));
         }
+    }
+
+    pub(super) fn waits_for(&self, id: &str) -> bool {
+        matches!(&self.keys.waiting, Some((_, For::Term(b))) if b.id == id)
     }
 
     pub(super) fn shortcuts_page(&mut self, b: &mut Rows) {

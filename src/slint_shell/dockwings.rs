@@ -57,6 +57,7 @@ fn cells(ui: &Panel, names: &[String]) -> Vec<DockCell> {
             }
             _ if !status => {}
             "Access" => out.push(sign("Access", blank.tip.clone())),
+            "Keys" => out.push(sign("Keyboard", blank.tip.clone())),
             "Downloads" if ui.get_downloads() => out.push(DockCell { part: ui.get_loading(), ..sign("Download", ui.get_downloads_text()) }),
             "Devices" if ui.get_devices() => out.push(sign("Drive", ui.get_devices_text())),
             "Tiling" => out.push(sign(if ui.get_tiling() { "TilingOn" } else { "TilingOff" }, blank.tip.clone())),
@@ -198,6 +199,7 @@ fn acted(p: &Panel, state: &Rc<RefCell<State>>, name: &str, id: i32, what: i32) 
             "Time" => p.invoke_clock_left(),
             "Input" => p.invoke_kbd_left(),
             "Access" => p.invoke_access_left(),
+            "Keys" => p.invoke_keys_left(),
             "Downloads" => p.invoke_downloads_left(),
             "Devices" => p.invoke_devices_left(),
             "Tiling" => p.invoke_tiling_left(),
