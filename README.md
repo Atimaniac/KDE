@@ -65,7 +65,7 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
   their status, driver and IDs; enable, disable, uninstall, scan for hardware changes, show hidden devices.
   Opens instantly (no MMC console).
 - **Pinned apps**: right-click an app in the launcher, an icon on the dock, a desktop icon or a program in the
-  file manager → *Pin to taskbar*. Windows of a pinned app group under its icon (click to switch, middle
+  file manager → *Add to the dock*. Windows of a pinned app group under its icon (click to switch, middle
   click for a new window, right-click for a menu).
 - **Properties** (`delfin.exe --props <file>`, right-click → *Properties*, Alt+Enter in the file manager):
   General, Shortcut (edit target, arguments, start in…), Compatibility (compatibility mode, run as
@@ -136,6 +136,10 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
   The dock's own three buttons are applets like the rest: they can move or go
 - one icon a program: a click shows the list when it has several windows, a middle click starts another one,
   minimised windows wait at the end of the dock with a picture of them, and icons are dragged to pin and sort them
+- **adding to the dock:** drag an app out of the library, a file, folder or program from any window, or use the dock's own
+  menu; drag an icon off the dock to remove it. A file dropped on a program's icon opens in that program
+- **moving dock icons:** they grow under the pointer (can be turned off), make room while something is dragged, hop while
+  a program starts or calls for you, and slide to their places; the mouse wheel goes through a program's windows
 - with a maximised window the dock becomes a bar over the whole width; both can sit on other edges, in five
   sizes, and hide always or when a window is over them (Settings › Personalization)
 - while a pop-up of the panel is open, resting on another button for half a second opens that one

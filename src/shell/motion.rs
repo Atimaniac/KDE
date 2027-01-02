@@ -57,7 +57,7 @@ pub fn on() -> bool {
 }
 
 /// (For pictures of it: `DELFIN_SLOW=10` makes all ten times as long.)
-fn slow() -> u32 {
+pub fn slow() -> u32 {
     if SLOW.load(Ordering::Relaxed) == 0 {
         SLOW.store(std::env::var("DELFIN_SLOW").ok().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, 100), Ordering::Relaxed);
     }

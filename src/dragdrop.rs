@@ -107,6 +107,9 @@ pub fn drag_out(paths: &[PathBuf]) -> bool {
     let hwnd = HWND(main_window() as _);
     let Some(data) = crate::shellobj::ui_object::<IDataObject>(hwnd, paths) else { return false };
     let r = unsafe { SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK) };
+    // (Wine has no source of its own to give: for trying it out there.)
+    #[cfg(debug_assertions)]
+    let r = if r.is_err() { trial::drag(&data) } else { r };
     // The drag loop ate the button release; give it back so the window
     // doesn't think the button is still down.
     unsafe {
@@ -119,6 +122,39 @@ pub fn drag_out(paths: &[PathBuf]) -> bool {
     }
     DROPPED.store(true, Ordering::Relaxed); // a move takes items away from here
     r.is_ok()
+}
+
+#[cfg(debug_assertions)]
+mod trial {
+    use windows::core::{implement, Result, BOOL, HRESULT};
+    use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
+    use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
+
+    #[implement(IDropSource)]
+    struct Source;
+
+    impl IDropSource_Impl for Source_Impl {
+        fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+            if escape.as_bool() {
+                DRAGDROP_S_CANCEL
+            } else if keys.0 & MK_LBUTTON.0 == 0 {
+                DRAGDROP_S_DROP
+            } else {
+                S_OK
+            }
+        }
+
+        fn GiveFeedback(&self, _: DROPEFFECT) -> HRESULT {
+            DRAGDROP_S_USEDEFAULTCURSORS
+        }
+    }
+
+    pub fn drag(data: &IDataObject) -> Result<DROPEFFECT> {
+        let (source, mut e): (IDropSource, _) = (Source.into(), DROPEFFECT::default());
+        unsafe { DoDragDrop(data, &source, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &mut e) }.ok().map(|_| e)
+    }
 }
 
 // ---------------------------------------------------------------- dropping in

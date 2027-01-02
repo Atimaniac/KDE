@@ -1022,7 +1022,6 @@ pub fn run(folder: Option<PathBuf>, command: Option<String>) -> Result<(), slint
 fn find_window(title: &'static str, tries: u32) {
     Timer::single_shot(Duration::from_millis(120), move || match crate::ui::own_window(title) {
         Some(h) => {
-            crate::shell::win::mark_terminal(h);
             with(|a| a.hwnd = h);
             wake();
         }

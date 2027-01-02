@@ -861,7 +861,7 @@ unsafe fn menu(hwnd: HWND, i: Option<usize>) {
             }
             if !*dir && ["exe", "lnk", "url", "appref-ms"].contains(&ext.as_str()) {
                 pinned = super::pins::is_pinned(p);
-                add(4, if pinned { tr("Unpin from taskbar") } else { tr("Pin to taskbar") });
+                add(4, if pinned { tr("Remove from the dock") } else { tr("Add to the dock") });
             }
             sep();
             add(22, tr("Cut"));

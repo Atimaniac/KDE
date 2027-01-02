@@ -1305,7 +1305,7 @@ impl Files {
         if one && ["exe", "lnk", "url", "appref-ms"].contains(&ext.as_str()) {
             // Programs and shortcuts can go on the Delfin panel.
             let pinned = crate::shell::pins::is_pinned(&path);
-            v.push(item(if pinned { tr("Unpin from taskbar") } else { tr("Pin to taskbar") }, "", Action::Pin(path.clone(), !pinned)));
+            v.push(item(if pinned { tr("Remove from the dock") } else { tr("Add to the dock") }, "", Action::Pin(path.clone(), !pinned)));
         }
         if !self.cfg.info_panel {
             v.push(item(tr("Information Panel"), "F11", Action::ToggleInfo));

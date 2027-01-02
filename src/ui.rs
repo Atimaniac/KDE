@@ -188,6 +188,7 @@ where
         }
         return;
     };
+    crate::shell::own::mark(h);
     dark_title_bar(&title);
     unsafe {
         let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;

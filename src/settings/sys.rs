@@ -571,11 +571,20 @@ pub fn set_wallpaper_fit(i: usize) {
     }
 }
 
+/// The same for any file. (A shortcut stays a shortcut.)
+pub fn pick_file(owner: isize, title: &str) -> Option<PathBuf> {
+    pick(owner, title, "*.*\0*.*\0\0", std::env::var_os("ProgramFiles").map(PathBuf::from), 0x0010_0000 /* OFN_NODEREFERENCELINKS */)
+}
+
 /// The standard Windows "Open" dialog, filtered to pictures.
 pub fn pick_image(owner: isize, title: &str, filter_name: &str) -> Option<PathBuf> {
+    pick(owner, title, &format!("{filter_name}\0*.jpg;*.jpeg;*.png;*.bmp;*.webp\0\0"), dirs::picture_dir(), 0)
+}
+
+fn pick(owner: isize, title: &str, filter: &str, start: Option<PathBuf>, flags: u32) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OPENFILENAMEW};
-    let filter: Vec<u16> = format!("{filter_name}\0*.jpg;*.jpeg;*.png;*.bmp;*.webp\0\0").encode_utf16().collect();
-    let start = dirs::picture_dir().map(|p| wide(&p.to_string_lossy())).unwrap_or_else(|| vec![0]);
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let start = start.map(|p| wide(&p.to_string_lossy())).unwrap_or_else(|| vec![0]);
     let title = wide(title);
     let mut file = vec![0u16; 1024];
     unsafe {
@@ -587,7 +596,7 @@ pub fn pick_image(owner: isize, title: &str, filter_name: &str) -> Option<PathBu
         ofn.nMaxFile = file.len() as u32;
         ofn.lpstrInitialDir = start.as_ptr();
         ofn.lpstrTitle = title.as_ptr();
-        ofn.Flags = 0x1000 | 0x0800 | 0x0008;
+        ofn.Flags = 0x1000 | 0x0800 | 0x0008 | flags;
         (GetOpenFileNameW(&mut ofn) != 0).then(|| PathBuf::from(from_wide(&file)))
     }
 }

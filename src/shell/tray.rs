@@ -477,6 +477,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         return 0;
     }
+    if msg == super::own::marked() {
+        super::win::WINDOWS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+        super::win::pulse();
+        return 0;
+    }
     if msg == shellhook && wparam != 12 {
         super::win::WINDOWS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
         // HSHELL_REDRAW (6), HSHELL_FLASH (0x8006): the title or the icon of
@@ -486,6 +491,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if !list.contains(&lparam) && list.len() < 256 {
                 list.push(lparam);
             }
+        }
+        if wparam == 0x8006 {
+            crate::slint_shell::dockmove::calls(lparam);
         }
         // A window was made (1), is gone (2), came to the front (4, 0x8004: a
         // full-screen one): the panels show it, and make way, at once.

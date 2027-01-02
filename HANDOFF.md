@@ -139,6 +139,16 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
   wywołań paska, a `asks()` mówi okienkom, że mają się otworzyć przy doku. Nowy aplet: także w `cells` i `acted`.
 - `dock_wings=` w `panel.ini` (przed programami; za programami). Ten sam aplet może być na pasku i na doku.
 
+## Dok: dodawanie i ruch ikon (runda 17)
+
+- `slint_shell/dockmove.rs`: stan ikon (`mood`: start, wołanie), najmniejsza zmiana listy (`edits`; model nie jest podmieniany, więc ikony
+  się przesuwają), przeciąganie z biblioteki i z doku (`shell/carry.rs`), cel OLE (`ole`: na dok LINK, na ikonę COPY, nigdy MOVE).
+- `shell/own.rs`: programy z wnętrza delfin.exe (terminal, ustawienia, kalkulator...) mają na doku swoje ikony. Okno dostaje właściwość
+  `DelfinProgram` w `ui::install_title_bar`; do tej chwili dok je pomija (`is_pending`, do 1,2 s). Nowy program: wpis w `ALL` i ikona w `assets/`.
+- Wine nie ma `SHDoDragDrop`; kompilacja testowa używa wtedy własnego źródła (`dragdrop::trial`).
+- Wine: pierwsza klatka nowego okna czasem ginie (czarne tło do następnego otwarcia, także w 0.15.1). Bufor jest wtedy dobry.
+- **Niesprawdzone na Windows:** przeciąganie z Eksploratora i przeglądarek, aplikacje ze Sklepu, wołanie (FlashWindowEx).
+
 ## Przegląd (runda 16)
 
 - Ustawienia zapisuje `config::write_whole` (plik obok i zamiana nazwy). Wcześniej program czytający w trakcie zapisu dostawał pusty plik,
@@ -168,7 +178,7 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
 - Zmiana szerokości **nie łamie** linii na nowo; to, co się nie mieści, zostaje w pamięci.
 - Wine: pierwszy program w pseudokonsoli nie dostaje uchwytów. Próby z `term_shell=cmd.exe /c cmd.exe <CON >CON` w `config.ini`.
   Kolory programów, PowerShell, WSL, vim i mysz w programach **niesprawdzone na Windows** (kolory: `DELFIN_PICTURE=x.ppm cargo test a_picture`).
-- Dok: okno terminala ma właściwość `DelfinTerminal`, dla doku jego programem jest `win::OWN_TERMINAL`. `wt.exe` w przypięciach znaczy
+- Dok: patrz `shell/own.rs` (runda 17). `wt.exe` w przypięciach znaczy
   „terminal”: własny albo Windows Terminal (`own_terminal` w `config.ini`).
 - Ostatnie pliki: `recent.rs` (folder Recent Windows), podglądy `files/preview.rs`.
 

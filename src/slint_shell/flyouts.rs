@@ -8,7 +8,7 @@ use super::{apps, vdesk, MenuEntry, PanelMenu, Slot, State};
 use crate::i18n::{tr, trf};
 use crate::shell::startmenu::{self, Launch};
 use crate::shell::motion::{self, Edge};
-use crate::shell::{pins, win};
+use crate::shell::{own, pins, win};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -286,6 +286,10 @@ fn program_of(h: isize, apps: &apps::Menu) -> Option<(PathBuf, pins::Pin)> {
         let n = e.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         n != "applicationframehost.exe" && n != "explorer.exe"
     })?;
+    if std::env::current_exe().is_ok_and(|me| me == exe) {
+        let (name, cmd) = own::of_window(h).map_or(("Delfin", "delfin"), |o| (o.name(), o.cmd));
+        return (!cmd.is_empty()).then(|| (exe, pins::Pin::new(name.into(), Launch::Cmd(cmd.into()))));
+    }
     // A Store / MSIX app can't be started from its exe: pin its
     // Start-menu entry ("shell:AppsFolder\\…") instead.
     let packaged = win::package_key_of_exe(&exe.to_string_lossy()).and_then(|key| {
@@ -317,7 +321,7 @@ pub fn task_menu(s: &State, slot: &Slot, title: &str, apps: &apps::Menu) -> (Str
             let Some(pin) = s.pins.get(*index) else { return (String::new(), items) };
             let open = if windows.is_empty() { tr("Open") } else { tr("New window") };
             items.push((open.to_string(), Cmd::Launch(pin.target.clone())));
-            items.push((tr("Unpin from taskbar").to_string(), Cmd::Unpin(pin.target.clone())));
+            items.push((tr("Remove from the dock").to_string(), Cmd::Unpin(pin.target.clone())));
             if let Some(f) = real_file(&pin.target) {
                 items.push((tr("Open file location").to_string(), Cmd::Location(f.clone())));
                 items.push((tr("Properties").to_string(), Cmd::Props(f)));
@@ -337,7 +341,7 @@ pub fn task_menu(s: &State, slot: &Slot, title: &str, apps: &apps::Menu) -> (Str
                 if let Some((exe, pin)) = program_of(h, apps) {
                     let pinned = s.pins.iter().any(|p| p.same_target(&pin.target));
                     items.push((tr("New window").to_string(), Cmd::Launch(pin.target.clone())));
-                    items.push(if pinned { (tr("Unpin from taskbar").to_string(), Cmd::Unpin(pin.target.clone())) } else { (tr("Pin to taskbar").to_string(), Cmd::Pin(pin.clone())) });
+                    items.push(if pinned { (tr("Remove from the dock").to_string(), Cmd::Unpin(pin.target.clone())) } else { (tr("Add to the dock").to_string(), Cmd::Pin(pin.clone())) });
                     items.push((tr("Open file location").to_string(), Cmd::Location(exe)));
                     items.push((tr("Close all windows").to_string(), Cmd::Close(windows.clone())));
                     return (pin.name, items);
@@ -345,9 +349,9 @@ pub fn task_menu(s: &State, slot: &Slot, title: &str, apps: &apps::Menu) -> (Str
             }
             if let Some((exe, pin)) = program_of(h, apps) {
                 if s.pins.iter().any(|p| p.same_target(&pin.target)) {
-                    items.push((tr("Unpin from taskbar").to_string(), Cmd::Unpin(pin.target.clone())));
+                    items.push((tr("Remove from the dock").to_string(), Cmd::Unpin(pin.target.clone())));
                 } else {
-                    items.push((tr("Pin to taskbar").to_string(), Cmd::Pin(pin)));
+                    items.push((tr("Add to the dock").to_string(), Cmd::Pin(pin)));
                 }
                 items.push((tr("Open file location").to_string(), Cmd::Location(exe.clone())));
                 items.push((tr("Properties").to_string(), Cmd::Props(exe)));

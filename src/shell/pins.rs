@@ -44,7 +44,9 @@ fn exe_of(target: &Launch) -> Option<String> {
         }
         // Windows Terminal runs as WindowsTerminal.exe.
         Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => Some("\\windowsterminal.exe".into()),
-        Launch::Cmd(_) => None,
+        // The file manager is this very file; the others say what they are.
+        Launch::Cmd(c) if c == "delfin" => std::env::current_exe().ok().map(|p| key(&p)),
+        Launch::Cmd(c) => super::own::of_cmd(c).map(|o| o.exe.into()),
     }
 }
 
@@ -63,7 +65,7 @@ impl Pin {
         match &self.exe {
             Some(e) if e.starts_with("pkg:") => super::win::package_key_of_exe(window_exe).is_some_and(|k| k == e[4..]),
             // The terminal: Windows' and ours.
-            Some(e) if e.starts_with('\\') && window_exe == super::win::OWN_TERMINAL => true,
+            Some(e) if e.starts_with('\\') && window_exe == super::own::TERMINAL => true,
             Some(e) if e.starts_with('\\') => window_exe.ends_with(e.as_str()),
             Some(e) => window_exe == e || self.launches(e, window_exe, title),
             None => false,

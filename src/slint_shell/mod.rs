@@ -28,7 +28,7 @@ mod workspaces;
 use crate::config::Config;
 use crate::shell::panelcfg::PanelCfg;
 use crate::shell::startmenu::Launch;
-use crate::shell::{desktop, explorer_catch, kbd, pins, quick, startup, sysevents, tray, win};
+use crate::shell::{desktop, explorer_catch, kbd, own, pins, quick, startup, sysevents, tray, win};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -48,6 +48,7 @@ pub(crate) fn panel_h() -> f32 {
 }
 
 /// Settings were changed (see `theme::notify_shell`).
+pub(crate) mod dockmove;
 mod rounds;
 
 static LOOK_CHANGED: win::Signal = win::Signal::new(false);
@@ -241,7 +242,8 @@ enum Slot {
 }
 
 /// The last: how far (in thousandths, -1 not at all, 2000 nobody knows), which kind, which badge.
-type Row = (i32, String, bool, bool, i32, (i32, i32, u64));
+/// Then how it is with it (`dockmove::mood`).
+type Row = (i32, String, bool, bool, i32, (i32, i32, u64), i32);
 
 struct PanelSlot {
     ui: Panel,
@@ -255,6 +257,8 @@ struct PanelSlot {
     tray: Rc<VecModel<TrayItem>>,
     slots: Vec<Slot>,
     last_rows: Vec<Row>,
+    /// What each of its icons is, wherever it stands.
+    keys: Vec<String>,
     /// The full-screen window this panel went below (0: the panel is on top).
     cover: isize,
 }
@@ -404,8 +408,8 @@ impl BigIcons {
                 windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 0x2);
             }
             while let Ok(p) = wanted.recv() {
-                let own = p.as_os_str() == win::OWN_TERMINAL;
-                let icon = if own { win::terminal_icon() } else { win::dock_icon_rgba(&p) }.and_then(|(w, h, px)| {
+                let own = p.to_str().and_then(own::of_exe);
+                let icon = own.map_or_else(|| win::dock_icon_rgba(&p), |o| o.icon()).and_then(|(w, h, px)| {
                     // The panel shows 40 pixels (80 on a large scale).
                     let img = image::RgbaImage::from_raw(w as u32, h as u32, px)?;
                     let img = if w > 96 { image::imageops::resize(&img, 96, 96, image::imageops::FilterType::Triangle) } else { img };
@@ -757,7 +761,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             dockwings::show(&s);
             crate::laps::lap("wings");
             // Something is open or waits for its time: the next round comes soon.
-            [s.popup_open, x.busy(), s.mode != cosmic::Mode::None, switch.borrow().is_open(), pick.borrow().is_open(), s.big_icons.asked.len() > s.big_icons.map.len()].contains(&true)
+            [dockmove::lively(), s.popup_open, x.busy(), s.mode != cosmic::Mode::None, switch.borrow().is_open(), pick.borrow().is_open(), s.big_icons.asked.len() > s.big_icons.map.len()].contains(&true)
         });
     }
 
@@ -951,6 +955,38 @@ fn build_panels(
             d.ui.on_task_dropped(move |id, to| {
                 if let (Ok(mut s), Ok(menu)) = (st.try_borrow_mut(), menu.try_borrow()) {
                     cosmic::dropped(&mut s, i, id, to.max(0) as usize, &menu);
+                    // (At once: the icons are still where the drag left them.)
+                    refresh_tasks(&mut s);
+                }
+            });
+            // ---- pulled off the dock
+            let weak = d.ui.as_weak();
+            d.ui.on_task_out(move |id, out| {
+                use slint::Model;
+                let icon = weak.upgrade().and_then(|d| Some((d.get_tasks().iter().find(|t| t.id == id)?.icon, d.get_icon_size())));
+                match icon.filter(|_| out) {
+                    Some((icon, size)) => dockmove::pick_up(&icon, size * 1.15, false),
+                    None => drop(dockmove::put_down()),
+                }
+            });
+            let st = state.clone();
+            d.ui.on_task_away(move |id| {
+                dockmove::put_down();
+                if let Ok(mut s) = st.try_borrow_mut() {
+                    dockmove::unpin(&mut s, i, id);
+                    refresh_tasks(&mut s);
+                }
+            });
+            // ---- the wheel: from one window of a program to the next
+            let st = state.clone();
+            d.ui.on_task_wheel(move |id, by| {
+                let Ok(s) = st.try_borrow() else { return };
+                let Some(Slot::Pin { windows: w, .. } | Slot::App(w)) = slot_of(&s, i, id) else { return };
+                if !w.is_empty() {
+                    let at = w.iter().position(|h| *h == s.last_fg).map_or(0, |k| (k as i32 - by).rem_euclid(w.len() as i32) as usize);
+                    if w[at] != s.last_fg {
+                        win::activate(w[at]);
+                    }
                 }
             });
             Some(d)
@@ -965,6 +1001,7 @@ fn build_panels(
             tray: tray_model,
             slots: Vec::new(),
             last_rows: Vec::new(),
+            keys: Vec::new(),
             cover: 0,
         });
     }
@@ -1710,6 +1747,7 @@ fn toggle_window(h: isize, front: isize) {
 }
 
 pub(crate) fn launch(l: &Launch) {
+    dockmove::started(l);
     let self_with = |arg: &str| {
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::process::Command::new(exe).arg(arg).spawn();
@@ -1807,6 +1845,7 @@ fn refresh_tasks(s: &mut State) {
     s.task_order.retain(|h| windows.iter().chain(&elsewhere).any(|w| w.hwnd == *h));
     for w in windows.iter().chain(&elsewhere) {
         if !s.task_order.contains(&w.hwnd) {
+            dockmove::window_came();
             s.task_order.push(w.hwnd);
         }
     }
@@ -1861,15 +1900,20 @@ fn refresh_tasks(s: &mut State) {
     let mut pin_windows: Vec<Vec<isize>> = vec![Vec::new(); s.pins.len()];
     for w in &windows {
         let target = panel_of(w.hwnd, &s.panels);
-        // (Terminals of ours say what they are once they are open.)
-        if s.win_exe.get(&w.hwnd).is_none_or(|e| *e == own_exe) && win::is_terminal(w.hwnd) {
-            s.win_exe.insert(w.hwnd, win::OWN_TERMINAL.into());
+        // (Our other programs say what they are once they are open.)
+        if s.win_exe.get(&w.hwnd).is_none_or(|e| *e == own_exe) {
+            if let Some(o) = own::of_window(w.hwnd) {
+                s.win_exe.insert(w.hwnd, o.exe.into());
+            }
         }
         let exe = s
             .win_exe
             .entry(w.hwnd)
             .or_insert_with(|| win::window_exe(w.hwnd).map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default())
             .clone();
+        if exe == own_exe && own::is_pending(w.hwnd) {
+            continue;
+        }
         let pin = (target == 0).then(|| s.pins.iter().position(|p| !exe.is_empty() && p.owns(&exe, &w.title))).flatten();
         match pin {
             Some(i) => pin_windows[i].push(w.hwnd),
@@ -1901,6 +1945,7 @@ fn refresh_tasks(s: &mut State) {
 
     let title_of = |h: isize| windows.iter().find(|w| w.hwnd == h).map(|w| w.title.clone()).unwrap_or_default();
     let last_fg = s.last_fg;
+    let mut moved = false;
     for (pi, slots) in per_panel.into_iter().enumerate() {
         let Some(panel) = s.panels.get(pi) else { continue };
         let rows: Vec<Row> = slots
@@ -1908,9 +1953,9 @@ fn refresh_tasks(s: &mut State) {
             .map(|slot| match slot {
                 Slot::Pin { index, windows } => {
                     let title = windows.first().map(|&h| title_of(h)).unwrap_or_else(|| s.pins[*index].name.clone());
-                    (slot_id(slot), title, windows.contains(&last_fg), !windows.is_empty(), windows.len() as i32, said_by(s, windows))
+                    (slot_id(slot), title, windows.contains(&last_fg), !windows.is_empty(), windows.len() as i32, said_by(s, windows), dockmove::mood(s, slot, last_fg))
                 }
-                Slot::App(w) => (slot_id(slot), title_of(w[0]), w.contains(&last_fg), true, w.len() as i32, said_by(s, w)),
+                Slot::App(w) => (slot_id(slot), title_of(w[0]), w.contains(&last_fg), true, w.len() as i32, said_by(s, w), dockmove::mood(s, slot, last_fg)),
             })
             .collect();
         let shape_changed = slots.len() != panel.slots.len() || slots.iter().zip(&panel.slots).any(|(a, b)| slot_id(a) != slot_id(b));
@@ -1930,7 +1975,7 @@ fn refresh_tasks(s: &mut State) {
             })
             .collect();
         let Some(panel) = s.panels.get(pi) else { continue };
-        let item = |i: usize, (id, title, active, running, count, said): &Row| {
+        let item = |i: usize, (id, title, active, running, count, said, mood): &Row| {
             let (icon, letter) = match &slots[i] {
                 Slot::Pin { index, windows } => {
                     let from_window = windows.first().and_then(|h| s.win_icons.get(h)).and_then(|(_, img)| img.clone());
@@ -1955,13 +2000,17 @@ fn refresh_tasks(s: &mut State) {
                 count: *count,
                 progress: if said.0 < 0 { -1.0 } else { said.0 as f32 / 1000.0 },
                 progress_kind: said.1,
+                mood: *mood,
                 has_badge: badge.is_some(),
                 badge: badge.unwrap_or_default(),
             }
         };
         if shape_changed {
             let items: Vec<TaskItem> = rows.iter().enumerate().map(|(i, r)| item(i, r)).collect();
-            panel.tasks.set_vec(items);
+            let keys: Vec<String> = slots.iter().map(|x| dockmove::key(s, x)).collect();
+            dockmove::show(&panel.tasks, panel.dock.as_ref(), &panel.keys, &keys, items);
+            s.panels[pi].keys = keys;
+            moved = true;
         } else {
             for (i, r) in rows.iter().enumerate() {
                 if panel.last_rows.get(i) != Some(r) {
@@ -1972,6 +2021,9 @@ fn refresh_tasks(s: &mut State) {
         let p = &mut s.panels[pi];
         p.slots = slots;
         p.last_rows = rows;
+    }
+    if moved {
+        cosmic::step(s);
     }
 }
 
@@ -2067,7 +2119,7 @@ fn app_name(s: &State, windows: &[isize]) -> String {
     s.win_exe
         .get(&h)
         .filter(|e| !e.is_empty() && !is_host(std::path::Path::new(e)))
-        .and_then(|e| crate::shell::startmenu::file_description(std::path::Path::new(e)))
+        .and_then(|e| own::of_exe(e).map(|o| o.name().to_string()).or_else(|| crate::shell::startmenu::file_description(std::path::Path::new(e))))
         .filter(|d| !d.trim().is_empty())
         .unwrap_or_else(|| win::window_title(h))
 }
@@ -2116,7 +2168,10 @@ fn pin_path(p: &pins::Pin) -> Option<PathBuf> {
         Launch::Cmd(c) => {
             let exe = c.split_whitespace().next().unwrap_or_default().trim_matches('"');
             if exe.eq_ignore_ascii_case("wt.exe") && crate::config::Config::load().own_terminal {
-                return Some(win::OWN_TERMINAL.into());
+                return Some(own::TERMINAL.into());
+            }
+            if let Some(o) = own::of_cmd(c).filter(|o| o.exe != own::TERMINAL) {
+                return Some(o.exe.into());
             }
             let exe = if exe.eq_ignore_ascii_case("wt.exe") { terminal() } else { exe };
             if exe.eq_ignore_ascii_case("delfin") {
@@ -2140,7 +2195,7 @@ fn terminal() -> &'static str {
 
 fn pin_icon(p: &pins::Pin) -> Option<Image> {
     let path = pin_path(p)?;
-    if path.as_os_str() == win::OWN_TERMINAL { win::terminal_icon() } else { win::file_icon_rgba(&path, false) }.and_then(|(w, h, px)| image_from_rgba(w, h, &px))
+    path.to_str().and_then(own::of_exe).map_or_else(|| win::file_icon_rgba(&path, false), |o| o.icon()).and_then(|(w, h, px)| image_from_rgba(w, h, &px))
 }
 
 /// A program named without a folder ("wt.exe"), found the way the command line would.

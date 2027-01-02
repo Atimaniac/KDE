@@ -173,7 +173,7 @@ where
         theme.set_mono(look.mono.clone());
         theme.set_corners(look.corners as i32);
         theme.set_strength(look.strength);
-        theme.set_quick(if look.moves { 110 } else { 0 });
+        theme.set_quick(if look.moves { 110 * crate::shell::motion::slow() as i64 } else { 0 });
         // Without a picture yet the plain colour stays: nothing flashes.
         let glass = (look.frost || self.always) && look.picture.is_some();
         if let (true, Some(p)) = (glass, &look.picture) {

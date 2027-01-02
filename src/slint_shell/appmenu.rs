@@ -33,7 +33,7 @@ pub enum Chosen {
 pub fn app_menu(owner: isize, name: &str, target: &Launch, in_folder: bool) -> Chosen {
     let pinned = pins::load().iter().any(|p| p.same_target(target));
     let mut entries = vec![item(tr("Open"), "", Act::Open)];
-    entries.push(item(if pinned { tr("Unpin from taskbar") } else { tr("Pin to taskbar") }, "", Act::Pin(!pinned)));
+    entries.push(item(if pinned { tr("Remove from the dock") } else { tr("Add to the dock") }, "", Act::Pin(!pinned)));
     if let Launch::Path(p) = target {
         if p.is_file() {
             entries.push(item(tr("Open file location"), "", Act::Location(p.clone())));

@@ -19,6 +19,8 @@ pub struct PanelCfg {
     pub dock_previews: bool,
     /// COSMIC: the line around the window in front.
     pub active_hint: bool,
+    /// Icons of the dock grow under the pointer.
+    pub dock_grow: bool,
     /// COSMIC: workspaces slide past each other.
     pub desk_slide: bool,
     /// COSMIC: the gap around tiled windows, how thick the line around the window in front is.
@@ -226,6 +228,7 @@ impl Default for PanelCfg {
             bar: Bar { side: 3, size: 0, hide: 0 },
             dock_previews: false,
             active_hint: true,
+            dock_grow: true,
             desk_slide: true,
             frames: true,
             headers: true,
@@ -267,6 +270,7 @@ impl PanelCfg {
             match line.split_once('=') {
                 Some(("dock", v)) => c.dock = Bar::read(v, c.dock),
                 Some(("bar", v)) => c.bar = Bar::read(v, c.bar),
+                Some(("dock_grow", v)) => c.dock_grow = v.trim() != "0",
                 Some(("dock_previews", v)) => c.dock_previews = v.trim() == "1",
                 Some(("desk_slide", v)) => c.desk_slide = v.trim() != "0",
                 Some(("gap", v)) => c.gap = v.trim().parse().unwrap_or(8).min(64),
@@ -346,6 +350,7 @@ impl PanelCfg {
         for (name, b) in [("dock", self.dock), ("bar", self.bar)] {
             s += &format!("{name}={},{},{}\n", b.side, b.size, b.hide);
         }
+        s += &format!("dock_grow={}\n", self.dock_grow as u8);
         s += &format!("dock_previews={}\nactive_hint={}\ndesk_slide={}\n", self.dock_previews as u8, self.active_hint as u8, self.desk_slide as u8);
         s += &format!("frames={}\nstore_apps={}\n", self.frames as u8, self.store_apps as u8);
         s += &format!("middle_paste={}\nupdate_news={}\nnight={},{},{},{}\n", self.middle_paste as u8, self.update_news as u8, self.night, self.night_warm, self.night_hours[0], self.night_hours[1]);

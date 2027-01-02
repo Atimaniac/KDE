@@ -539,6 +539,7 @@ const PL: &[(&str, &str)] = &[
     ("Control Panel", "Panel sterowania"),
     ("Windows Explorer", "Eksplorator Windows"),
     ("Notepad", "Notatnik"),
+    ("Image viewer", "Przeglądarka obrazów"),
     ("Terminal", "Terminal"),
     // ---- shell: panel, desktop, tray
     ("Volume", "Głośność"),
@@ -773,8 +774,7 @@ const PL: &[(&str, &str)] = &[
     ("Windows cannot verify the digital signature for the drivers required for this device. (Code 52)", "System Windows nie może zweryfikować podpisu cyfrowego sterowników tego urządzenia. (Kod 52)"),
     ("This device has a problem.", "To urządzenie ma problem."),
     // Pinned apps and menus
-    ("Pin to taskbar", "Przypnij do paska zadań"),
-    ("Unpin from taskbar", "Odepnij od paska zadań"),
+    ("Add to the dock", "Dodaj do doku"),
     ("New window", "Nowe okno"),
     ("Close window", "Zamknij okno"),
     ("Close all windows", "Zamknij wszystkie okna"),
@@ -1349,6 +1349,11 @@ const PL: &[(&str, &str)] = &[
     ("{} was removed.", "Usunięto: {}."),
     ("Animations", "Animacje"),
     ("Pop-ups, themes and workspaces come and go softly. Turned off by itself where it would stutter", "Okienka, motywy i obszary robocze pojawiają się i znikają płynnie. Wyłączają się same tam, gdzie by się zacinały"),
+    // The dock
+    ("Add an app to the dock…", "Dodaj aplikację do doku…"),
+    ("Add a file or program…", "Dodaj plik lub program…"),
+    ("Icons grow under the pointer", "Ikony rosną pod wskaźnikiem"),
+    ("On the dock; COSMIC itself doesn't do that", "Na doku; sam COSMIC tego nie robi"),
     // Terminal
     ("Command Prompt", "Wiersz polecenia"),
     ("New tab", "Nowa karta"),

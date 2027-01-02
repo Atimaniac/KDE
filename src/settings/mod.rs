@@ -1920,6 +1920,7 @@ impl Settings {
         b.switch(ico::MOUSE, tr("Focus follows cursor"), tr("The window under the pointer becomes the active one, without a click"), sys::focus_follows(), |_, on| sys::set_focus_follows(on));
         b.switch(ico::MOUSE, tr("Cursor follows focus"), tr("Going to another window with the keyboard takes the pointer there"), panel.pointer_along, |s, on| s.change_panel(|p| p.pointer_along = on));
         b.link(ico::APPS, tr("Applets"), tr("What is on the panel and on the dock"), |s| s.go(Page::Applets));
+        b.switch(ico::SLIDERS, tr("Icons grow under the pointer"), tr("On the dock; COSMIC itself doesn't do that"), panel.dock_grow, |s, on| s.change_panel(|p| p.dock_grow = on));
         b.switch(ico::IMAGE, tr("Window previews over the dock"), tr("Live pictures of the windows instead of the name only"), panel.dock_previews, |s, on| s.change_panel(|p| p.dock_previews = on));
         self.search_row(b);
         b.switch(ico::GLASS, tr("Frosted glass"), tr("The blurred wallpaper shows through every Delfin window, in light and dark mode"), look.frost, |s, on| s.change_look(|c| c.frost = on));

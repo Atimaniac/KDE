@@ -286,7 +286,7 @@ fn step_all(s: &mut State) -> Option<u64> {
         .filter(|h| unsafe { IsWindowVisible(**h as _) != 0 && IsIconic(**h as _) == 0 })
         .filter_map(|&h| Some((monitor_of(h), win::rect_of(h)?, unsafe { IsZoomed(h as _) != 0 })))
         .collect();
-    let (own, mut moving) = (s.own_pid, false);
+    let (own, grow, mut moving) = (s.own_pid, s.look.dock_grow, false);
     for p in s.panels.iter_mut() {
         if p.cover != 0 || p.hwnd == 0 {
             continue; // under a game
@@ -316,6 +316,9 @@ fn step_all(s: &mut State) -> Option<u64> {
         let now = pushed(full, l.dock.side, d.hide.glide.at, m, px(HANDLE));
         d.hide.look(l.dock.hide, inside(now, pointer), here.iter().any(|w| touch(w.1, full)), hold);
         moving |= d.hide.glide.step(Duration::from_millis(200));
+        // (It gets longer and shorter as the icons come and go.)
+        moving |= (d.ui.get_wide() - d.ui.get_wanted()).abs() > 0.02;
+        d.ui.set_magnify(grow);
         d.place(&p.monitor, &l, own);
     }
     if moving {
@@ -328,6 +331,24 @@ fn step_all(s: &mut State) -> Option<u64> {
 }
 
 // ---------------------------------------------------------------- dock
+
+/// A place on the dock.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct Spot {
+    /// On the middle of this icon.
+    pub over: Option<usize>,
+    /// What is put there comes before this one (always among those that stay).
+    pub between: usize,
+}
+
+impl Spot {
+    /// `x`: from the first icon on; `line`: the gap after the pinned ones.
+    fn new(x: f32, step: f32, line: f32, tasks: usize, pins: usize) -> Spot {
+        let x = if x > pins as f32 * step { (x - line).max(pins as f32 * step) } else { x } / step.max(1.0);
+        let over = (x >= 0.0 && x < tasks as f32 && (0.22..0.78).contains(&x.fract())).then_some(x as usize);
+        Spot { over, between: (x.round().max(0.0) as usize).min(pins) }
+    }
+}
 
 pub struct Dock {
     pub ui: CosmicDock,
@@ -408,6 +429,24 @@ impl Dock {
         if matches!(l.dock.side, 1 | 2) { [x0, y1 - (place + 1) * step, x1, y1 - place * step] } else { [x1 - (place + 1) * step, y0, x1 - place * step, y1] }
     }
 
+    /// What is at a point of the screen: near which icon, between which two.
+    pub fn spot(&self, (x, y): (i32, i32)) -> Option<Spot> {
+        let scale = self.ui.window().scale_factor();
+        let [x0, y0, x1, y1] = self.at;
+        let near = (20.0 * scale) as i32;
+        if self.hwnd == 0 || !inside([x0 - near, y0 - near, x1 + near, y1 + near], [x, y]) {
+            return None;
+        }
+        let upright = matches!(layout().dock.side, 1 | 2);
+        let (at, middle) = if upright { (y, (y0 + y1) as f32 / 2.0) } else { (x, (x0 + x1) as f32 / 2.0) };
+        let (step, tasks, pins) = (self.ui.get_step(), slint::Model::row_count(&self.ui.get_tasks()), self.ui.get_pins().max(0) as usize);
+        // (As it is without the room that was made for what is coming.)
+        let long = self.ui.get_wanted() - if self.ui.get_coming() >= 0 { step } else { 0.0 };
+        let head = slint::Model::row_count(&self.wings[0]) as f32;
+        let line = if pins > 0 && tasks > pins { 9.0 } else { 0.0 };
+        Some(Spot::new((at as f32 - middle) / scale + long / 2.0 - 4.0 - head * step, step, line, tasks, pins))
+    }
+
     /// Where it belongs when it isn't hidden.
     fn rect(&self, m: &Monitor, l: &Layout) -> [i32; 4] {
         let scale = self.ui.window().scale_factor();
@@ -425,7 +464,7 @@ impl Dock {
         } else {
             (m[0], m[2])
         };
-        let long = mix(self.ui.get_wanted() * scale, (b - a) as f32).round().clamp(1.0, (b - a) as f32) as i32;
+        let long = mix(self.ui.get_wide() * scale, (b - a) as f32).round().clamp(1.0, (b - a) as f32) as i32;
         let from = (a + b - long) / 2;
         match l.dock.side {
             0 => [from, m[3] - away - thick, from + long, m[3] - away],
@@ -460,6 +499,14 @@ impl Dock {
             self.hwnd = h;
             super::tool_window(h, true);
             win::panel_on_top(h);
+            super::dockmove::register(h);
+            // From now on new icons grow.
+            let ui = self.ui.as_weak();
+            slint::Timer::single_shot(Duration::from_millis(2500), move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.set_settled(true);
+                }
+            });
         }
         self.at = at;
         put(self.hwnd, at, m.rect, hidden != 0.0);
@@ -551,6 +598,9 @@ pub fn configure(state: &Rc<RefCell<State>>, name: &str, dock: bool) {
         Shift(bool, usize, bool),
         Usual,
         Settings,
+        /// The library: from there they are dragged.
+        App,
+        File,
     }
     let Some(owner) = state.try_borrow().ok().and_then(|s| s.panels.first().map(|p| p.hwnd)).filter(|h| *h != 0) else { return };
     let mut c = PanelCfg::load();
@@ -575,6 +625,11 @@ pub fn configure(state: &Rc<RefCell<State>>, name: &str, dock: bool) {
     if dock {
         subs.reverse();
     }
+    if dock {
+        entries.push(item(tr("Add an app to the dock…"), "", Act::App));
+        entries.push(item(tr("Add a file or program…"), "", Act::File));
+        entries.push(Entry::Line);
+    }
     entries.extend(subs);
     entries.push(item(tr("As on COSMIC"), "", Act::Usual));
     entries.push(item(tr("Panel and dock settings…"), "", Act::Settings));
@@ -587,6 +642,21 @@ pub fn configure(state: &Rc<RefCell<State>>, name: &str, dock: bool) {
         Act::Usual if dock => c.dock_wings = crate::shell::panelcfg::usual_dock(),
         Act::Usual => c.wings = crate::shell::panelcfg::usual_wings(),
         Act::Settings => return win::shell_open("ms-settings:applets"),
+        Act::App => {
+            if let Some(ui) = state.try_borrow().ok().and_then(|s| s.panels.first().map(|p| p.ui.clone_strong())) {
+                ui.invoke_apps();
+            }
+            return;
+        }
+        Act::File => {
+            if let Some(p) = crate::settings::sys::pick_file(owner, tr("Add a file or program…")) {
+                if let Ok(mut s) = state.try_borrow_mut() {
+                    let n = s.pins.len();
+                    super::dockmove::pin(&mut s, super::dockmove::pin_for(&p), n);
+                }
+            }
+            return;
+        }
     }
     c.save();
     super::LOOK_CHANGED.store(true, Ordering::Relaxed);
@@ -741,6 +811,24 @@ pub fn setup(state: &Rc<RefCell<State>>, menu: &Rc<RefCell<apps::Menu>>) -> Resu
                 _ => {}
             }
         });
+    });
+    // ---- an app on its way to the dock
+    let ui = a.library.as_weak();
+    a.library.on_app_pulled(move |i| {
+        if let Some(app) = ui.upgrade().and_then(|u| slint::Model::row_data(&u.get_apps(), i.max(0) as usize)) {
+            super::dockmove::pick_up(&app.icon, 72.0, true);
+        }
+    });
+    let weak = Rc::downgrade(&all);
+    a.library.on_app_released(move |i| {
+        let Some(to) = super::dockmove::put_down() else { return false };
+        let Some(x) = weak.upgrade() else { return false };
+        let x = x.borrow();
+        let (Some(Found::App(name, target)), Some(st)) = (x.found.get(i.max(0) as usize), x.state.upgrade()) else { return false };
+        if let Ok(mut s) = st.try_borrow_mut() {
+            super::dockmove::pin(&mut s, crate::shell::pins::Pin::new(name.clone(), target.clone()), to);
+        }
+        true
     });
     drop(a);
     Ok(all)
@@ -1225,6 +1313,19 @@ pub fn set_new_desks(s: &mut State, tiled: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_on_the_dock() {
+        // Three that stay, a line, two that run.
+        let at = |x: f32| Spot::new(x, 64.0, 9.0, 5, 3);
+        assert_eq!(at(32.0), Spot { over: Some(0), between: 1 });
+        assert_eq!(at(3.0), Spot { over: None, between: 0 });
+        assert_eq!(at(66.0), Spot { over: None, between: 1 });
+        assert_eq!(at(3.0 * 64.0 + 9.0 + 30.0), Spot { over: Some(3), between: 3 });
+        assert_eq!(at(3.0 * 64.0 + 5.0), Spot { over: None, between: 3 });
+        assert_eq!((at(-50.0).between, at(900.0)), (0, Spot { over: None, between: 3 }));
+    }
+
 
     const M: [i32; 4] = [0, 0, 1920, 1080];
 

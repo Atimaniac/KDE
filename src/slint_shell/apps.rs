@@ -2,7 +2,7 @@
 
 use super::image_from_rgba;
 use crate::shell::startmenu::{self, AppEntry, Launch};
-use crate::shell::win;
+use crate::shell::{own, win};
 use slint::Image;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -73,8 +73,9 @@ impl Menu {
             }
             let me = std::env::current_exe().ok();
             for a in apps {
-                if matches!(&a.target, Launch::Cmd(c) if c == "wt.exe") {
-                    if let Some((w, h, px)) = win::terminal_icon() {
+                let own = if let Launch::Cmd(c) = &a.target { own::of_cmd(c) } else { None };
+                if let Some(own) = own {
+                    if let Some((w, h, px)) = own.icon() {
                         inbox.lock().unwrap_or_else(|p| p.into_inner()).push((a.name, w, h, px));
                     }
                     continue;
@@ -82,7 +83,7 @@ impl Menu {
                 let path = match &a.target {
                     Launch::Path(p) => Some(p.clone()),
                     Launch::Cmd(c) if c == "delfin" => me.clone(),
-                    Launch::Cmd(_) => None,
+                    Launch::Cmd(c) => super::in_path(c),
                 };
                 let Some(path) = path else { continue };
                 if let Some((w, h, px)) = win::file_icon_rgba(&path, true) {
