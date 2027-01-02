@@ -136,7 +136,7 @@ the work area, its virtual desktops and the Windows key. Without Explorer the pa
   The dock's own three buttons are applets like the rest: they can move or go
 - one icon a program: a click shows the list when it has several windows, a middle click starts another one,
   minimised windows wait at the end of the dock with a picture of them, and icons are dragged to pin and sort them
-- **adding to the dock:** drag an app out of the library, a file, folder or program from any window, or use the dock's own
+- **adding to the dock:** drag an app out of the library, a file, folder or program from any window, a link out of a browser, or use the dock's own
   menu; drag an icon off the dock to remove it. A file dropped on a program's icon opens in that program
 - **moving dock icons:** they grow under the pointer (can be turned off), make room while something is dragged, hop while
   a program starts or calls for you, and slide to their places; the mouse wheel goes through a program's windows

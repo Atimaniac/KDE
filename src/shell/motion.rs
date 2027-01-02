@@ -245,6 +245,16 @@ fn veil(h: isize, on: bool) {
         if !cloaked || super::win::wine() {
             // (Wine has no cloaks: a window without any area.)
             SetWindowRgn(h as HWND, if on { CreateRectRgn(0, 0, 0, 0) } else { null_mut() }, 1);
+            if !on {
+                // (What was drawn without an area is lost, and some of what is drawn
+                // just as it gets one: all of it once more, or it stays black.)
+                std::thread::spawn(move || {
+                    for wait in [40, 120] {
+                        std::thread::sleep(Duration::from_millis(wait));
+                        InvalidateRect(h as HWND, std::ptr::null(), 0);
+                    }
+                });
+            }
         }
     }
 }

@@ -3,7 +3,7 @@
 use crate::fsops::natural_cmp;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Launch {
     Path(PathBuf),
     Cmd(String),

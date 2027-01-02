@@ -296,27 +296,86 @@ enum Would {
     Open(usize),
 }
 
-fn would(s: &State, at: (i32, i32), what: &[PathBuf]) -> Would {
+/// Something that is dragged here: what it starts, and its name where it has one of its own.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Given {
+    what: Launch,
+    name: Option<String>,
+}
+
+impl Given {
+    fn file(p: impl Into<PathBuf>) -> Given {
+        Given { what: Launch::Path(p.into()), name: None }
+    }
+
+    /// An entry of the folder of all apps, by its full name there. (One of the
+    /// Store has no file; the others may have one or not.)
+    fn app(full: &str, name: Option<String>) -> Option<Given> {
+        const APPS: &str = "::{4234d49b-0245-4df3-b780-3893943456e1}\\";
+        let id = full.get(..APPS.len()).filter(|s| s.eq_ignore_ascii_case(APPS)).map(|_| &full[APPS.len()..]).filter(|s| !s.is_empty())?;
+        Some(Given { what: Launch::Path(format!("shell:AppsFolder\\{id}").into()), name })
+    }
+
+    /// A link; `title` is what the browser calls it.
+    fn link(url: &str, title: Option<&str>) -> Option<Given> {
+        let url = url.trim();
+        let rest = ["https://", "http://"].iter().find_map(|s| url.get(..s.len()).filter(|u| u.eq_ignore_ascii_case(s)).map(|_| &url[s.len()..]))?;
+        if url.len() > 2000 || url.contains(|c: char| c.is_whitespace() || c.is_control() || c == '"') {
+            return None;
+        }
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default();
+        let host = host.strip_prefix("www.").unwrap_or(host);
+        let title = title.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty() && !t.contains("://"));
+        (!host.is_empty()).then(|| Given { what: Launch::Cmd(format!("http{}://{rest}", if url.as_bytes()[4] == b':' { "" } else { "s" })), name: title.or(Some(host.into())) })
+    }
+
+    fn is_link(&self) -> bool {
+        matches!(&self.what, Launch::Cmd(_))
+    }
+
+    /// It is put on the dock, not handed to another program.
+    fn is_program(&self) -> bool {
+        match &self.what {
+            Launch::Path(p) => is_program(p) || p.to_string_lossy().starts_with("shell:"),
+            Launch::Cmd(_) => false,
+        }
+    }
+
+    fn pin(&self) -> pins::Pin {
+        let mut pin = match &self.what {
+            Launch::Path(p) => pin_for(p),
+            l => pins::Pin::new(String::new(), l.clone()),
+        };
+        if let Some(n) = &self.name {
+            pin.name = n.chars().filter(|c| !c.is_control()).take(80).collect();
+        }
+        pin
+    }
+}
+
+fn would(s: &State, at: (i32, i32), what: &[Given]) -> Would {
     let Some(spot) = s.panels.first().and_then(|p| p.dock.as_ref()).and_then(|d| d.spot(at)).filter(|_| !what.is_empty()) else { return Would::Nothing };
     match spot.over {
         // On an icon: with that program. (A program itself is put on the dock.)
-        Some(i) if !what.iter().any(|p| is_program(p)) && opener(s, i).is_some() => Would::Open(i),
+        Some(i) if !what.iter().any(Given::is_program) && opener(s, i).is_some_and(|c| !what[0].is_link() || crate::shell::tabs::has_tabs(&c.get_program().to_string_lossy())) => Would::Open(i),
         _ => Would::Pin(spot.between),
     }
 }
 
 mod ole {
     use super::*;
-    use windows::core::{implement, Ref, Result as WinResult};
+    use windows::core::{implement, w, Ref, Result as WinResult, PCWSTR};
     use windows::Win32::Foundation::{HWND, POINT, POINTL};
-    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IDataObject, CLSCTX_INPROC_SERVER};
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IDataObject, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
     use windows::Win32::System::Ole::*;
     use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-    use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDropTargetHelper, IShellItemArray, SHCreateShellItemArrayFromDataObject, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH};
+    use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDropTargetHelper, IShellItemArray, SHCreateShellItemArrayFromDataObject, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY};
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
     #[derive(Default)]
     struct Inner {
-        what: Vec<PathBuf>,
+        what: Vec<Given>,
         helper: Option<IDropTargetHelper>,
         /// Over this icon since then: its window comes to the front.
         rests: Option<(usize, Instant, bool)>,
@@ -328,25 +387,86 @@ mod ole {
         state: RefCell<Inner>,
     }
 
-    fn paths(d: &IDataObject) -> Vec<PathBuf> {
+    /// The bytes of one form of what is dragged.
+    fn bytes(d: &IDataObject, format: u16) -> Option<Vec<u8>> {
+        let f = FORMATETC { cfFormat: format, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        unsafe {
+            let mut m = d.GetData(&f).ok()?;
+            let out = (m.tymed == TYMED_HGLOBAL.0 as u32).then(|| {
+                let h = m.u.hGlobal;
+                let (p, n) = (GlobalLock(h) as *const u8, GlobalSize(h).min(1 << 20));
+                let v = (!p.is_null()).then(|| std::slice::from_raw_parts(p, n).to_vec());
+                let _ = GlobalUnlock(h);
+                v
+            });
+            ReleaseStgMedium(&mut m);
+            out.flatten()
+        }
+    }
+
+    fn named(name: PCWSTR) -> u16 {
+        unsafe { RegisterClipboardFormatW(name) as u16 }
+    }
+
+    pub fn wide_text(b: &[u8]) -> String {
+        let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+        String::from_utf16_lossy(&u)
+    }
+
+    pub fn plain_text(b: &[u8]) -> String {
+        String::from_utf8_lossy(b.split(|c| *c == 0).next().unwrap_or_default()).into_owned()
+    }
+
+    /// A link out of a browser. Chrome and Edge say its name as that of the file
+    /// it would become, Firefox in a form of its own ("address, new line, name").
+    fn link(d: &IDataObject) -> Option<Given> {
+        let moz = bytes(d, named(w!("text/x-moz-url"))).map(|b| wide_text(&b)).unwrap_or_default();
+        let (moz_url, moz_name) = moz.split_once('\n').unwrap_or((&moz, ""));
+        // (How many, then for each 72 bytes of other things and the name.)
+        let file = bytes(d, named(w!("FileGroupDescriptorW"))).filter(|b| b.len() > 76).map(|b| wide_text(&b[76..b.len().min(76 + 520)]));
+        let file = file.as_deref().and_then(|f| f.strip_suffix(".url").or(f.strip_suffix(".URL")));
+        let title = Some(moz_name).filter(|n| !n.trim().is_empty()).or(file);
+        let wide = bytes(d, named(w!("UniformResourceLocatorW"))).map(|b| wide_text(&b));
+        let url = wide.or_else(|| bytes(d, named(w!("UniformResourceLocator"))).map(|b| plain_text(&b))).or_else(|| (!moz_url.is_empty()).then(|| moz_url.to_string()));
+        // (Chosen text that is an address, too.)
+        let url = url.or_else(|| bytes(d, CF_UNICODETEXT.0).map(|b| wide_text(&b)))?;
+        Given::link(&url, title)
+    }
+
+    pub fn given(d: &IDataObject) -> Vec<Given> {
+        let mut all = items(d);
+        if all.is_empty() {
+            all = files(d);
+        }
+        if all.is_empty() { link(d).into_iter().collect() } else { all }
+    }
+
+    /// The plain list of files, from programs that know nothing of the shell.
+    fn files(d: &IDataObject) -> Vec<Given> {
+        let Some(b) = bytes(d, CF_HDROP.0).filter(|b| b.len() > 20) else { return Vec::new() };
+        // (Where the names begin; whether they have two bytes a sign.)
+        let at = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+        if b[16] == 0 || at < 20 || at > b.len() {
+            return Vec::new();
+        }
+        let u: Vec<u16> = b[at..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        u.split(|c| *c == 0).take_while(|n| !n.is_empty()).take(200).map(|n| Given::file(String::from_utf16_lossy(n))).collect()
+    }
+
+    fn items(d: &IDataObject) -> Vec<Given> {
         unsafe {
             let Ok(all) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(d) else { return Vec::new() };
             (0..all.GetCount().unwrap_or(0).min(200))
                 .filter_map(|i| {
                     let item = all.GetItemAt(i).ok()?;
-                    // (An app of the Store has no file, but a name in the shell.)
-                    let file = item.GetDisplayName(SIGDN_FILESYSPATH).ok();
-                    let (name, app) = match file {
-                        Some(n) => (n, false),
-                        None => (item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).ok()?, true),
+                    let name = |kind| {
+                        let n = item.GetDisplayName(kind).ok()?;
+                        let s = n.to_string().ok();
+                        CoTaskMemFree(Some(n.0 as *const _));
+                        s
                     };
-                    let s = name.to_string().ok();
-                    CoTaskMemFree(Some(name.0 as *const _));
-                    let s = s?;
-                    if app && s.contains('!') && !s.starts_with("shell:") {
-                        return Some(PathBuf::from(format!("shell:AppsFolder\\{}", s.rsplit('\\').next()?)));
-                    }
-                    (!app).then(|| PathBuf::from(s))
+                    // (An app has no file there, but a name in the shell.)
+                    name(SIGDN_FILESYSPATH).map(Given::file).or_else(|| Given::app(&name(SIGDN_DESKTOPABSOLUTEPARSING)?, name(SIGDN_NORMALDISPLAY)))
                 })
                 .collect()
         }
@@ -418,7 +538,7 @@ mod ole {
             let d = data.cloned();
             {
                 let mut i = self.state.borrow_mut();
-                i.what = d.as_ref().map(paths).unwrap_or_default();
+                i.what = d.as_ref().map(given).unwrap_or_default();
                 if i.helper.is_none() {
                     i.helper = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok() };
                 }
@@ -490,6 +610,73 @@ mod ole {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use windows::core::{BOOL, HRESULT};
+        use windows::Win32::Foundation::{DV_E_FORMATETC, E_NOTIMPL, S_OK};
+        use windows::Win32::System::Com::{IAdviseSink, IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA, STGMEDIUM, STGMEDIUM_0};
+        use windows::Win32::System::Memory::{GlobalAlloc, GMEM_MOVEABLE};
+
+        /// What a browser drags, as far as it matters here.
+        #[implement(IDataObject)]
+        struct Fake(Vec<(u16, Vec<u8>)>);
+
+        impl IDataObject_Impl for Fake_Impl {
+            fn GetData(&self, f: *const FORMATETC) -> WinResult<STGMEDIUM> {
+                let b = self.0.iter().find(|x| x.0 == unsafe { (*f).cfFormat }).ok_or(DV_E_FORMATETC)?;
+                unsafe {
+                    let h = GlobalAlloc(GMEM_MOVEABLE, b.1.len())?;
+                    std::ptr::copy_nonoverlapping(b.1.as_ptr(), GlobalLock(h) as *mut u8, b.1.len());
+                    let _ = GlobalUnlock(h);
+                    Ok(STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: h }, pUnkForRelease: std::mem::ManuallyDrop::new(None) })
+                }
+            }
+            fn GetDataHere(&self, _: *const FORMATETC, _: *mut STGMEDIUM) -> WinResult<()> {
+                Err(E_NOTIMPL.into())
+            }
+            fn QueryGetData(&self, f: *const FORMATETC) -> HRESULT {
+                if self.0.iter().any(|x| x.0 == unsafe { (*f).cfFormat }) { S_OK } else { DV_E_FORMATETC }
+            }
+            fn GetCanonicalFormatEtc(&self, _: *const FORMATETC, _: *mut FORMATETC) -> HRESULT {
+                E_NOTIMPL
+            }
+            fn SetData(&self, _: *const FORMATETC, _: *const STGMEDIUM, _: BOOL) -> WinResult<()> {
+                Err(E_NOTIMPL.into())
+            }
+            fn EnumFormatEtc(&self, _: u32) -> WinResult<IEnumFORMATETC> {
+                Err(E_NOTIMPL.into())
+            }
+            fn DAdvise(&self, _: *const FORMATETC, _: u32, _: Ref<'_, IAdviseSink>) -> WinResult<u32> {
+                Err(E_NOTIMPL.into())
+            }
+            fn DUnadvise(&self, _: u32) -> WinResult<()> {
+                Err(E_NOTIMPL.into())
+            }
+            fn EnumDAdvise(&self) -> WinResult<IEnumSTATDATA> {
+                Err(E_NOTIMPL.into())
+            }
+        }
+
+        #[test]
+        fn out_of_browsers() {
+            let _ = unsafe { OleInitialize(None) };
+            let wide = |s: &str| s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+            let of = |v: Vec<(u16, Vec<u8>)>| given(&IDataObject::from(Fake(v))).into_iter().map(|g| (g.pin().name, g.is_link())).collect::<Vec<_>>();
+            let url = named(w!("UniformResourceLocatorW"));
+            let mut file = vec![0u8; 76];
+            file[0] = 1;
+            file.extend(wide("Żółta strona.url"));
+            file.resize(596, 0);
+            // Chrome, Edge
+            assert_eq!(of(vec![(url, wide("https://example.com/a")), (named(w!("FileGroupDescriptorW")), file), (CF_UNICODETEXT.0, wide("https://example.com/a"))]), [("Żółta strona".to_string(), true)]);
+            // Firefox
+            assert_eq!(of(vec![(named(w!("text/x-moz-url")), wide("https://example.com/b\nTytuł"))]), [("Tytuł".to_string(), true)]);
+            assert_eq!(of(vec![(named(w!("UniformResourceLocator")), b"https://www.example.com\0".to_vec())]), [("example.com".to_string(), true)]);
+            assert!(of(vec![(CF_UNICODETEXT.0, wide("some words"))]).is_empty() && of(vec![]).is_empty());
+            // A file: that, not the address that comes along.
+            let mut drop = vec![0u8; 20];
+            (drop[0], drop[16]) = (20, 1);
+            drop.extend(wide(r"C:\windows\win.ini").into_iter().chain([0, 0]));
+            assert_eq!(of(vec![(CF_HDROP.0, drop), (url, wide("file:///C:/windows/win.ini"))]), [("win.ini".to_string(), false)]);
+        }
 
         #[test]
         fn nothing_is_moved() {
@@ -503,19 +690,23 @@ mod ole {
 pub use ole::register;
 
 /// Files were dropped on the dock.
-fn dropped(s: &mut State, at: (i32, i32), what: Vec<PathBuf>) -> Would {
+fn dropped(s: &mut State, at: (i32, i32), what: Vec<Given>) -> Would {
     let w = would(s, at, &what);
     match w {
         Would::Nothing => {}
         Would::Pin(to) => {
             // (A whole selection at once would fill the dock.)
             for (i, p) in what.iter().take(8).enumerate() {
-                pin(s, pin_for(p), to + i);
+                pin(s, p.pin(), to + i);
             }
         }
         Would::Open(i) => {
             if let Some(mut c) = opener(s, i) {
-                let _ = c.args(&what).spawn();
+                let what = what.iter().map(|g| match &g.what {
+                    Launch::Path(p) => p.as_os_str().to_owned(),
+                    Launch::Cmd(c) => c.into(),
+                });
+                let _ = c.args(what).spawn();
             }
         }
     }
@@ -556,6 +747,23 @@ mod tests {
         assert_eq!(after("", "ab").1, 2);
         assert_eq!(after("ab", "").1, 2);
         after("abcdef", "fxcbya");
+    }
+
+    #[test]
+    fn links_and_apps() {
+        let l = |u: &str, t: Option<&str>| Given::link(u, t).map(|g| (g.pin().name, g.what));
+        assert_eq!(l("HTTPS://www.Example.com/a?b=1", None), Some(("Example.com".into(), Launch::Cmd("https://www.Example.com/a?b=1".into()))));
+        assert_eq!(l("http://a.pl", Some(" Moja\t strona ")).unwrap().0, "Moja strona");
+        assert_eq!(l("https://a.pl/x", Some("https://a.pl/x")).unwrap().0, "a.pl", "an address is no name");
+        for bad in ["file:///c:/x.exe", "javascript:alert(1)", "https://", "https://a b", "some text", "", "https://a\" --x", "żółć"] {
+            assert_eq!(l(bad, None), None, "{bad}");
+        }
+        let a = |s: &str| Given::app(s, Some("Claude".into())).map(|g| g.what);
+        assert_eq!(a(r"::{4234D49B-0245-4DF3-B780-3893943456E1}\Claude_pzs8!Claude"), Some(Launch::Path(r"shell:AppsFolder\Claude_pzs8!Claude".into())));
+        assert_eq!(a(r"::{4234d49b-0245-4df3-b780-3893943456e1}\{6D809377}\Notepad++\notepad++.exe"), Some(Launch::Path(r"shell:AppsFolder\{6D809377}\Notepad++\notepad++.exe".into())));
+        assert_eq!((a("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), a("")), (None, None));
+        let g = Given::app(r"::{4234d49b-0245-4df3-b780-3893943456e1}\X!Y", Some("Claude".into())).unwrap();
+        assert!(g.is_program() && g.pin().name == "Claude");
     }
 
     #[test]

@@ -146,7 +146,10 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
 - `shell/own.rs`: programy z wnętrza delfin.exe (terminal, ustawienia, kalkulator...) mają na doku swoje ikony. Okno dostaje właściwość
   `DelfinProgram` w `ui::install_title_bar`; do tej chwili dok je pomija (`is_pending`, do 1,2 s). Nowy program: wpis w `ALL` i ikona w `assets/`.
 - Wine nie ma `SHDoDragDrop`; kompilacja testowa używa wtedy własnego źródła (`dragdrop::trial`).
-- Wine: pierwsza klatka nowego okna czasem ginie (czarne tło do następnego otwarcia, także w 0.15.1). Bufor jest wtedy dobry.
+- Na dok wchodzą: elementy powłoki, lista plików (HDROP), adresy z przeglądarek (`ole::link`) i wpisy AppsFolder (`Given::app`).
+  Testy udają dane przeglądarek (`ole::tests::Fake`).
+- Czarne okienka pod Wine: `motion::veil` bez DWMWA_CLOAK nakłada pusty obszar i to, co wtedy narysowane, ginie. Po zdjęciu obszaru
+  okno rysuje się jeszcze raz. Z cloakiem (Windows) ta droga nie jest używana.
 - **Niesprawdzone na Windows:** przeciąganie z Eksploratora i przeglądarek, aplikacje ze Sklepu, wołanie (FlashWindowEx).
 
 ## Przegląd (runda 16)
@@ -175,7 +178,9 @@ Animacje porównane tylko ze źródłami (200/150 ms), nie z filmem.
 
 - `src/term/`: `vt.rs` (emulator xterm, testy z losowymi bajtami), `pty.rs` (ConPTY, wątki), `draw.rs` (GDI do własnego obrazu; linie i bloki
   ręcznie), `select.rs`, `split.rs`, `keys.rs`, `shells.rs`. Linie mają numery od początku (`dropped`), więc zaznaczenie nie ucieka.
-- Zmiana szerokości **nie łamie** linii na nowo; to, co się nie mieści, zostaje w pamięci.
+- Zmiana szerokości łamie linie na nowo (`reflow.rs`): historia i ekran osobno, bo konsola Windows nie zna historii i rysuje ekran
+  od swojej pierwszej linii. Zaznaczenie, przewinięcie i trafienia szukania idą z tekstem (`places` w `Term::resize`).
+  Konsola Wine kończy zawinięte linie twardo, więc tam stare złamania zostają.
 - Wine: pierwszy program w pseudokonsoli nie dostaje uchwytów. Próby z `term_shell=cmd.exe /c cmd.exe <CON >CON` w `config.ini`.
   Kolory programów, PowerShell, WSL, vim i mysz w programach **niesprawdzone na Windows** (kolory: `DELFIN_PICTURE=x.ppm cargo test a_picture`).
 - Dok: patrz `shell/own.rs` (runda 17). `wt.exe` w przypięciach znaczy

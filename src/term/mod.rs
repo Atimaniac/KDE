@@ -4,6 +4,7 @@
 mod draw;
 mod keys;
 mod pty;
+mod reflow;
 mod select;
 mod shells;
 mod split;
@@ -318,7 +319,15 @@ impl App {
             let (w, h) = self.fits(*r);
             let (pw, ph) = (w * self.font.w, h * self.font.h);
             let Some(p) = self.panes.get_mut(n) else { continue };
-            p.pty.resize(w, h);
+            // (What is chosen and where it was scrolled to go along.)
+            let (c, top) = (p.chosen, p.top);
+            let mut places = [c.map_or((0, 0), |c| c.from), c.map_or((0, 0), |c| c.to), (top.unwrap_or(0), 0)];
+            p.pty.resize(w, h, &mut places);
+            if let Some(c) = &mut p.chosen {
+                (c.from, c.to) = (places[0], places[1]);
+            }
+            p.top = top.map(|_| places[2].0);
+            p.link = None;
             if (p.canvas.w, p.canvas.h) != (pw, ph) {
                 p.canvas = Canvas::new(pw, ph);
             }
@@ -326,6 +335,12 @@ impl App {
         let s = self.scale();
         self.ui.set_bars(list(bars.iter().map(|b| TermBar { x: b.at[0] as f32 / s, y: b.at[1] as f32 / s, w: b.at[2] as f32 / s, h: b.at[3] as f32 / s, beside: b.beside }).collect()));
         self.bars = bars;
+        // (What was found is elsewhere, too.)
+        if !self.hits.is_empty() {
+            let what = self.ui.get_needle().to_string();
+            self.hits = self.pane().map(|p| select::find(&lock(&p.pty.term), &what)).unwrap_or_default();
+            self.hit = self.hit.min(self.hits.len().saturating_sub(1));
+        }
         // (Rows that stay keep their mouse areas: a button held over them isn't lost.)
         let rows: Vec<TermPane> = panes.iter().map(|(n, r)| self.row(*n, *r)).collect();
         while self.rows.row_count() > rows.len() {

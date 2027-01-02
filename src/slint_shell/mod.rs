@@ -1759,7 +1759,7 @@ pub(crate) fn launch(l: &Launch) {
         Launch::Cmd(c) if c == "delfin --edit" => self_with("--edit"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("devmgmt.msc") => self_with("--devmgr"),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("shell:RecycleBinFolder") => self_with("--recyclebin"),
-        Launch::Cmd(c) if c.starts_with("ms-settings:") || c.starts_with("https://") => win::shell_open(c),
+        Launch::Cmd(c) if c.starts_with("ms-settings:") || c.starts_with("https://") || c.starts_with("http://") => win::shell_open(c),
         Launch::Cmd(c) if c.eq_ignore_ascii_case("wt.exe") => {
             if crate::config::Config::load().own_terminal {
                 self_with("--term");

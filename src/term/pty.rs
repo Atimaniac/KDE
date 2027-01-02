@@ -171,10 +171,11 @@ impl Pty {
         Some(self.code.load(Ordering::Acquire)).filter(|c| *c != RUNS)
     }
 
-    pub fn resize(&self, w: usize, h: usize) {
+    /// (`places`: see `Term::resize`.)
+    pub fn resize(&self, w: usize, h: usize, places: &mut [(usize, usize)]) {
         let mut t = self.term.lock().unwrap_or_else(|p| p.into_inner());
         if (t.w, t.h) != (w, h) {
-            t.resize(w, h);
+            t.resize(w, h, places);
             drop(t);
             unsafe { ResizePseudoConsole(self.console, size(w, h)) };
         }

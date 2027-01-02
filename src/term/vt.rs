@@ -1,6 +1,7 @@
 //! What a terminal holds: the screen, what scrolled off it, and the codes that
 //! programs write to change it (those of xterm, as Windows' console passes them on).
 
+use super::reflow::{reflow, Mark};
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
@@ -219,34 +220,67 @@ impl Term {
         if i < past { self.history.get(i) } else { self.screen.get(i - past) }
     }
 
-    pub fn resize(&mut self, w: usize, h: usize) {
+    /// Another size. `places` are (line, column), with the numbers lines keep;
+    /// afterwards they are where their signs went.
+    pub fn resize(&mut self, w: usize, h: usize, places: &mut [(usize, usize)]) {
         let (w, h) = (w.max(2), h.max(1));
         if (w, h) == (self.w, self.h) {
             return;
         }
-        // Lower: what is above the cursor goes up, so the cursor stays in sight.
-        if h < self.h {
+        // ---- what full-screen programs draw: they draw it again
+        let alt = if self.alt { &mut self.screen } else { &mut self.other };
+        if self.alt {
             let over = (self.pen.y + 1).saturating_sub(h);
-            for _ in 0..over {
-                let l = self.screen.remove(0);
-                if !self.alt {
-                    self.remember(l);
-                }
-            }
+            alt.drain(..over);
             self.pen.y -= over;
-            self.kept.iter_mut().for_each(|k| k.y = k.y.saturating_sub(over));
+            self.pen.full = false;
         }
-        for s in [&mut self.screen, &mut self.other] {
-            s.resize(h, Line::blank(w, Ink::Usual));
-            for l in s.iter_mut().filter(|l| l.cells.len() < w) {
-                // (Narrower: what no longer fits is kept, for when there is room again.)
-                l.cells.resize(w, Cell::default());
-            }
+        alt.resize(h, Line::blank(w, Ink::Usual));
+        for l in alt.iter_mut().filter(|l| l.cells.len() < w) {
+            // (Narrower: what no longer fits is kept, for when there is room again.)
+            l.cells.resize(w, Cell::default());
+        }
+        // ---- the ordinary screen and its history. Each by itself: the console behind
+        // it has no history, and the first line of its screen is the first of ours.
+        let (screen, pen) = if self.alt { (&mut self.other, &mut self.kept[0]) } else { (&mut self.screen, &mut self.pen) };
+        let mut rows = std::mem::take(screen);
+        let used = rows.iter().rposition(|l| l.goes_on || l.cells.iter().any(|c| *c != Cell::default())).map_or(0, |i| i + 1);
+        pen.y = pen.y.min(rows.len() - 1);
+        rows.truncate(used.max(pen.y + 1));
+        let (was, base) = (self.history.len(), self.dropped);
+        let mut cursor = [Mark::new(pen.y, pen.x + pen.full as usize, true)];
+        // (A full-screen program's lines have numbers of their own.)
+        let marked = if self.alt { &mut [][..] } else { places };
+        let index = |p: &(usize, usize)| p.0.saturating_sub(base);
+        let mut old: Vec<Mark> = marked.iter().map(|p| Mark::new(if index(p) < was { index(p) } else { usize::MAX }, p.1, false)).collect();
+        let mut new: Vec<Mark> = marked.iter().map(|p| Mark::new(index(p).checked_sub(was).unwrap_or(usize::MAX), p.1, false)).collect();
+        if w != self.w {
+            self.history = reflow(std::mem::take(&mut self.history), w, &mut old).into();
+            new.push(cursor[0]);
+            rows = reflow(rows, w, &mut new);
+            cursor[0] = new.pop().unwrap_or(cursor[0]);
+        }
+        let past = self.history.len();
+        for (p, (o, n)) in marked.iter_mut().zip(old.iter().zip(&new)) {
+            *p = if o.line != usize::MAX { (base + o.line, o.x) } else { (base + past + n.line.min(rows.len() + h), n.x) };
+        }
+        pen.full = cursor[0].x >= w;
+        (pen.x, pen.y) = (cursor[0].x.min(w - 1), cursor[0].line);
+        // ---- what doesn't fit goes up, as long as the cursor stays in sight
+        let over = rows.len().saturating_sub(h).min(pen.y);
+        pen.y -= over;
+        let rest = rows.split_off(over);
+        *screen = rest;
+        screen.resize(h, Line::default());
+        for l in screen.iter_mut() {
+            l.cells.resize(w, Cell::default());
+        }
+        rows.into_iter().for_each(|l| self.remember(l));
+        while self.history.len() > HISTORY {
+            self.history.pop_front();
+            self.dropped += 1;
         }
         (self.w, self.h, self.top, self.bottom) = (w, h, 0, h - 1);
-        self.pen.x = self.pen.x.min(w - 1);
-        self.pen.y = self.pen.y.min(h - 1);
-        self.pen.full = false;
         self.kept.iter_mut().for_each(|k| (k.x, k.y) = (k.x.min(w - 1), k.y.min(h - 1)));
         self.tabs = stops(w);
     }
@@ -523,6 +557,8 @@ impl Term {
             cells[x + 1] = Cell { c: ' ', look: cell.look | TAIL, ..cell };
         }
         if x + wide >= self.w {
+            // (Whether it goes on is known with the next sign.)
+            self.screen[y].goes_on = false;
             self.pen.x = self.w - 1;
             self.pen.full = true;
         } else {
@@ -957,18 +993,52 @@ mod tests {
     #[test]
     fn other_sizes() {
         let mut t = term(6, 4, "1\r\n2\r\n3\r\nabcdef");
-        t.resize(4, 2);
-        assert_eq!((rows(&t), t.past(), t.cursor().1), (vec!["3".to_string(), "abcdef".to_string()], 2, 1));
-        t.resize(8, 5);
-        assert_eq!((rows(&t)[..2].to_vec(), t.screen.len()), (vec!["3".to_string(), "abcdef".to_string()], 5));
-        // What was cut off comes back, unless something else was written there.
-        let mut u = term(6, 2, "abcdef\r\nuvwxyz");
-        u.resize(3, 2);
-        u.feed(b"\x1b[2;1Hk\x1b[K");
-        u.resize(6, 2);
-        assert_eq!(rows(&u), ["abcdef", "k"]);
-        t.resize(0, 0);
+        // Narrower: the line is broken anew, and the cursor stays behind its last sign.
+        let mut p = [(3, 5), (1, 0)];
+        t.resize(4, 2, &mut p);
+        assert_eq!((rows(&t), t.past(), t.cursor()), (vec!["abcd".to_string(), "ef".to_string()], 3, (2, 1)));
+        assert_eq!(p, [(4, 1), (1, 0)]);
+        t.feed(b"g");
+        t.resize(9, 3, &mut p);
+        assert_eq!((rows(&t), t.past(), t.cursor()), (vec!["abcdefg".to_string(), String::new(), String::new()], 3, (7, 0)));
+        assert_eq!(p[0], (3, 5));
+        t.resize(0, 0, &mut []);
         t.feed("漢x\n\n".as_bytes());
+        // Exactly full, then wider: it goes on where it was.
+        let mut u = term(3, 2, "abc");
+        u.resize(6, 2, &mut []);
+        u.feed(b"d");
+        assert_eq!(rows(&u), ["abcd", ""]);
+        // A line that is half in the history comes together again when all of it is there.
+        let mut v = term(4, 2, "abcdefghij\r\nx");
+        v.resize(8, 2, &mut []);
+        v.feed(b"\r\ny\r\nz");
+        v.resize(12, 2, &mut []);
+        assert_eq!(v.history.iter().map(Line::text).collect::<Vec<_>>(), ["abcdefghij", "x"]);
+    }
+
+    /// Behind a full-screen program the ordinary screen gets the new size too.
+    #[test]
+    fn other_sizes_behind() {
+        let mut t = term(6, 3, "abcdefgh\r\n$ \x1b[?1049h\x1b[Hfull");
+        t.resize(4, 3, &mut [(0, 0)]);
+        assert_eq!((rows(&t)[0].as_str(), t.cursor()), ("full", (3, 0)));
+        t.feed(b"\x1b[?1049lls");
+        assert_eq!(rows(&t), ["abcd", "efgh", "$ ls"]);
+    }
+
+    #[test]
+    #[ignore = "a measurement"]
+    fn speed_of_sizes() {
+        let mut t = Term::new(120, 30);
+        for i in 0..12_000 {
+            t.feed(format!("{}\r\n", "słowo ".repeat(i % 40)).as_bytes());
+        }
+        for w in [119, 80, 121, 60] {
+            let now = std::time::Instant::now();
+            t.resize(w, 30, &mut []);
+            println!("to {w}: {:.1} ms, {} lines", now.elapsed().as_secs_f64() * 1000.0, t.history.len());
+        }
     }
 
     /// Nothing that a program writes may stop the terminal.
@@ -983,7 +1053,9 @@ mod tests {
             seed ^= seed << 5;
             t.feed(&[if seed & 7 == 0 { seed as u8 >> 3 } else { usual[(seed >> 8) as usize % usual.len()] }]);
             if i % 5000 == 0 {
-                t.resize((seed >> 4) as usize % 20, (seed >> 12) as usize % 9);
+                let mut p = [(t.dropped + (seed >> 20) as usize % 9, 3), (usize::MAX, 0)];
+                t.resize((seed >> 4) as usize % 20, (seed >> 12) as usize % 9, &mut p);
+                assert!(t.history.iter().all(|l| l.cells.len() <= t.w) && t.pen.y < t.h && t.pen.x < t.w);
             }
             if t.answers.len() > 1000 {
                 t.answers.clear();
